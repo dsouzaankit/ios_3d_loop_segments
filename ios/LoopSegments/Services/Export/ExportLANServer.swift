@@ -218,8 +218,10 @@ enum ExportLANServer {
             let port = NWEndpoint.Port(rawValue: defaultPort)!
             let params = NWParameters.tcp
             params.allowLocalEndpointReuse = true
-            // Prefer Wi‑Fi; avoids some cellular/VPN interface bind conflicts on :8765.
-            params.requiredInterfaceType = .wifi
+            // Keep :8765 off cellular (bind conflicts there). Don't require `.wifi`: Personal
+            // Hotspot clients (Wi‑Fi and USB tethering) arrive on bridge100, which is not typed
+            // `.wifi`, so a Wi‑Fi-only listener refuses every tethered connection.
+            params.prohibitedInterfaceTypes = [.cellular]
             let nwListener = try NWListener(using: params, on: port)
             if includeBonjour {
                 let ipForTXT = Self.primaryLANIPv4Address()
@@ -1477,7 +1479,8 @@ enum ExportLANServer {
             let family = interface.ifa_addr.pointee.sa_family
             guard family == UInt8(AF_INET) else { continue }
             let name = String(cString: interface.ifa_name)
-            guard name == "en0" || name.hasPrefix("en") else { continue }
+            // en* = Wi‑Fi/LAN; bridge* = Personal Hotspot (172.20.10.1) when the phone is the gateway.
+            guard name.hasPrefix("en") || name.hasPrefix("bridge") else { continue }
             var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             let result = getnameinfo(
                 interface.ifa_addr,
@@ -1495,6 +1498,9 @@ enum ExportLANServer {
         }
         if let en0 = candidates.first(where: { $0.name == "en0" })?.address {
             return en0
+        }
+        if let en = candidates.first(where: { $0.name.hasPrefix("en") })?.address {
+            return en
         }
         return candidates.first?.address
     }

@@ -328,6 +328,16 @@ try {
     }
 
     $usbSubnetOk = $false
+    # iOS tethering (USB or Personal Hotspot Wi-Fi): the phone *is* the PC's gateway, so it
+    # is on-subnet by definition. The pcapd subnet check and off-subnet router reboots don't
+    # apply (no router between them); go straight to the short :8765 wait + USB launch.
+    $tetherIfs = @(Get-NetIPConfiguration -ErrorAction SilentlyContinue |
+            Where-Object { $_.IPv4DefaultGateway -and (@($_.IPv4DefaultGateway.NextHop) -contains $hostName) } |
+            ForEach-Object { $_.InterfaceAlias })
+    if ($tetherIfs.Count -gt 0) {
+        Write-Host ('[lan-recover] iOS tethering: phone {0} is the PC gateway on {1} - skipping subnet check and router reboots.' -f $hostName, ($tetherIfs -join ', '))
+        $usbSubnetOk = $true
+    }
     $repoRoot = Split-Path -Parent $WindowsDir
     $altSubnetPs1 = ''
     foreach ($candidate in @(
@@ -339,7 +349,7 @@ try {
             break
         }
     }
-    if (Test-Path -LiteralPath $altSubnetPs1) {
+    if (-not $usbSubnetOk -and (Test-Path -LiteralPath $altSubnetPs1)) {
         Write-Host '[lan-recover] Using USB/pcapd phone-PC subnet check (pymobiledevice3)...'
         Write-Host ("[lan-recover] > {0} -NoWaitEnter" -f $altSubnetPs1)
         $prev = $ErrorActionPreference
