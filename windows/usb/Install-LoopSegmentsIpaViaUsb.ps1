@@ -55,7 +55,8 @@
   1b. Before any of 2-4: when SideStore's exported certificate is at -SigningP12 (password in Credential
      Manager as -SigningCredTarget) and zsign is found (zsignExe, else ..\env_setup\zsign\zsign.exe next to
      the repo, else PATH), signs the IPA on this PC with it and the phone's newest profile for the installed bundle id,
-     and installs it over USB (..\env_setup\zsign\sidestore_sign.py): no tap, no Wi-Fi moves. Confirmed by the new
+     and installs it over USB (..\env_setup\zsign\sidestore_sign.py): no tap, no Wi-Fi moves. Loop Segments is
+     killed over USB first (LoopSegments-UsbInfo.py quit-loopsegments; a failed kill only warns). Confirmed by the new
      build as in step 4. Not set up, or it fails: steps 2-6 as usual. -NoSignedInstall skips it.
      No LocalDevVPN needed: the phone prep skips it when this is ready, and before steps 2-5 the
      VPN is connected if it is not (Prepare-PhoneForSideStoreViaUsb.ps1 -ForceVpn).
@@ -454,6 +455,16 @@ if ($NoSignedInstall) {
     # not AppData (the Store Python's private copy).
     $work = Join-Path $env:USERPROFILE '.loopsegments-sign-work'
     $oldPath = if ($beforeApp) { $beforeApp.Path } else { '' }
+    # Kill Loop Segments first (foreground and background Keep Alive): installd has to tear down a
+    # running app to replace it, and the phone's installd has stuck on installs. An export running
+    # now ends either way. A failed kill only warns; the install still runs.
+    if ($beforeApp) {
+        $k = Invoke-Py @($InfoPy, 'quit-loopsegments')
+        $kLine = (($k -split "`n") | Where-Object { $_ -match '^(QUIT|NOT_RUNNING|STILL_RUNNING|NO_DEVICE|ERROR)\b' } | Select-Object -First 1)
+        if ($kLine -match '^QUIT\b') { Write-Inst 'Killed Loop Segments before the install.' }
+        elseif ($kLine -match '^NOT_RUNNING\b') { Write-Inst 'Loop Segments was not running.' DarkGray }
+        else { Write-Inst "Could not kill Loop Segments ($(if ($kLine) { $kLine -replace "`t", ' ' } else { 'no result' })) - installing anyway." Yellow }
+    }
     $out = ((Invoke-LoopSegmentsSignPy -Runtime $script:rt -ArgumentList @('sign-install', $IpaPath, $zsign, $SigningP12, $SigningCredTarget, $work)).Lines -join "`n")
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
     $ready = [regex]::Match($out, '(?m)^READY\t(\S+)\t\S*\t([^\t]+)\t(\S+)')
