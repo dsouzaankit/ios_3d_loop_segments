@@ -17,6 +17,7 @@ struct ExportView: View {
     @State private var lanIPURL: String?
     @State private var copiedLANURL = false
     @State private var copiedLocalhostURL = false
+    @State private var showLANPageSheet = false
     @State private var clearMediaAcknowledged = false
     @State private var clearMediaAckTrigger = 0
     @State private var clearLogsAcknowledged = false
@@ -192,14 +193,12 @@ struct ExportView: View {
                 if ExportLANServer.isEnabled {
                     let localhostURL = "http://localhost:\(String(ExportLANServer.defaultPort))/"
                     LabeledContent("On this phone") {
-                        if let url = URL(string: localhostURL) {
-                            Link(localhostURL, destination: url)
-                                .font(.system(.caption, design: .monospaced))
-                        } else {
-                            Text(localhostURL)
-                                .font(.system(.caption, design: .monospaced))
-                                .textSelection(.enabled)
-                        }
+                        Text(localhostURL)
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                    }
+                    Button("Open LAN page in app") {
+                        showLANPageSheet = true
                     }
                     Button(copiedLocalhostURL ? "Copied" : "Copy localhost URL") {
                         UIPasteboard.general.string = localhostURL
@@ -314,6 +313,11 @@ struct ExportView: View {
                 autoStartExport: target.autoStart,
                 autoStartSeekMs: target.seekMs
             )
+        }
+        .sheet(isPresented: $showLANPageSheet) {
+            if let url = URL(string: "http://localhost:\(String(ExportLANServer.defaultPort))/") {
+                LANPageSheet(url: url)
+            }
         }
         .sheet(isPresented: $showAlternateFilePicker) {
             AlternateExportFileSheet(
