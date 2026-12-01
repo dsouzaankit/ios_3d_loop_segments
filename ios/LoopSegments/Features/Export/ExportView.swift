@@ -192,9 +192,14 @@ struct ExportView: View {
                 if ExportLANServer.isEnabled {
                     let localhostURL = "http://localhost:\(String(ExportLANServer.defaultPort))/"
                     LabeledContent("On this phone") {
-                        Text(localhostURL)
-                            .font(.system(.caption, design: .monospaced))
-                            .textSelection(.enabled)
+                        if let url = URL(string: localhostURL) {
+                            Link(localhostURL, destination: url)
+                                .font(.system(.caption, design: .monospaced))
+                        } else {
+                            Text(localhostURL)
+                                .font(.system(.caption, design: .monospaced))
+                                .textSelection(.enabled)
+                        }
                     }
                     Button(copiedLocalhostURL ? "Copied" : "Copy localhost URL") {
                         UIPasteboard.general.string = localhostURL
