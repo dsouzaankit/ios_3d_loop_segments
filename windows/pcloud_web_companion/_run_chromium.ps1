@@ -31,6 +31,9 @@ param(
     [switch]$SkipWifiWwwProbeOnQuit,
     # Leave iPhone USB tethering on at quit (default: when tethered, run the "Hotspot Toggle" shortcut).
     [switch]$SkipTetherOffOnQuit,
+    # Do not pick the phone network at start-up / reset phoneLanHost at quit
+    # (lan\Select-LoopSegmentsPhoneNetwork.ps1: phone LAN Wi-Fi AP 10.0.100.2, else USB tethering, else config).
+    [switch]$SkipNetworkSelect,
     # Do not force Chromium UI dark mode (default: --force-dark-mode only; no WebContentsForceDark -
     # page auto-darkening can hide media seekbars / controls on pCloud and similar players).
     [switch]$NoDarkMode,
@@ -1125,6 +1128,40 @@ function Invoke-EnsureClashMdnsRoute {
     [void](Write-LoopSegmentsClashMdnsNotice -FixRoute)
 }
 
+function Invoke-PhoneNetworkSelect {
+    # Before lan_config.json is written: phone LAN Wi-Fi AP (10.0.100.2) if this PC can join it,
+    # else iPhone USB tethering, else loop-segments-windows.json as it is. Soft: never stops start-up.
+    param([switch] $Quit)
+    $tag = if ($Quit) { '[net-quit]' } else { '[net]' }
+    if ($SkipNetworkSelect) {
+        Write-Host "$tag Skipping phone network select (-SkipNetworkSelect)"
+        return
+    }
+    $selectPs1 = Join-Path $WindowsDir "lan\Select-LoopSegmentsPhoneNetwork.ps1"
+    if (-not (Test-Path -LiteralPath $selectPs1)) {
+        Write-Warning "$tag Missing $selectPs1"
+        return
+    }
+    $psArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $selectPs1, '-NoWaitEnter')
+    if ($Quit) { $psArgs += '-Quit' }
+    Write-Host "$tag > pwsh $($psArgs -join ' ')"
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & (Get-LoopSegmentsPwshExe) @psArgs
+        $code = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }
+        if (-not $Quit) {
+            $choice = switch ($code) { 0 { 'phone LAN Wi-Fi' } 3 { 'USB tethering' } 4 { 'config as it was' } default { "exit $code - config as it was" } }
+            Write-Host "$tag Phone network: $choice"
+        }
+    } catch {
+        Write-Warning "$tag $($_.Exception.Message)"
+    } finally {
+        $ErrorActionPreference = $prev
+        $global:LASTEXITCODE = 0
+    }
+}
+
 function Invoke-GatewayWifiRebootIfNeeded {
     # Align PC gateway with the *active* phone LAN host (lan_config after Sync),
     # not the saved config phoneLanHost alone — otherwise USB-on-192.x + config 10.x
@@ -1842,6 +1879,7 @@ function Invoke-MeasureLanThroughputIfMounted {
     }
 }
 
+Invoke-PhoneNetworkSelect
 Sync-LanConfigFromLoopSegments
 $ExtensionLoadDir = Sync-ExtensionToLocalDisk
 Start-RestLogSink
@@ -2466,7 +2504,7 @@ function Invoke-CompanionGracefulFinish {
     $script:CompanionFinished = $true
 
     Write-Host ""
-    Write-Host "[run] Finishing companion ($Reason): Quest cleanup in the background (LAN tabs, history, SKYBOX WebDAV server, proximity sensor), close Chromium, unmap Skybox AirScreen, quit Skybox if we started it, stop rclone mount+DLNA, sync profile, clear local, Keep Alive reset, Wi-Fi->www probe, USB tethering off, Home on phone..." -ForegroundColor Cyan
+    Write-Host "[run] Finishing companion ($Reason): Quest cleanup in the background (LAN tabs, history, SKYBOX WebDAV server, proximity sensor), close Chromium, unmap Skybox AirScreen, quit Skybox if we started it, stop rclone mount+DLNA, sync profile, clear local, Keep Alive reset, Wi-Fi->www probe, USB tethering off, phoneLanHost back to Wi-Fi, Home on phone..." -ForegroundColor Cyan
 
     try {
         # Quest cleanup (LAN tabs, history, proximity sensor) runs in the background while Chromium
@@ -2498,6 +2536,8 @@ function Invoke-CompanionGracefulFinish {
         # Probe while Loop Segments is still foreground (Home/background can kill :8765 if Keep Alive is off).
         Invoke-PhoneWifiWwwProbeBeforeHome
         Invoke-TetherOffOnFinish
+        # Tether off -> phoneLanHost back to the phone LAN Wi-Fi host (172.20.10.1 is dead now).
+        Invoke-PhoneNetworkSelect -Quit
         Invoke-GoIphoneHome
         Write-Host "[run] Companion finish complete." -ForegroundColor Green
         if ($script:HomeFailedNeedEnter) {

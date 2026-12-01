@@ -96,6 +96,7 @@ param(
     [switch] $SkipGoHome,
     [switch] $SkipWifiWwwProbeOnQuit,
     [switch] $SkipTetherOffOnQuit,
+    [switch] $SkipNetworkSelect,
     [switch] $NoDarkMode,
     [switch] $SkipSkybox,
     [switch] $SkipVirtualDesktop,
@@ -153,6 +154,7 @@ try {
         SkipGoHome                       = $SkipGoHome
         SkipWifiWwwProbeOnQuit           = $SkipWifiWwwProbeOnQuit
         SkipTetherOffOnQuit              = $SkipTetherOffOnQuit
+        SkipNetworkSelect                = $SkipNetworkSelect
         NoDarkMode                       = $NoDarkMode
         SkipSkybox                      = $SkipSkybox
         SkipVirtualDesktop              = $SkipVirtualDesktop
