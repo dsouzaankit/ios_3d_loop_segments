@@ -2,6 +2,8 @@
 # _profile_exit_watchdog.ps1). Each hook runs quest\Watch-LoopSegmentsQuestLanTab.ps1 in a
 # hidden pwsh; log lines go to %TEMP%\loopsegments-quest-lantab.log.
 #   startup : -KeepAwakeSession (background, until the companion exits) - questKeepAwakeDuringSession
+#   startup : quest_tools' Watch-QuestPushLock.ps1 -ParentPid <companion> (background): lock this PC the
+#             first time the headset starts moving after a URL push - questLockPcAfterPush
 #   startup : this repo's tiles (LoopSegmentsControlTiles.ps1: SKYBOX Push / Update / Clear, PC <-> phone
 #             LAN) on the shared Quest control page that quest_tools hosts, until the companion exits
 #             - questControlPage / questSkyboxWebDav
@@ -42,11 +44,11 @@ function Get-QuestCompanionLanUrl {
 }
 
 function Start-QuestWatchProcess {
-    param([string[]] $Arguments)
+    param([string[]] $Arguments, [string] $Script = $script:QuestWatchScript)
     $pwsh = if (Get-Command Get-LoopSegmentsPwshExe -ErrorAction SilentlyContinue) { Get-LoopSegmentsPwshExe } else { (Get-Process -Id $PID).Path }
     $psi = [System.Diagnostics.ProcessStartInfo]::new()
     $psi.FileName = $pwsh
-    foreach ($a in @('-NoProfile', '-NoLogo', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script:QuestWatchScript) + $Arguments) {
+    foreach ($a in @('-NoProfile', '-NoLogo', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $Script) + $Arguments) {
         [void]$psi.ArgumentList.Add($a)
     }
     $psi.UseShellExecute = $false
@@ -243,6 +245,29 @@ function Start-QuestKeepAwakeInBackground {
         Write-Host "[quest] Keeping the Quest awake while the companion runs (proximity sensor off once it is on adb; PID $($script:QuestKeepAwakeProc.Id))"
     } catch {
         Write-Warning "[quest] Could not start Quest keep-awake: $($_.Exception.Message)"
+    }
+}
+
+# Startup: lock this PC the first time the headset starts moving after a URL push (Open on Quest),
+# for as long as this companion runs. quest_tools' Watch-QuestPushLock.ps1: one watcher shared with a
+# 3d_playlist_local workflow (a running one adds this PID to its parents and keeps going).
+function Start-QuestPushLockInBackground {
+    param([int] $CompanionPid = $PID)
+    if (-not (Get-QuestCompanionSetting -Name 'questLockPcAfterPush')) {
+        Write-Host '[quest] Not locking the PC after a push (questLockPcAfterPush=false)'
+        return
+    }
+    try {
+        . (Join-Path $PSScriptRoot 'QuestToolsPath.ps1')
+        $lock = if ($script:QuestToolsRepo) { Join-Path $script:QuestToolsRepo 'Watch-QuestPushLock.ps1' } else { '' }
+        if (-not ($lock -and (Test-Path -LiteralPath $lock))) {
+            Write-Warning '[quest] Lock after push: quest_tools\Watch-QuestPushLock.ps1 not found.'
+            return
+        }
+        $p = Start-QuestWatchProcess -Script $lock -Arguments @('-ParentPid', "$CompanionPid")
+        Write-Host "[quest] The PC locks when the headset starts moving after a push to it (PID $($p.Id))"
+    } catch {
+        Write-Warning "[quest] Could not start the lock-after-push watcher: $($_.Exception.Message)"
     }
 }
 

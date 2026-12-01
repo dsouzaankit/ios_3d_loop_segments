@@ -2780,6 +2780,9 @@ if (-not $DetachChromium) {
     if (Get-Command Start-QuestKeepAwakeInBackground -ErrorAction SilentlyContinue) {
         Start-QuestKeepAwakeInBackground -CompanionPid $PID -ExtensionDir $ExtensionDir
     }
+    if (Get-Command Start-QuestPushLockInBackground -ErrorAction SilentlyContinue) {
+        Start-QuestPushLockInBackground -CompanionPid $PID
+    }
     if (Get-Command Start-QuestControlPageInBackground -ErrorAction SilentlyContinue) {
         Start-QuestControlPageInBackground -ExtensionDir $ExtensionDir -CompanionPid $PID
     }
