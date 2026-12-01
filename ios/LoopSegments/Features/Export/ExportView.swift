@@ -16,7 +16,6 @@ struct ExportView: View {
     @State private var liveLogTail = ""
     @State private var lanIPURL: String?
     @State private var copiedLANURL = false
-    @State private var copiedLocalhostURL = false
     @State private var showLANPageSheet = false
     @State private var clearMediaAcknowledged = false
     @State private var clearMediaAckTrigger = 0
@@ -199,10 +198,6 @@ struct ExportView: View {
                     }
                     Button("Open LAN page in app") {
                         showLANPageSheet = true
-                    }
-                    Button(copiedLocalhostURL ? "Copied" : "Copy localhost URL") {
-                        UIPasteboard.general.string = localhostURL
-                        copiedLocalhostURL = true
                     }
                 }
                 lanPasswordRows
