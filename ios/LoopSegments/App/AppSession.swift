@@ -340,7 +340,7 @@ final class AppSession: ObservableObject {
             )
             let resumeMs: Int64 = result.reachedEnd ? 0 : result.lastMediaTimeMs
             ResumeStore.shared.saveSeekMs(resumeMs, for: item)
-            ResumeStore.shared.finishExport(for: item)
+            ResumeStore.shared.finishExport(for: item, reachedEnd: result.reachedEnd)
             ResumeStore.shared.pinCompletedExportIfMediaOnDisk(for: item)
             if generation == exportGeneration {
                 LANExportSourceDisplay.setFinished(item.name)

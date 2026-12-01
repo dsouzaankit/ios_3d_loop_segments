@@ -578,6 +578,12 @@ struct ExportView: View {
                 Text("Checkpoint saved. Tap Start export to continue — segments and _working.mp4 stay on the phone.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+            } else if let completedAt = resume.completedAt {
+                Label("Export complete", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Text("Reached end of file \(ResumeTimeFormat.relative(completedAt)). Start export runs it again from Start at.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             } else if resume.effectiveMs > 0 {
                 Label("Saved resume point", systemImage: "clock.arrow.circlepath")
                     .foregroundStyle(.secondary)

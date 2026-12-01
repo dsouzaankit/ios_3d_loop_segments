@@ -19,6 +19,8 @@ struct ResumeEntry: Codable, Identifiable, Hashable {
     var pinnedCompleted: Bool = false
     /// Saved `folderPath` no longer contains this file (moved/renamed on pCloud). Re-queue from the PC companion.
     var sourceUnavailable: Bool? = nil
+    /// Set when the last export reached end of file; cleared when the next export starts or is stopped.
+    var completedAt: Date? = nil
 
     var id: String { fileKey }
 
@@ -55,6 +57,8 @@ struct ResumeStatus {
     let isPaused: Bool
     let updatedAt: Date?
     let sourceDurationMs: Int64?
+    /// Last export of this file ran to end of file (Export tab "Export complete").
+    var completedAt: Date? = nil
 
     var effectiveMs: Int64 {
         ResumeSeek.effectiveMs(
@@ -162,6 +166,7 @@ final class ResumeStore: ObservableObject {
                 entry.sourceDurationMs = min(sourceDurationMs, ResumeSeek.maxPlausibleMs)
             }
             entry.sourceUnavailable = nil
+            entry.completedAt = nil
             entry.updatedAt = Date()
         }
     }
@@ -345,11 +350,14 @@ final class ResumeStore: ObservableObject {
         }
     }
 
-    func finishExport(for item: WebDAVItem) {
+    /// `reachedEnd` records completion for the Export tab; Stop / early finish clears it.
+    func finishExport(for item: WebDAVItem, reachedEnd: Bool = false) {
         upsert(item: item) { entry in
             entry.exportInProgress = false
             entry.checkpointMediaMs = nil
-            entry.updatedAt = Date()
+            let now = Date()
+            entry.completedAt = reachedEnd ? now : nil
+            entry.updatedAt = now
         }
     }
 
@@ -380,7 +388,8 @@ final class ResumeStore: ObservableObject {
             checkpointMs: entry.checkpointMediaMs,
             isPaused: entry.exportInProgress,
             updatedAt: entry.updatedAt,
-            sourceDurationMs: entry.sourceDurationMs
+            sourceDurationMs: entry.sourceDurationMs,
+            completedAt: entry.completedAt
         )
     }
 
