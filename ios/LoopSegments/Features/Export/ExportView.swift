@@ -188,6 +188,13 @@ struct ExportView: View {
                         .font(.footnote)
                         .foregroundStyle(.orange)
                 }
+                if ExportLANServer.isEnabled {
+                    LabeledContent("On this phone") {
+                        Text("http://localhost:\(String(ExportLANServer.defaultPort))/")
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                    }
+                }
                 lanPasswordRows
                 Text("PC: windows/rclone/Mount-PhoneL.cmd (or Mount-LoopSegmentsRclone.ps1) maps pcld_ios_media/ over Wi‑Fi; use the LAN IP above.")
                     .font(.footnote)

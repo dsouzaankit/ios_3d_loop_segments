@@ -14,6 +14,8 @@
 
 Build **1.0.6+** uses **AVFoundation** stream copy to `op_00.mp4` / `op_01.mp4` (no embedded ffmpeg). Required on **iOS 26.x** (ffmpeg-kit crashes at launch).
 
+**Build 456 (1.3.1):** Export tab shows **On this phone** `http://localhost:8765/` while the LAN server is on (also with no Wi‑Fi IP), for checking a running export from Safari on the phone itself. The post-export `Logs:` line mentions localhost too.
+
 **Build 455 (1.3.1):** LAN `:8765` works over **iOS tethering** (Personal Hotspot via Wi‑Fi or USB, phone at `172.20.10.1`). The listener no longer requires a Wi‑Fi‑typed interface (hotspot clients arrive on `bridge100`, so they were refused); it only keeps off cellular. The shown LAN IP falls back to the hotspot address when there is no Wi‑Fi LAN IP. On the PC, `lan-recover` sees the phone as the PC's gateway and skips the pcapd subnet check and off-subnet router reboots.
 
 **Build 454 (1.3.1):** Paused tab **Select** (top right): tick individual paused rows, then **Queue N selected** moves just those onto **Queued** as fresh jobs (same as **Move to queued** — checkpoints / parked media dropped, Pause hold released, auto-start when idle). **Select all** / **Deselect all**; **Unavailable** rows can't be picked. Tap a row outside Select mode still opens it. LAN page **Paused exports** gets the same: a checkbox per row and **Queue selected (N)** (ticks survive the status refresh); `POST /paused_exports.json` `{ "action": "queue_selected", "fileKeys": [...] }`.
