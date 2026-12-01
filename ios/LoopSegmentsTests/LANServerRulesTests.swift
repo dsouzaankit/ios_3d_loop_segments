@@ -221,4 +221,27 @@ final class LANServerRulesTests: XCTestCase {
         XCTAssertFalse(ExportLANServer.isRcloneClient(requestHeaders: headers("Range: bytes=0-")), "no User-Agent")
         XCTAssertFalse(ExportLANServer.isRcloneClient(requestHeaders: headers("X-Via: rclone/v1.68")), "rclone outside User-Agent")
     }
+
+    // MARK: Loopback login skip
+
+    func testLoopbackSkipsLoginOnlyForSameOriginOrTypedRequests() {
+        for site in ["same-origin", "none", "Same-Origin", " none "] {
+            XCTAssertTrue(
+                ExportLANServer.loopbackSkipsLogin(isLoopbackPeer: true, requestHeaders: headers("Sec-Fetch-Site: \(site)")),
+                site
+            )
+        }
+        // A web page in Safari poking localhost, or a client that sends no fetch metadata.
+        for site in ["cross-site", "same-site", ""] {
+            XCTAssertFalse(
+                ExportLANServer.loopbackSkipsLogin(isLoopbackPeer: true, requestHeaders: headers("Sec-Fetch-Site: \(site)")),
+                site
+            )
+        }
+        XCTAssertFalse(ExportLANServer.loopbackSkipsLogin(isLoopbackPeer: true, requestHeaders: headers()), "no header")
+        // LAN peers always log in, even with a same-origin header.
+        XCTAssertFalse(
+            ExportLANServer.loopbackSkipsLogin(isLoopbackPeer: false, requestHeaders: headers("Sec-Fetch-Site: same-origin"))
+        )
+    }
 }

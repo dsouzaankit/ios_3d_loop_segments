@@ -710,6 +710,9 @@ enum ExportLANServer {
         guard requiresLANWebDAVAuth(method: method, path: path, requestHeaders: requestHeaders) else {
             return true
         }
+        if loopbackSkipsLogin(isLoopbackPeer: isLoopbackPeer(connection), requestHeaders: requestHeaders) {
+            return true
+        }
         let prompt = !refusesWithoutLoginPrompt(method: method, path: path)
         guard headerValue(named: "Authorization", in: requestHeaders) != nil else {
             sendUnauthorized(connection: connection, prompt: prompt, done: done)
@@ -720,6 +723,32 @@ enum ExportLANServer {
             return false
         }
         return true
+    }
+
+    /// Safari on the phone itself (`http://localhost:8765/`) needs no login. Only for a loopback peer
+    /// whose browser marks the request same-origin or user-typed (`Sec-Fetch-Site`): a web page open
+    /// in Safari can still send requests to localhost (forms, <img>), and those arrive as
+    /// `cross-site` / `same-site`, so they keep needing the login. No header (non-browser clients,
+    /// other apps on the phone) also keeps it. LAN peers, including the PC's Cloudflare tunnel, are
+    /// never loopback.
+    static func loopbackSkipsLogin(isLoopbackPeer: Bool, requestHeaders: String) -> Bool {
+        guard isLoopbackPeer else { return false }
+        let site = headerValue(named: "Sec-Fetch-Site", in: requestHeaders)?
+            .trimmingCharacters(in: .whitespaces)
+            .lowercased()
+        return site == "same-origin" || site == "none"
+    }
+
+    static func isLoopbackPeer(_ connection: NWConnection) -> Bool {
+        guard case let .hostPort(host, _) = connection.endpoint else { return false }
+        switch host {
+        case .ipv4(let address):
+            return address.isLoopback
+        case .ipv6(let address):
+            return address.isLoopback || (address.asIPv4?.isLoopback ?? false)
+        default:
+            return false
+        }
     }
 
     /// The /xr debug POST fires in the background (often on AR exit). Its 401 leaves out
@@ -736,6 +765,9 @@ enum ExportLANServer {
         connection: NWConnection,
         done: @escaping () -> Void
     ) -> Bool {
+        if loopbackSkipsLogin(isLoopbackPeer: isLoopbackPeer(connection), requestHeaders: requestHeaders) {
+            return true
+        }
         guard headerValue(named: "Authorization", in: requestHeaders) != nil else {
             sendUnauthorized(connection: connection, done: done)
             return false

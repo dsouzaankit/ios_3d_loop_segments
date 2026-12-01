@@ -14,6 +14,8 @@
 
 Build **1.0.6+** uses **AVFoundation** stream copy to `op_00.mp4` / `op_01.mp4` (no embedded ffmpeg). Required on **iOS 26.x** (ffmpeg-kit crashes at launch).
 
+**Build 461 (1.3.1):** Safari on the phone itself (`http://localhost:8765/`) opens the LAN pages with **no login**. Only for loopback connections whose request Safari marks `Sec-Fetch-Site: same-origin` or `none` (typed or tapped link); a web page poking localhost (`cross-site` / `same-site`), clients without that header, and every LAN peer (PC, Quest, the PC's Cloudflare tunnel) still need the login.
+
 **Build 460 (1.3.1):** The Export tab shows **Export complete** (with when) after an export reaches the end of the file, also after leaving and reopening the tab. Starting a new export or Stop clears it.
 
 **Build 459 (1.3.1):** The Export tab's **On this phone** `http://localhost:8765/` is a tappable link (opens Safari); **Copy localhost URL** stays.
