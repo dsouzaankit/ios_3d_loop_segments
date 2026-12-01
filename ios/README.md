@@ -14,6 +14,8 @@
 
 Build **1.0.6+** uses **AVFoundation** stream copy to `op_00.mp4` / `op_01.mp4` (no embedded ffmpeg). Required on **iOS 26.x** (ffmpeg-kit crashes at launch).
 
+**Build 458 (1.3.1):** Drops build 457's Safari Private-tab hint; the **Copy localhost URL** button stays.
+
 **Build 457 (1.3.1):** **Copy localhost URL** button under the Export tab's **On this phone** row, plus a hint to paste it into a Safari **Private** tab (iOS offers apps no way to open one directly).
 
 **Build 456 (1.3.1):** Export tab shows **On this phone** `http://localhost:8765/` while the LAN server is on (also with no Wi‑Fi IP), for checking a running export from Safari on the phone itself. The post-export `Logs:` line mentions localhost too.

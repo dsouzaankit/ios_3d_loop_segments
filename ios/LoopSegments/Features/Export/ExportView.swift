@@ -200,9 +200,6 @@ struct ExportView: View {
                         UIPasteboard.general.string = localhostURL
                         copiedLocalhostURL = true
                     }
-                    Text("Paste it into a Safari Private tab (long-press Safari → New Private Tab) to check a running export without saving the LAN password or cached pages.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
                 }
                 lanPasswordRows
                 Text("PC: windows/rclone/Mount-PhoneL.cmd (or Mount-LoopSegmentsRclone.ps1) maps pcld_ios_media/ over Wi‑Fi; use the LAN IP above.")
