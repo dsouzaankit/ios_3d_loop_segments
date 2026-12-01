@@ -29,6 +29,8 @@ param(
     [switch]$SkipGoHome,
     # Do not POST wifi_www_probe.json before Home (default: probe Wi-Fi->www; bounce phone AP on fail).
     [switch]$SkipWifiWwwProbeOnQuit,
+    # Leave iPhone USB tethering on at quit (default: when tethered, run the "Hotspot Toggle" shortcut).
+    [switch]$SkipTetherOffOnQuit,
     # Do not force Chromium UI dark mode (default: --force-dark-mode only; no WebContentsForceDark -
     # page auto-darkening can hide media seekbars / controls on pCloud and similar players).
     [switch]$NoDarkMode,
@@ -2414,6 +2416,44 @@ function Invoke-KeepAliveResetOnFinish {
     }
 }
 
+function Invoke-TetherOffOnFinish {
+    # Soft: if the PC is on iPhone USB tethering, turn Personal Hotspot off via the "Hotspot Toggle"
+    # shortcut (safe as a toggle: it only runs while the tether is up) (usb\Enable-IphoneTetheringViaUsb.ps1 -Off). Runs after the Keep Alive reset / Wi-Fi
+    # probe (they may reach :8765 over the tether). Opening the shortcut restarts Loop Segments,
+    # which then quits itself.
+    if ($SkipTetherOffOnQuit) {
+        Write-Host "[tether] Leaving USB tethering as it is (-SkipTetherOffOnQuit)"
+        return
+    }
+    $tetherUp = $null -ne (Get-NetAdapter -ErrorAction SilentlyContinue |
+        Where-Object { $_.InterfaceDescription -like 'Apple Mobile Device Ethernet*' -and $_.Status -eq 'Up' })
+    if (-not $tetherUp) {
+        Write-Host "[tether] Not on iPhone USB tethering - nothing to turn off"
+        return
+    }
+    $tetherPs1 = Join-Path $UsbDir "Enable-IphoneTetheringViaUsb.ps1"
+    if (-not (Test-Path -LiteralPath $tetherPs1)) {
+        Write-Warning "[tether] Missing $tetherPs1"
+        return
+    }
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $code = 1
+    try {
+        # Let it go Home itself: Shortcuts is left in front, and the finish Home only acts on Loop Segments.
+        & $tetherPs1 -Off -NoWaitEnter
+        $code = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }
+    } catch {
+        Write-Warning "[tether] $($_.Exception.Message)"
+    } finally {
+        $ErrorActionPreference = $prev
+        $global:LASTEXITCODE = 0
+    }
+    if ($code -ne 0) {
+        Write-Warning "[tether] Hotspot off did not succeed (exit $code) - turn Personal Hotspot off on the iPhone"
+    }
+}
+
 function Invoke-GoIphoneHome {
     # Finish-time Home; shared implementation also used after brief startup USB foreground.
     Invoke-BackgroundLoopSegmentsViaUsb -Label 'home' -FailNeedsEnter
@@ -2426,7 +2466,7 @@ function Invoke-CompanionGracefulFinish {
     $script:CompanionFinished = $true
 
     Write-Host ""
-    Write-Host "[run] Finishing companion ($Reason): Quest cleanup in the background (LAN tabs, history, SKYBOX WebDAV server, proximity sensor), close Chromium, unmap Skybox AirScreen, quit Skybox if we started it, stop rclone mount+DLNA, sync profile, clear local, Keep Alive reset, Wi-Fi->www probe, Home on phone..." -ForegroundColor Cyan
+    Write-Host "[run] Finishing companion ($Reason): Quest cleanup in the background (LAN tabs, history, SKYBOX WebDAV server, proximity sensor), close Chromium, unmap Skybox AirScreen, quit Skybox if we started it, stop rclone mount+DLNA, sync profile, clear local, Keep Alive reset, Wi-Fi->www probe, USB tethering off, Home on phone..." -ForegroundColor Cyan
 
     try {
         # Quest cleanup (LAN tabs, history, proximity sensor) runs in the background while Chromium
@@ -2457,6 +2497,7 @@ function Invoke-CompanionGracefulFinish {
         Invoke-KeepAliveResetOnFinish
         # Probe while Loop Segments is still foreground (Home/background can kill :8765 if Keep Alive is off).
         Invoke-PhoneWifiWwwProbeBeforeHome
+        Invoke-TetherOffOnFinish
         Invoke-GoIphoneHome
         Write-Host "[run] Companion finish complete." -ForegroundColor Green
         if ($script:HomeFailedNeedEnter) {

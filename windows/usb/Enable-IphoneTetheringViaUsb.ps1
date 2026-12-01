@@ -1,0 +1,385 @@
+# Entry may start under Windows PowerShell 5.1; re-launch with pwsh.
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+  Turn on iPhone USB tethering (Personal Hotspot) when the phone is on USB.
+
+.DESCRIPTION
+  pymobiledevice3 / lockdown has no Personal Hotspot switch, so this goes through
+  a one-time iPhone shortcut:
+
+    Shortcuts > + > add action "Set Personal Hotspot" (Toggle) > name it "Hotspot Toggle"
+
+  (Separate On / Off shortcuts also work: pass -ShortcutName / -OffShortcutName.)
+
+  The script launches Loop Segments over USB with -openURL
+  shortcuts://run-shortcut?name=Hotspot%20Toggle (Open-LinkViaLoopSegments.py; build 428+),
+  which runs the shortcut. With Hotspot on, iOS adds the USB network interface and
+  Windows brings up "Apple Mobile Device Ethernet" (172.20.10.x). The script waits for
+  that adapter to get an IPv4, then sends the phone back to the Home Screen.
+
+  A toggle is only run when the tether state says which way it will go: to turn on, only
+  when no tether is up after waiting -GraceSec (a phone whose Hotspot is already on brings
+  the USB adapter up by itself in that time); with -Off, only while the tether is up.
+  Edge case: Hotspot on but the adapter slower than -GraceSec -> the toggle turns it off;
+  the script then reports FAILED and a re-run turns it back on.
+
+  On success the phone's tether IP (the adapter's gateway, normally 172.20.10.1) is saved
+  as phoneLanHost in loop-segments-windows.json, and a DONE / FAILED summary is printed
+  (PC adapter IP, phone IP, phoneLanHost change, whether the :8765 LAN page answers).
+  A direct run then waits for Enter; -Watch prints the summary (with a beep) and keeps watching.
+
+  The phone must be unlocked (USB launch fails on a locked phone).
+
+  -Watch keeps running and does this each time an iPhone is plugged in.
+
+  -Off does the reverse (the companion runs it on quit): if "Apple Mobile Device Ethernet"
+  is up, it runs the shortcut again ("Hotspot Toggle" -> off), waits for the
+  adapter to go down, and goes Home. Not tethered = nothing to do (exit 0). phoneLanHost
+  is left as it is. Running a shortcut restarts Loop Segments, which then quits itself.
+
+.PARAMETER ShortcutName
+  iPhone shortcut that turns Hotspot on: "Set Personal Hotspot" Toggle or On
+  (default "Hotspot Toggle").
+
+.PARAMETER Off
+  Turn tethering off instead (only when the PC is tethered).
+
+.PARAMETER OffShortcutName
+  -Off: shortcut that turns Hotspot off: Toggle or Off (default "Hotspot Toggle").
+
+.PARAMETER WaitSec
+  How long to wait for the tether adapter to come up (or, with -Off, go down) after
+  running the shortcut (default 40).
+
+.PARAMETER GraceSec
+  Before running the shortcut, wait this long for the tether to come up by itself
+  (Hotspot already on). Default 8; 0 = run the shortcut straight away.
+
+.PARAMETER Watch
+  Keep running; turn tethering on whenever an iPhone is newly plugged in.
+
+.PARAMETER PollSec
+  -Watch: seconds between USB checks (default 3).
+
+.PARAMETER NoGoHome
+  Leave the Shortcuts app in front instead of going to the Home Screen.
+
+.PARAMETER NoWaitEnter
+  Never wait for Enter before closing.
+
+.EXITCODES
+  0  Tether adapter up (already, or after the shortcut); -Off: tether down / was not up
+  1  Shortcut / launch failed, or adapter did not come up (-Off: go down) in time
+  2  No USB iPhone
+
+.EXAMPLE
+  .\Enable-IphoneTetheringViaUsb.ps1
+
+.EXAMPLE
+  .\Enable-IphoneTetheringViaUsb.ps1 -Watch
+
+.EXAMPLE
+  .\Enable-IphoneTetheringViaUsb.ps1 -Off
+#>
+[CmdletBinding()]
+param(
+    [string] $ShortcutName = 'Hotspot Toggle',
+    [switch] $Off,
+    [string] $OffShortcutName = 'Hotspot Toggle',
+    [int] $WaitSec = 40,
+    [int] $GraceSec = 8,
+    [switch] $Watch,
+    [int] $PollSec = 3,
+    [switch] $NoGoHome,
+    [switch] $NoWaitEnter
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+$PwshHelper = Join-Path (Split-Path -Parent $PSScriptRoot) "lib\Get-LoopSegmentsPwsh.ps1"
+if (-not (Test-Path -LiteralPath $PwshHelper)) {
+    throw "Missing $PwshHelper"
+}
+. $PwshHelper
+Ensure-LoopSegmentsPwshHost -ScriptPath $PSCommandPath -BoundParameters $PSBoundParameters
+
+$PythonHelper = Join-Path (Split-Path -Parent $PSScriptRoot) "lib\Get-LoopSegmentsPython.ps1"
+if (-not (Test-Path -LiteralPath $PythonHelper)) {
+    throw "Missing shared Python helper: $PythonHelper"
+}
+. $PythonHelper
+
+$WindowsLib = Join-Path (Split-Path -Parent $PSScriptRoot) "lib\LoopSegments-Windows.ps1"
+if (-not (Test-Path -LiteralPath $WindowsLib)) {
+    throw "Missing $WindowsLib"
+}
+. $WindowsLib
+
+$OpenPy = Join-Path $PSScriptRoot 'Open-LinkViaLoopSegments.py'
+$TetherAdapterMatch = 'Apple Mobile Device Ethernet*'
+
+function Write-Tether([string] $Message, [string] $Color = 'Gray') {
+    Write-Host "[tether] $Message" -ForegroundColor $Color
+}
+
+function Wait-EnterToClose {
+    if ($NoWaitEnter -or $Watch) { return }
+    Write-Host ""
+    Write-Host "Press Enter to close..." -ForegroundColor Yellow
+    [void](Read-Host)
+}
+
+function Get-TetherState {
+    # Returns $null (no adapter), or { Name; Status; IPv4 } (IPv4 '' until DHCP is done).
+    $ad = Get-NetAdapter -ErrorAction SilentlyContinue |
+        Where-Object { $_.InterfaceDescription -like $TetherAdapterMatch } |
+        Select-Object -First 1
+    if ($null -eq $ad) { return $null }
+    $ip = ''
+    if ($ad.Status -eq 'Up') {
+        $addr = Get-NetIPAddress -InterfaceIndex $ad.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+            Where-Object { $_.IPAddress -notlike '169.254.*' } |
+            Select-Object -First 1
+        if ($addr) { $ip = $addr.IPAddress }
+    }
+    $gw = ''
+    if ($ip) {
+        # The phone is the tether network's gateway (normally 172.20.10.1).
+        $route = Get-NetRoute -InterfaceIndex $ad.ifIndex -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($route -and $route.NextHop -ne '0.0.0.0') { $gw = [string]$route.NextHop }
+    }
+    [pscustomobject]@{ Name = $ad.Name; Status = [string]$ad.Status; IPv4 = $ip; PhoneIp = $gw }
+}
+
+function Complete-Tethering($State, [string] $How) {
+    # Save the phone's tether IP as phoneLanHost and print a summary. Returns 0.
+    $phoneIp = if ($State.PhoneIp) { $State.PhoneIp } else { '172.20.10.1' }
+    $saved = ''
+    try {
+        Initialize-LoopSegmentsWindowsConfig
+        $settings = Get-LoopSegmentsWindowsSettings
+        $old = [string]$settings.phoneLanHost
+        if ($old -ne $phoneIp) {
+            $settings.phoneLanHost = $phoneIp
+            Save-LoopSegmentsWindowsSettings -Settings $settings -Quiet
+            $saved = "updated ($(if ($old) { $old } else { 'empty' }) -> $phoneIp)"
+        } else {
+            $saved = 'already set'
+        }
+        if ([string]$settings.phoneLanHostSource -eq 'usb') {
+            $saved += "; NOTE phoneLanHostSource=usb, so the companion replaces it with the phone's Wi-Fi IP at start"
+        }
+    } catch {
+        $saved = "NOT saved: $($_.Exception.Message)"
+    }
+    $port = 8765
+    try { $port = Get-LoopSegmentsLanPort } catch {}
+    $lan = 'not answering (Loop Segments LAN page not running?)'
+    try {
+        if (Test-LoopSegmentsLanHttpLooksLikeApp -HostName $phoneIp -Port $port) { $lan = 'answering' }
+    } catch {}
+
+    [console]::Beep(880, 150)
+    Write-Host ''
+    Write-Host '==================== iPhone USB tethering: DONE ====================' -ForegroundColor Green
+    Write-Host "  How:          $How"
+    Write-Host "  PC adapter:   '$($State.Name)'  $($State.IPv4)"
+    Write-Host "  Phone IP:     $phoneIp"
+    Write-Host "  phoneLanHost: $saved  ($(Get-LoopSegmentsWindowsConfigPath))"
+    Write-Host "  LAN page:     http://${phoneIp}:$port/  $lan"
+    Write-Host '=====================================================================' -ForegroundColor Green
+    return 0
+}
+
+function Write-TetherFailed([string] $Why) {
+    Write-Host ''
+    Write-Host '=================== iPhone USB tethering: FAILED ===================' -ForegroundColor Red
+    Write-Host "  $Why"
+    Write-Host '  phoneLanHost: unchanged'
+    Write-Host '=====================================================================' -ForegroundColor Red
+}
+
+function Wait-TetherUp([int] $Seconds, [switch] $Quiet) {
+    # Poll until the adapter has an IPv4; returns the state or $null.
+    $deadline = (Get-Date).AddSeconds([Math]::Max(1, $Seconds))
+    $shown = ''
+    while ((Get-Date) -lt $deadline) {
+        $s = Get-TetherState
+        if ($s -and $s.Status -eq 'Up' -and $s.IPv4) { return $s }
+        if (-not $Quiet) {
+            $now = if ($null -eq $s) { 'no adapter yet' } else { "'$($s.Name)' $($s.Status), waiting for DHCP" }
+            if ($now -ne $shown) { Write-Tether $now DarkGray; $shown = $now }
+        }
+        Start-Sleep -Seconds 1
+    }
+    return $null
+}
+
+function Get-UsbIphoneSerials {
+    # Plugged-in iPhones per Windows PnP (cheap; no Python). Apple VID 05AC, iPhone PIDs 12xx,
+    # composite device only (no &MI_ interface entries).
+    @(Get-CimInstance Win32_PnPEntity -Filter "DeviceID LIKE 'USB\\VID_05AC&PID_12%'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.DeviceID -notmatch '&MI_' -and $_.Status -eq 'OK' } |
+        ForEach-Object { ($_.DeviceID -split '\\')[-1] } |
+        Sort-Object -Unique)
+}
+
+function Invoke-GoHome {
+    if ($NoGoHome) { return }
+    $code = "import asyncio,sys; sys.path.insert(0, r'$PSScriptRoot'); from loopsegments_dvt import go_home; asyncio.run(go_home())"
+    $r = Invoke-LoopSegmentsPythonRuntime -Runtime $script:rt -ArgumentList @('-c', $code)
+    if ($r.ExitCode -ne 0) {
+        Write-Tether "Home Screen step failed (ignored): $(($r.Lines | Select-Object -Last 1))" DarkYellow
+    }
+}
+
+function Get-UsbIphone {
+    # First USB iPhone per usbmuxd, or $null.
+    $list = Invoke-LoopSegmentsPythonRuntime -Runtime $script:rt -ArgumentList @('-m', 'pymobiledevice3', 'usbmux', 'list')
+    $devices = @()
+    try { $devices = @(($list.Lines -join "`n") | ConvertFrom-Json) } catch { $devices = @() }
+    @($devices | Where-Object { $_.ConnectionType -eq 'USB' }) | Select-Object -First 1
+}
+
+function Invoke-ShortcutViaLoopSegments([string] $Name) {
+    # Runs an iPhone shortcut through Loop Segments (-openURL). Returns '' on success, else why it failed.
+    # Note: this restarts Loop Segments, and it quits itself 1.5 s after opening the link.
+    $link = 'shortcuts://run-shortcut?name=' + [uri]::EscapeDataString($Name)
+    Write-Tether "Running shortcut '$Name' via Loop Segments..."
+    $r = Invoke-LoopSegmentsPythonRuntime -Runtime $script:rt -ArgumentList @($OpenPy, $link)
+    if ($r.ExitCode -eq 0) { return '' }
+    $last = [string]($r.Lines | Where-Object { $_ -match '^(LAUNCHED|NOT_INSTALLED|LAUNCH_FAILED|NO_DEVICE)' } | Select-Object -Last 1)
+    if (-not $last) { $last = [string]($r.Lines | Select-Object -Last 1) }
+    $hint = if ($last -like 'NOT_INSTALLED*') {
+        'Loop Segments (build 428+) must be installed - it opens the link.'
+    } else { 'Is the phone unlocked?' }
+    return "Could not open the shortcut link: $last. $hint"
+}
+
+function Disable-Tethering {
+    # Turn Hotspot off if the PC is tethered. Returns an exit code (0 / 1 / 2).
+    $s = Get-TetherState
+    if ($null -eq $s -or $s.Status -ne 'Up') {
+        Write-Tether 'Not tethered over USB - nothing to turn off.' Green
+        return 0
+    }
+    Write-Tether "Tethered: '$($s.Name)' $($s.IPv4) - turning Personal Hotspot off..."
+    if ($null -eq (Get-UsbIphone)) {
+        Write-Tether 'Adapter is up but usbmuxd sees no USB iPhone - skipped.' Yellow
+        return 2
+    }
+    $err = Invoke-ShortcutViaLoopSegments $OffShortcutName
+    if ($err) {
+        Write-Tether $err Red
+        return 1
+    }
+    $deadline = (Get-Date).AddSeconds([Math]::Max(5, $WaitSec))
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 1
+        $s = Get-TetherState
+        if ($null -eq $s -or $s.Status -ne 'Up') {
+            Invoke-GoHome
+            Write-Tether "Personal Hotspot off (shortcut '$OffShortcutName'); USB tether is down." Green
+            return 0
+        }
+    }
+    Write-Tether "Tether still up ${WaitSec}s after '$OffShortcutName'. Check the shortcut: Set Personal Hotspot (Toggle / Off)." Red
+    Invoke-GoHome
+    return 1
+}
+
+function Enable-Tethering {
+    # One attempt. Returns an exit code (0 / 1 / 2).
+    $s = Get-TetherState
+    if ($s -and $s.Status -eq 'Up' -and $s.IPv4) {
+        return (Complete-Tethering $s 'already tethered')
+    }
+    # Hotspot already on: the adapter shows up by itself a few seconds after plug-in.
+    # Wait for that first, so the toggle shortcut is not run (it would turn Hotspot off).
+    if ($GraceSec -gt 0) {
+        Write-Tether "Waiting up to ${GraceSec}s for the tether to come up by itself..."
+        $s = Wait-TetherUp -Seconds $GraceSec -Quiet
+        if ($s) { return (Complete-Tethering $s 'Hotspot was already on') }
+    }
+
+    $usb = Get-UsbIphone
+    if ($null -eq $usb) {
+        Write-TetherFailed 'No iPhone on USB (plug in, unlock, Trust this computer).'
+        return 2
+    }
+    Write-Tether "iPhone on USB: $($usb.DeviceName) (iOS $($usb.ProductVersion))"
+
+    $err = Invoke-ShortcutViaLoopSegments $ShortcutName
+    if ($err) {
+        Write-TetherFailed $err
+        return 1
+    }
+
+    $s = Wait-TetherUp -Seconds ([Math]::Max(5, $WaitSec))
+    if ($s) {
+        Invoke-GoHome
+        return (Complete-Tethering $s "shortcut '$ShortcutName'")
+    }
+
+    Write-TetherFailed "Tether adapter did not come up within ${WaitSec}s after running '$ShortcutName'."
+    Write-Host @"
+  Check on the iPhone:
+   - Shortcuts has a shortcut named '$ShortcutName' with "Set Personal Hotspot" (Toggle / On)
+     (run it once by hand; allow it if iOS asks).
+   - If it is a Toggle and Hotspot was already on, it is now OFF: run this again.
+   - Settings > Personal Hotspot works with your carrier plan.
+  On the PC: "Apple Mobile Device Ethernet" needs Apple's driver (iTunes / Apple Devices).
+"@ -ForegroundColor Yellow
+    return 1
+}
+
+# ---------------------------------------------------------------------------
+
+$script:rt = Get-LoopSegmentsPythonRuntime -RequirePymobiledevice3
+if ($null -eq $script:rt) {
+    Write-Tether 'No Python with pymobiledevice3.' Red
+    Write-Host (Get-LoopSegmentsPythonInstallHint)
+    Wait-EnterToClose
+    exit 1
+}
+if (-not (Test-Path -LiteralPath $OpenPy)) {
+    throw "Missing $OpenPy"
+}
+
+if ($Off) {
+    $code = Disable-Tethering
+    Wait-EnterToClose
+    exit $code
+}
+
+if (-not $Watch) {
+    $code = Enable-Tethering
+    Wait-EnterToClose
+    exit $code
+}
+
+Write-Tether "Watching for an iPhone on USB (every ${PollSec}s; Ctrl+C to stop)..." Cyan
+$seen = @{}       # serial -> $true while plugged in
+$lastTry = @{}    # serial -> time of the last attempt (Hotspot on re-enumerates the USB device)
+$cooldown = [TimeSpan]::FromSeconds([Math]::Max(60, $WaitSec + 20))
+while ($true) {
+    $now = Get-UsbIphoneSerials
+    foreach ($serial in $now) {
+        if ($seen.ContainsKey($serial)) { continue }
+        $seen[$serial] = $true
+        if ($lastTry.ContainsKey($serial) -and ((Get-Date) - $lastTry[$serial]) -lt $cooldown) { continue }
+        Write-Tether "iPhone plugged in ($serial)." Cyan
+        $lastTry[$serial] = Get-Date
+        [void](Enable-Tethering)
+    }
+    foreach ($serial in @($seen.Keys)) {
+        if ($now -notcontains $serial) {
+            $seen.Remove($serial)
+            Write-Tether "iPhone unplugged ($serial)." DarkGray
+        }
+    }
+    Start-Sleep -Seconds ([Math]::Max(1, $PollSec))
+}

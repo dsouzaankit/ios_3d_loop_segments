@@ -93,6 +93,7 @@ Prefer **`Run-PCloudWebCompanion.ps1`** (wrapper: Enter-on-error, forwards flags
 | `-KeepLocalProfile` | Do not wipe local AppData profile after upload |
 | `-SkipGoHome` | Never press iPhone Home on companion finish (default still skips when the app is already backgrounded or the phone is locked) |
 | `-SkipWifiWwwProbeOnQuit` | Do not POST `/wifi_www_probe.json` before Home (default: on-device Wi‑Fi-only www check; on fail bounce the phone LAN AP via `-BouncePhoneLanAp`, unless an export is running or the pending queue is non-empty; while the Quest after-quit history helper is waiting, the bounce is held and that helper runs it after the delete or its 2 h give-up) |
+| `-SkipTetherOffOnQuit` | Leave iPhone USB tethering on at quit (default: after the Wi-Fi probe, if "Apple Mobile Device Ethernet" is up, run the iPhone shortcut **Hotspot Toggle** (Set Personal Hotspot, Toggle; it only runs while tethered, so it turns Hotspot off) via `..\usb\Enable-IphoneTetheringViaUsb.ps1 -Off`, then Home; this restarts Loop Segments, which then quits itself) |
 | `-NoDarkMode` | Do not force Chromium UI dark mode (default: `--force-dark-mode` only) |
 | `-SkipSkybox` | Do not check/start SKYBOX VR desktop (default: start if idle, hide to tray) |
 | `-SkipVirtualDesktop` | Do not check/start Virtual Desktop Streamer (default: start if idle, hide to tray) |
