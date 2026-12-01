@@ -2,8 +2,8 @@
 # _profile_exit_watchdog.ps1). Each hook runs quest\Watch-LoopSegmentsQuestLanTab.ps1 in a
 # hidden pwsh; log lines go to %TEMP%\loopsegments-quest-lantab.log.
 #   startup : -KeepAwakeSession (background, until the companion exits) - questKeepAwakeDuringSession
-#   startup : quest_tools' Watch-QuestPushLock.ps1 -ParentPid <companion> (background): lock this PC the
-#             first time the headset starts moving after a URL push - questLockPcAfterPush
+#   startup : quest_tools' Watch-QuestPushLock.ps1 -ParentPid <companion> (background): lock this PC
+#             when the headset is in use at, or first starts moving after, a URL push - questLockPcAfterPush
 #   startup : this repo's tiles (LoopSegmentsControlTiles.ps1: SKYBOX Push / Update / Clear, PC <-> phone
 #             LAN) on the shared Quest control page that quest_tools hosts, until the companion exits
 #             - questControlPage / questSkyboxWebDav
@@ -248,7 +248,7 @@ function Start-QuestKeepAwakeInBackground {
     }
 }
 
-# Startup: lock this PC the first time the headset starts moving after a URL push (Open on Quest),
+# Startup: lock this PC when the headset is in use at, or first starts moving after, a URL push (Open on Quest),
 # for as long as this companion runs. quest_tools' Watch-QuestPushLock.ps1: one watcher shared with a
 # 3d_playlist_local workflow (a running one adds this PID to its parents and keeps going).
 function Start-QuestPushLockInBackground {
