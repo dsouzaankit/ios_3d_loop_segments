@@ -6,23 +6,25 @@
 
 .DESCRIPTION
   pymobiledevice3 / lockdown has no Personal Hotspot switch, so this goes through
-  a one-time iPhone shortcut:
+  two one-time iPhone shortcuts:
 
-    Shortcuts > + > add action "Set Personal Hotspot" (Toggle) > name it "Hotspot Toggle"
+    Shortcuts > + > add action "Set Personal Hotspot" (Turn On)  > name it "Hotspot On"
+    Shortcuts > + > add action "Set Personal Hotspot" (Turn Off) > name it "Hotspot Off"
 
-  (Separate On / Off shortcuts also work: pass -ShortcutName / -OffShortcutName.)
+  (Other names: pass -ShortcutName / -OffShortcutName. A single Toggle shortcut also works
+  for both, since each is only run when the tether state says which way it will go.)
 
   The script launches Loop Segments over USB with -openURL
-  shortcuts://run-shortcut?name=Hotspot%20Toggle (Open-LinkViaLoopSegments.py; build 428+),
+  shortcuts://run-shortcut?name=Hotspot%20On (Open-LinkViaLoopSegments.py; build 428+),
   which runs the shortcut. With Hotspot on, iOS adds the USB network interface and
   Windows brings up "Apple Mobile Device Ethernet" (172.20.10.x). The script waits for
   that adapter to get an IPv4, then sends the phone back to the Home Screen.
 
-  A toggle is only run when the tether state says which way it will go: to turn on, only
-  when no tether is up after waiting -GraceSec (a phone whose Hotspot is already on brings
-  the USB adapter up by itself in that time); with -Off, only while the tether is up.
-  Edge case: Hotspot on but the adapter slower than -GraceSec -> the toggle turns it off;
-  the script then reports FAILED and a re-run turns it back on.
+  A shortcut is only run when it is needed: to turn on, only when no tether is up after
+  waiting -GraceSec (a phone whose Hotspot is already on brings the USB adapter up by itself
+  in that time, so Loop Segments is not restarted for nothing); with -Off, only while the
+  tether is up. (With a Toggle shortcut instead of On: Hotspot on but the adapter slower
+  than -GraceSec -> it turns Hotspot off; FAILED, and a re-run turns it back on.)
 
   On success the phone's tether IP (the adapter's gateway, normally 172.20.10.1) is saved
   as phoneLanHost in loop-segments-windows.json, and a DONE / FAILED summary is printed
@@ -34,19 +36,19 @@
   -Watch keeps running and does this each time an iPhone is plugged in.
 
   -Off does the reverse (the companion runs it on quit): if "Apple Mobile Device Ethernet"
-  is up, it runs the shortcut again ("Hotspot Toggle" -> off), waits for the
+  is up, it runs the "Hotspot Off" shortcut, waits for the
   adapter to go down, and goes Home. Not tethered = nothing to do (exit 0). phoneLanHost
   is left as it is. Running a shortcut restarts Loop Segments, which then quits itself.
 
 .PARAMETER ShortcutName
-  iPhone shortcut that turns Hotspot on: "Set Personal Hotspot" Toggle or On
-  (default "Hotspot Toggle").
+  iPhone shortcut that turns Hotspot on: "Set Personal Hotspot" Turn On (or Toggle)
+  (default "Hotspot On").
 
 .PARAMETER Off
   Turn tethering off instead (only when the PC is tethered).
 
 .PARAMETER OffShortcutName
-  -Off: shortcut that turns Hotspot off: Toggle or Off (default "Hotspot Toggle").
+  -Off: shortcut that turns Hotspot off: Turn Off (or Toggle) (default "Hotspot Off").
 
 .PARAMETER WaitSec
   How long to wait for the tether adapter to come up (or, with -Off, go down) after
@@ -84,9 +86,9 @@
 #>
 [CmdletBinding()]
 param(
-    [string] $ShortcutName = 'Hotspot Toggle',
+    [string] $ShortcutName = 'Hotspot On',
     [switch] $Off,
-    [string] $OffShortcutName = 'Hotspot Toggle',
+    [string] $OffShortcutName = 'Hotspot Off',
     [int] $WaitSec = 40,
     [int] $GraceSec = 8,
     [switch] $Watch,
@@ -286,7 +288,7 @@ function Disable-Tethering {
             return 0
         }
     }
-    Write-Tether "Tether still up ${WaitSec}s after '$OffShortcutName'. Check the shortcut: Set Personal Hotspot (Toggle / Off)." Red
+    Write-Tether "Tether still up ${WaitSec}s after '$OffShortcutName'. Check the shortcut: Set Personal Hotspot (Turn Off)." Red
     Invoke-GoHome
     return 1
 }
@@ -298,7 +300,8 @@ function Enable-Tethering {
         return (Complete-Tethering $s 'already tethered')
     }
     # Hotspot already on: the adapter shows up by itself a few seconds after plug-in.
-    # Wait for that first, so the toggle shortcut is not run (it would turn Hotspot off).
+    # Wait for that first, so Loop Segments is not restarted for nothing (and a Toggle
+    # shortcut, if one is used, does not turn Hotspot off).
     if ($GraceSec -gt 0) {
         Write-Tether "Waiting up to ${GraceSec}s for the tether to come up by itself..."
         $s = Wait-TetherUp -Seconds $GraceSec -Quiet
@@ -327,9 +330,9 @@ function Enable-Tethering {
     Write-TetherFailed "Tether adapter did not come up within ${WaitSec}s after running '$ShortcutName'."
     Write-Host @"
   Check on the iPhone:
-   - Shortcuts has a shortcut named '$ShortcutName' with "Set Personal Hotspot" (Toggle / On)
+   - Shortcuts has a shortcut named '$ShortcutName' with "Set Personal Hotspot" (Turn On)
      (run it once by hand; allow it if iOS asks).
-   - If it is a Toggle and Hotspot was already on, it is now OFF: run this again.
+   - If it is a Toggle (not Turn On) and Hotspot was already on, it is now OFF: run this again.
    - Settings > Personal Hotspot works with your carrier plan.
   On the PC: "Apple Mobile Device Ethernet" needs Apple's driver (iTunes / Apple Devices).
 "@ -ForegroundColor Yellow

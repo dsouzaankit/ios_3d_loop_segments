@@ -29,7 +29,7 @@ param(
     [switch]$SkipGoHome,
     # Do not POST wifi_www_probe.json before Home (default: probe Wi-Fi->www; bounce phone AP on fail).
     [switch]$SkipWifiWwwProbeOnQuit,
-    # Leave iPhone USB tethering on at quit (default: when tethered, run the "Hotspot Toggle" shortcut).
+    # Leave iPhone USB tethering on at quit (default: when tethered, run the "Hotspot Off" shortcut).
     [switch]$SkipTetherOffOnQuit,
     # Do not pick the phone network at start-up / reset phoneLanHost at quit
     # (lan\Select-LoopSegmentsPhoneNetwork.ps1: phone LAN Wi-Fi AP 10.0.100.2, else USB tethering, else config).
@@ -2455,8 +2455,8 @@ function Invoke-KeepAliveResetOnFinish {
 }
 
 function Invoke-TetherOffOnFinish {
-    # Soft: if the PC is on iPhone USB tethering, turn Personal Hotspot off via the "Hotspot Toggle"
-    # shortcut (safe as a toggle: it only runs while the tether is up) (usb\Enable-IphoneTetheringViaUsb.ps1 -Off). Runs after the Keep Alive reset / Wi-Fi
+    # Soft: if the PC is on iPhone USB tethering, turn Personal Hotspot off via the "Hotspot Off"
+    # shortcut (usb\Enable-IphoneTetheringViaUsb.ps1 -Off). Runs after the Keep Alive reset / Wi-Fi
     # probe (they may reach :8765 over the tether). Opening the shortcut restarts Loop Segments,
     # which then quits itself.
     if ($SkipTetherOffOnQuit) {
