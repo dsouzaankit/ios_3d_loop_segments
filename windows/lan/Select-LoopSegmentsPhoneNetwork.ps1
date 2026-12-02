@@ -2,31 +2,24 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  Pick how this PC reaches the phone: the phone LAN Wi-Fi AP (10.0.100.2, "5pmY"), else iPhone USB
-  tethering, else leave loop-segments-windows.json as it is.
+  Bring up the network that the saved phoneLanHost points at: phone LAN Wi-Fi (10.0.100.x) or
+  iPhone USB tethering (172.20.10.1). Any other phoneLanHost is used as it is.
 
 .DESCRIPTION
-  Run by the companion at start-up (before lan_config.json is written) and, with -Quit, at quit.
+  Run by the companion at start-up, before lan_config.json is written. It reads phoneLanHost from
+  loop-segments-windows.json (the value left by the last session) and:
 
-  Start-up:
-   1. Wi-Fi AP. The AP counts as available when this PC gets an IPv4 on its /24 and the AP answers
-      (ping, else tcp/23 or tcp/80). Already on that /24: just checked. Otherwise the saved Wi-Fi
-      profile matching -WifiProfileMatch ("5pmY"; the 5 GHz one first) is connected with netsh
-      (scan first; on "not available" rescan, at most -MaxRescans times, then the next profile).
-      Once netsh accepts the connect, the PC gets up to -ConnectWaitSec for an IP. If no profile
-      works the PC goes back to the Wi-Fi it was on.
-      OK -> phoneLanHost = the phone's address on that Wi-Fi (-WifiPhoneHost; default: phoneLanHost
-      if already on the AP's /24, else the first phoneLanHosts entry there, else 10.0.100.10).
-   2. Else USB tethering: usb\Enable-IphoneTetheringViaUsb.ps1 -NoWaitEnter (saves the phone's
-      tether IP, normally 172.20.10.1, as phoneLanHost on success).
-   3. Tether failed too: loop-segments-windows.json is put back exactly as it was before step 1.
+   - 10.0.100.x (the /24 of -WifiApHost, 10.0.100.2): this PC's Wi-Fi joins the phone LAN AP.
+     Already on that /24: nothing to do. Otherwise it scans, then connects the saved profile
+     matching -WifiProfileMatch ("5pmY"; the 5 GHz one first) with netsh, rescanning when netsh
+     says "not available", for up to -ConnectWaitSec. If no profile gets an IP there, the PC goes
+     back to the Wi-Fi it was on. Whether the AP answers (ping, else tcp/23 or tcp/80) is reported.
+   - 172.20.10.x (USB tether, 172.20.10.0/28): runs usb\Enable-IphoneTetheringViaUsb.ps1
+     -NoWaitEnter (an already-on tether is used as it is; otherwise the "Hotspot Toggle" shortcut).
+   - Anything else (or empty): nothing is done.
 
-  -Quit: the companion has turned tethering off by then. If phoneLanHost still points at the
-  tether (172.20.10.0/28) and no tether is up, it is set back to the Wi-Fi phone host (as in step 1),
-  so later tools (deploy, rclone, Quest) aim at the phone LAN again. PC Wi-Fi is not touched.
-
-  The json is only rewritten when phoneLanHost changes. With phoneLanHostSource=usb the companion
-  still replaces phoneLanHost with the phone's USB-reported IP for its own session.
+  loop-segments-windows.json is never changed by this script: if the tether script rewrote it and
+  then failed, it is put back exactly as it was. A failed switch does not try the other network.
 
 .PARAMETER WifiApHost
   The phone LAN AP (default 10.0.100.2). Its /24 is the phone LAN.
@@ -37,50 +30,27 @@
 .PARAMETER WifiProfile
   Exact saved Wi-Fi profile to connect (default: matches of -WifiProfileMatch, 5 GHz first).
 
-.PARAMETER WifiPhoneHost
-  phoneLanHost to save when the AP is used (default: see step 1).
-
 .PARAMETER ConnectWaitSec
-  Seconds to wait for an IPv4 on the AP's /24 after netsh accepts a profile (default 7).
-
-.PARAMETER MaxRescans
-  Per profile: how many times to rescan and retry when netsh says it is not available
-  (AP out of range, or a 5 GHz AP missing from the scan cache) before moving on (default 2).
-
-.PARAMETER SkipWifi
-  Do not try the AP (tether, else keep config).
-
-.PARAMETER SkipTether
-  Do not try USB tethering (AP, else keep config).
-
-.PARAMETER Quit
-  Quit-time mode (see above).
+  Seconds to wait for an IPv4 on the AP's /24 after connecting a profile (default 25).
 
 .PARAMETER NoWaitEnter
   Never wait for Enter before closing.
 
 .EXITCODES
-  0  Wi-Fi AP chosen (-Quit: done / nothing to do)
-  3  USB tethering chosen
-  4  Neither: loop-segments-windows.json left as it was
+  0  phoneLanHost is on the phone LAN Wi-Fi and the PC is on it
+  3  phoneLanHost is the USB tether and the tether is up
+  4  phoneLanHost is something else: nothing done
+  1  The Wi-Fi join or the tether failed (phoneLanHost unchanged)
 
 .EXAMPLE
   .\lan\Select-LoopSegmentsPhoneNetwork.ps1
-
-.EXAMPLE
-  .\lan\Select-LoopSegmentsPhoneNetwork.ps1 -Quit -NoWaitEnter
 #>
 [CmdletBinding()]
 param(
     [string] $WifiApHost = '10.0.100.2',
     [string] $WifiProfileMatch = '5pmY',
     [string] $WifiProfile = '',
-    [string] $WifiPhoneHost = '',
-    [int] $ConnectWaitSec = 7,
-    [int] $MaxRescans = 2,
-    [switch] $SkipWifi,
-    [switch] $SkipTether,
-    [switch] $Quit,
+    [int] $ConnectWaitSec = 25,
     [switch] $NoWaitEnter
 )
 
@@ -99,8 +69,6 @@ $WindowsDir = Split-Path -Parent $PSScriptRoot
 . (Join-Path $WindowsDir "lib\Get-LoopSegmentsWifi.ps1")
 
 $TetherPs1 = Join-Path $WindowsDir "usb\Enable-IphoneTetheringViaUsb.ps1"
-$DefaultWifiPhoneHost = '10.0.100.10'
-$TetherAdapterMatch = 'Apple Mobile Device Ethernet*'
 
 function Write-Net([string] $Message, [string] $Color = 'Gray') {
     Write-Host "[net] $Message" -ForegroundColor $Color
@@ -125,35 +93,6 @@ function Test-InSubnet([string] $Ip, [string] $Net, [int] $Prefix) {
     $all = [uint64][uint32]::MaxValue
     $mask = ($all -shl (32 - $Prefix)) -band $all
     return (((& $toU $a) -band $mask) -eq ((& $toU $b) -band $mask))
-}
-
-function Test-TetherUp {
-    $null -ne (Get-NetAdapter -ErrorAction SilentlyContinue |
-        Where-Object { $_.InterfaceDescription -like $TetherAdapterMatch -and $_.Status -eq 'Up' })
-}
-
-function Resolve-WifiPhoneHost($Settings) {
-    if ($WifiPhoneHost) { return $WifiPhoneHost.Trim() }
-    $current = ([string]$Settings.phoneLanHost).Trim()
-    if ($current -and (Test-InSubnet $current $WifiApHost 24)) { return $current }
-    foreach ($raw in @($Settings.phoneLanHosts)) {
-        if ($null -eq $raw) { continue }
-        $e = ConvertTo-LoopSegmentsPhoneHostEntry -Raw $raw
-        if ($e -and (Test-InSubnet ([string]$e.Host) $WifiApHost 24)) { return [string]$e.Host }
-    }
-    return $DefaultWifiPhoneHost
-}
-
-function Set-PhoneLanHost([string] $NewHost, [string] $Why) {
-    $settings = Get-LoopSegmentsWindowsSettings
-    $old = ([string]$settings.phoneLanHost).Trim()
-    if ($old -eq $NewHost) {
-        Write-Net "phoneLanHost already $NewHost ($Why)." Green
-        return
-    }
-    $settings.phoneLanHost = $NewHost
-    Save-LoopSegmentsWindowsSettings -Settings $settings -Quiet
-    Write-Net "phoneLanHost $(if ($old) { $old } else { '(empty)' }) -> $NewHost ($Why) in $(Get-LoopSegmentsWindowsConfigPath)" Green
 }
 
 function Test-ApAnswers {
@@ -181,7 +120,7 @@ function Get-ApProfiles {
 function Connect-ApWifi {
     # Returns the PC's IPv4 on the AP's /24 once connected, else ''. Restores the previous Wi-Fi on failure.
     $ip = Get-LoopSegmentsPcIpv4OnSubnet -HostIp $WifiApHost -PrefixLength 24
-    if ($ip) { Write-Net "PC already on the AP's /24 ($ip)."; return $ip }
+    if ($ip) { Write-Net "PC already on the phone LAN ($ip)."; return $ip }
 
     $profiles = @(Get-ApProfiles)
     if ($profiles.Count -eq 0) {
@@ -189,31 +128,29 @@ function Connect-ApWifi {
         return ''
     }
     $before = (Get-LoopSegmentsWifiState).Current
+    Write-Net "Scanning Wi-Fi..."
     if (Request-LoopSegmentsWifiScan) { Start-Sleep -Seconds 4 }
     foreach ($p in $profiles) {
-        Write-Net "Connecting Wi-Fi to '$p' (want an IP on $WifiApHost /24, up to ${ConnectWaitSec}s once accepted)..."
-        $start = Get-Date
+        Write-Net "Connecting Wi-Fi to '$p' (want an IP on $WifiApHost /24, up to ${ConnectWaitSec}s)..."
+        $until = (Get-Date).AddSeconds([Math]::Max(5, $ConnectWaitSec))
         $accepted = $false
         $refusal = ''
-        for ($try = 0; -not $accepted; $try++) {
-            $out = (Invoke-LoopSegmentsNetsh wlan connect "name=$p") -join ' '
-            if ($out -match '(?i)completed successfully') { $accepted = $true; break }
-            $refusal = $out.Trim()
-            if ($try -ge $MaxRescans) { break }
-            # Not in the scan cache yet (5 GHz APs often missing): rescan and retry.
-            [void](Request-LoopSegmentsWifiScan)
-            Start-Sleep -Seconds 3
-        }
-        if ($accepted) {
-            $until = (Get-Date).AddSeconds([Math]::Max(3, $ConnectWaitSec))
-            while ((Get-Date) -lt $until) {
-                Start-Sleep -Seconds 1
-                $ip = Get-LoopSegmentsPcIpv4OnSubnet -HostIp $WifiApHost -PrefixLength 24
-                if ($ip) {
-                    Write-Net ("PC is on '{0}' ({1}) after {2:N1}s." -f $p, $ip, ((Get-Date) - $start).TotalSeconds) Green
-                    return $ip
+        while ((Get-Date) -lt $until) {
+            if (-not $accepted) {
+                $out = (Invoke-LoopSegmentsNetsh wlan connect "name=$p") -join ' '
+                if ($out -match '(?i)completed successfully') {
+                    $accepted = $true
+                } else {
+                    # Not in the scan cache yet (5 GHz APs often missing): rescan and retry.
+                    $refusal = $out.Trim()
+                    [void](Request-LoopSegmentsWifiScan)
+                    Start-Sleep -Seconds 3
+                    continue
                 }
             }
+            Start-Sleep -Seconds 2
+            $ip = Get-LoopSegmentsPcIpv4OnSubnet -HostIp $WifiApHost -PrefixLength 24
+            if ($ip) { Write-Net "PC is on '$p' ($ip)." Green; return $ip }
         }
         if ($accepted) { Write-Net "  '$p' connected but gave no IP on that /24." DarkGray }
         elseif ($refusal) { Write-Net "  '$p' not in range: $refusal" DarkGray }
@@ -229,81 +166,59 @@ function Connect-ApWifi {
 
 Initialize-LoopSegmentsWindowsConfig
 $ConfigPath = Get-LoopSegmentsWindowsConfigPath
+$phoneHost = ([string](Get-LoopSegmentsWindowsSettings).phoneLanHost).Trim()
+$port = 8765
+try { $port = Get-LoopSegmentsLanPort } catch {}
 
-if ($Quit) {
-    $settings = Get-LoopSegmentsWindowsSettings
-    $current = ([string]$settings.phoneLanHost).Trim()
-    if (-not (Test-InSubnet $current '172.20.10.0' 28)) {
-        Write-Net "phoneLanHost $current is not the USB tether - left as it is."
-        Exit-Net 0
+if ($phoneHost -and (Test-InSubnet $phoneHost $WifiApHost 24)) {
+    Write-Net "phoneLanHost $phoneHost is on the phone LAN Wi-Fi - joining AP $WifiApHost ..." Cyan
+    $pcIp = Connect-ApWifi
+    if (-not $pcIp) {
+        Write-Net "Could not join the phone LAN Wi-Fi - continuing with phoneLanHost $phoneHost." Yellow
+        Exit-Net 1
     }
-    if (Test-TetherUp) {
-        Write-Net "USB tethering still up - phoneLanHost $current left as it is." Yellow
-        Exit-Net 0
-    }
-    Set-PhoneLanHost (Resolve-WifiPhoneHost $settings) 'tether is off; back to the phone LAN Wi-Fi'
+    $how = Test-ApAnswers
+    if ($how) { Write-Net "AP $WifiApHost answers ($how)." Green }
+    else { Write-Net "AP $WifiApHost does not answer ping / tcp 23 / tcp 80 (PC is on $pcIp)." Yellow }
+    $lan = 'not answering yet'
+    try { if (Test-LoopSegmentsLanHttpLooksLikeApp -HostName $phoneHost -Port $port) { $lan = 'answering' } } catch {}
+    Write-Net "Using Wi-Fi. LAN page http://${phoneHost}:$port/ $lan" Green
     Exit-Net 0
 }
 
-# Snapshot: a failed tether must leave the json exactly as it was.
-$snapshot = if (Test-Path -LiteralPath $ConfigPath) { [System.IO.File]::ReadAllBytes($ConfigPath) } else { $null }
-
-# 1. Phone LAN Wi-Fi AP
-if (-not $SkipWifi) {
-    Write-Net "Checking the phone LAN Wi-Fi AP $WifiApHost ..." Cyan
-    $pcIp = Connect-ApWifi
-    if ($pcIp) {
-        $how = Test-ApAnswers
-        if ($how) {
-            $settings = Get-LoopSegmentsWindowsSettings
-            $phoneHost = Resolve-WifiPhoneHost $settings
-            Write-Net "AP $WifiApHost answers ($how) from $pcIp." Green
-            Set-PhoneLanHost $phoneHost 'phone LAN Wi-Fi AP'
-            $port = 8765
-            try { $port = Get-LoopSegmentsLanPort } catch {}
-            $lan = 'not answering yet'
-            try { if (Test-LoopSegmentsLanHttpLooksLikeApp -HostName $phoneHost -Port $port) { $lan = 'answering' } } catch {}
-            Write-Net "Using Wi-Fi. LAN page http://${phoneHost}:$port/ $lan" Green
-            Exit-Net 0
-        }
-        Write-Net "PC is on $pcIp but AP $WifiApHost does not answer." Yellow
-    } else {
-        Write-Net "Phone LAN Wi-Fi AP not reachable from this PC." Yellow
-    }
-}
-
-# 2. USB tethering
-if (-not $SkipTether) {
+if ($phoneHost -and (Test-InSubnet $phoneHost '172.20.10.0' 28)) {
+    Write-Net "phoneLanHost $phoneHost is the iPhone USB tether - turning tethering on..." Cyan
     if (-not (Test-Path -LiteralPath $TetherPs1)) {
         Write-Net "Missing $TetherPs1" Red
-    } else {
-        Write-Net "Falling back to iPhone USB tethering..." Cyan
-        $code = 1
-        $prev = $ErrorActionPreference
-        $ErrorActionPreference = 'Continue'
-        try {
-            & (Get-LoopSegmentsPwshExe) -NoProfile -ExecutionPolicy Bypass -File $TetherPs1 -NoWaitEnter
-            if ($null -ne $LASTEXITCODE) { $code = [int]$LASTEXITCODE }
-        } catch {
-            Write-Net "Tether: $($_.Exception.Message)" Red
-        } finally {
-            $ErrorActionPreference = $prev
-        }
-        if ($code -eq 0) {
-            Write-Net "Using USB tethering (phoneLanHost $(([string](Get-LoopSegmentsWindowsSettings).phoneLanHost)))." Green
-            Exit-Net 3
-        }
-        Write-Net "USB tethering failed (exit $code)." Yellow
+        Exit-Net 1
     }
+    # The tether script saves the tether IP as phoneLanHost; on failure the json is put back.
+    $snapshot = if (Test-Path -LiteralPath $ConfigPath) { [System.IO.File]::ReadAllBytes($ConfigPath) } else { $null }
+    $code = 1
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & (Get-LoopSegmentsPwshExe) -NoProfile -ExecutionPolicy Bypass -File $TetherPs1 -NoWaitEnter
+        if ($null -ne $LASTEXITCODE) { $code = [int]$LASTEXITCODE }
+    } catch {
+        Write-Net "Tether: $($_.Exception.Message)" Red
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    if ($code -eq 0) {
+        Write-Net "Using USB tethering (phoneLanHost $(([string](Get-LoopSegmentsWindowsSettings).phoneLanHost)))." Green
+        Exit-Net 3
+    }
+    if ($null -ne $snapshot) {
+        $now = if (Test-Path -LiteralPath $ConfigPath) { [System.IO.File]::ReadAllBytes($ConfigPath) } else { $null }
+        if ($null -eq $now -or -not [System.Linq.Enumerable]::SequenceEqual([byte[]]$now, [byte[]]$snapshot)) {
+            [System.IO.File]::WriteAllBytes($ConfigPath, $snapshot)
+            Write-Net "Restored $ConfigPath to how it was." DarkGray
+        }
+    }
+    Write-Net "USB tethering failed (exit $code) - continuing with phoneLanHost $phoneHost." Yellow
+    Exit-Net 1
 }
 
-# 3. Keep the json as it was
-if ($null -ne $snapshot) {
-    $now = if (Test-Path -LiteralPath $ConfigPath) { [System.IO.File]::ReadAllBytes($ConfigPath) } else { $null }
-    if ($null -eq $now -or -not [System.Linq.Enumerable]::SequenceEqual([byte[]]$now, [byte[]]$snapshot)) {
-        [System.IO.File]::WriteAllBytes($ConfigPath, $snapshot)
-        Write-Net "Restored $ConfigPath to how it was." DarkGray
-    }
-}
-Write-Net "Neither Wi-Fi AP nor USB tethering - keeping loop-segments-windows.json (phoneLanHost $(([string](Get-LoopSegmentsWindowsSettings).phoneLanHost)))." Yellow
+Write-Net "phoneLanHost $(if ($phoneHost) { $phoneHost } else { '(empty)' }) is neither the phone LAN Wi-Fi nor the USB tether - using it as it is."
 Exit-Net 4
