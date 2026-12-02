@@ -1946,6 +1946,10 @@
    *   the ring fills cyan, then flashes red (off) or green (on). While off, hand pinches are dropped
    *   before the pages' select handlers and a fist does not exit; controllers are unaffected. Quest's
    *   own hand tracking (pointing, the system gesture) stays on: a page cannot turn that off.
+   * - Both thumbs up held (same hold time) switch pinch-only on / off (window.__xrHandPinchOnly):
+   *   pinches keep playing / pausing but a fist no longer exits. The ring fills amber, then flashes
+   *   amber (pinch-only) or green (all gestures). From gestures off it turns pinches back on,
+   *   pinch-only. A thumbs-up (four fingers curled, thumb out and pointing up) is never a fist.
    * Auto-attached to <a-scene>; window.__xrHandGestures = false before load turns it off.
    */
   AFRAME.registerComponent("xr-hand-gestures", {
@@ -1975,6 +1979,7 @@
       this._fist.left = 0;
       this._fist.right = 0;
       this._both = 0;
+      this._thumbs = 0;
       this._waitOpen = false;
       this._flashUntil = 0;
       this._exitFired = false;
@@ -1982,9 +1987,10 @@
       this._armAt = performance.now() + 1500;
       this.showProgress(0);
     },
-    // Fist: every fingertip is near the wrist compared with the hand's own size
-    // (wrist → middle-finger knuckle), so it works for small and large hands.
-    isFist: function (frame, refSpace, hand) {
+    // "fist", "thumbs" (thumbs up) or "": the four fingertips near the wrist compared with the
+    // hand's own size (wrist → middle-finger knuckle), so it works for small and large hands; the
+    // thumb tip tells them apart (out past the index knuckle and pointing up = thumbs up).
+    handPose: function (frame, refSpace, hand) {
       function pos(name) {
         var joint = hand.get ? hand.get(name) : null;
         if (!joint) return null;
@@ -2012,9 +2018,22 @@
       var tips = ["index-finger-tip", "middle-finger-tip", "ring-finger-tip", "pinky-finger-tip"];
       for (var i = 0; i < tips.length; i++) {
         var tip = pos(tips[i]);
-        if (!tip || dist(tip, wrist) > size * limit) return false;
+        if (!tip || dist(tip, wrist) > size * limit) return "";
       }
-      return true;
+      // Thumb tip to index knuckle / hand size: a fist wraps the thumb over the curled fingers
+      // (expected ≈ 0.4-0.5), a thumbs-up holds it out (≈ 0.8+). Not yet measured on a Quest:
+      // window.__xrHandThumbRatio tunes it; hand-exit and hand-pinch-only log the value.
+      var indexKnuckle = pos("index-finger-phalanx-proximal");
+      var thumbBase = pos("thumb-phalanx-proximal");
+      if (!indexKnuckle || !thumbBase) return "fist";
+      var thumbOut = dist(thumb, indexKnuckle) / size;
+      this._lastThumb = Math.round(thumbOut * 100) / 100;
+      var thumbLimit = Number(window.__xrHandThumbRatio) > 0 ? Number(window.__xrHandThumbRatio) : 0.65;
+      if (thumbOut < thumbLimit) return "fist";
+      // Thumb out: up (base → tip mostly along +y in the reference space) = thumbs up. Out sideways
+      // or down is neither, so it never exits.
+      var len = dist(thumb, thumbBase);
+      return len > 0.01 && (thumb.y - thumbBase.y) / len > 0.6 ? "thumbs" : "";
     },
     showProgress: function (p, color) {
       var cam = this.el.camera;
@@ -2064,14 +2083,17 @@
         return;
       }
       var seen = { left: false, right: false };
+      var thumbs = { left: false, right: false };
       var best = 0;
       var sources = session.inputSources || [];
       for (var i = 0; i < sources.length; i++) {
         var src = sources[i];
         if (!src || !src.hand || (src.handedness !== "left" && src.handedness !== "right")) continue;
-        var fist = false;
-        try { fist = this.isFist(frame, refSpace, src.hand); } catch (eJ) {}
+        var pose = "";
+        try { pose = this.handPose(frame, refSpace, src.hand); } catch (eJ) {}
+        var fist = pose === "fist";
         seen[src.handedness] = fist;
+        thumbs[src.handedness] = pose === "thumbs";
         if (!fist) continue;
         if (!this._fist[src.handedness]) this._fist[src.handedness] = now;
         best = Math.max(best, (now - this._fist[src.handedness]) / holdMs);
@@ -2088,9 +2110,31 @@
       // After a toggle, nothing counts until both hands open (else the hand that opens
       // second would start the exit).
       if (this._waitOpen) {
-        if (seen.left || seen.right) return;
+        if (seen.left || seen.right || thumbs.left || thumbs.right) return;
         this._waitOpen = false;
       }
+      // Both thumbs up = pinch-only on / off (pinches play / pause, a fist does not exit).
+      if (thumbs.left && thumbs.right) {
+        if (!this._thumbs) this._thumbs = now;
+        var pThumbs = (now - this._thumbs) / holdMs;
+        if (pThumbs < 1) {
+          this.showProgress(pThumbs, 0xffb000);
+          return;
+        }
+        this._thumbs = 0;
+        this._waitOpen = true;
+        if (window.__xrHandGesturesOff) {
+          window.__xrHandGesturesOff = false;
+          window.__xrHandPinchOnly = true;
+        } else {
+          window.__xrHandPinchOnly = !window.__xrHandPinchOnly;
+        }
+        this._flashUntil = now + 700;
+        this.showProgress(1, window.__xrHandPinchOnly ? 0xffb000 : 0x40ff60);
+        try { xrLog("hand-pinch-only", { on: !!window.__xrHandPinchOnly, thumb: this._lastThumb }); } catch (eP) {}
+        return;
+      }
+      this._thumbs = 0;
       // Both fists = hand gestures off / on. The second fist takes over the first one's exit timer.
       if (seen.left && seen.right) {
         if (!this._both) this._both = now;
@@ -2108,7 +2152,7 @@
         return;
       }
       this._both = 0;
-      if (window.__xrHandGesturesOff) {
+      if (window.__xrHandGesturesOff || window.__xrHandPinchOnly) {
         this.showProgress(0);
         return;
       }
@@ -2116,7 +2160,7 @@
       if (best >= 1) {
         this._exitFired = true;
         this.showProgress(0);
-        try { xrLog("hand-exit", { ar: !!(sceneEl.is && sceneEl.is("ar-mode")) }); } catch (eL) {}
+        try { xrLog("hand-exit", { ar: !!(sceneEl.is && sceneEl.is("ar-mode")), thumb: this._lastThumb }); } catch (eL) {}
         try {
           if (sceneEl.exitVR) sceneEl.exitVR();
           else session.end();

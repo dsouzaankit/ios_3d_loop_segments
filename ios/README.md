@@ -14,6 +14,8 @@
 
 Build **1.0.6+** uses **AVFoundation** stream copy to `op_00.mp4` / `op_01.mp4` (no embedded ffmpeg). Required on **iOS 26.x** (ffmpeg-kit crashes at launch).
 
+**Build 464 (1.3.1):** Quest /xr hand gestures: **both thumbs up** held 1 s switch **pinch-only** on / off: pinches keep playing / pausing, a fist no longer leaves AR / VR (ring fills amber, flashes amber = pinch-only, green = all gestures). From gestures off (both fists) it turns pinches back on, pinch-only. A thumbs-up no longer counts as a fist. Engine change in `quest_tools/xr` (3d_playlist_local's XR page gets it too).
+
 **Build 463 (1.3.1):** Drops the Export tab's **Copy localhost URL** button (use **Open LAN page in app**); the localhost URL stays as selectable text. **Copy password** stays for LAN clients (Skybox, PC, rclone).
 
 **Build 462 (1.3.1):** Export tab **Open LAN page in app**: the localhost LAN page in an in-app web view (non-persistent: nothing in Safari history or iCloud tabs), and the app stays in the foreground so the server keeps running. If the server still asks for the login, the view answers with the app's LAN login (localhost only). Replaces build 459's tap-to-Safari link; **Copy localhost URL** stays.
