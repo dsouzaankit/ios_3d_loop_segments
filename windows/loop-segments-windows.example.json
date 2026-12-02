@@ -31,6 +31,7 @@
   "questCloseLanTabsOnExit": true,
   "questKeepAwakeDuringSession": true,
   "questLockPcAfterPush": true,
+  "questLockPcOnInputQuietSec": 60,
   "questControlPage": true,
   "questControlPort": 18766,
   "questControlPageOnQuest": true,

@@ -79,6 +79,9 @@ function Get-DefaultLoopSegmentsWindowsSettings {
         # Companion session: lock this PC when the headset is in use at, or first starts moving after, a URL push to it
         # (quest_tools Watch-QuestPushLock.ps1, shared with a 3d_playlist_local workflow's).
         questLockPcAfterPush = $true
+        # Same watcher: lock this PC on headset input (controller, pinch, click) after this many seconds with
+        # none, push or not. 0 = off. Read by quest_tools (lockPcOnInputQuietSec there wins).
+        questLockPcOnInputQuietSec = 60
         # Companion session (its keep-awake job, so questKeepAwakeDuringSession must be on): once the phone's
         # Keep Alive has run out (its 60 min session, not an export's) and the phone has not answered for this
         # many minutes since, and no 3d_playlist_local workflow runs, close the companion's Chromium so its
