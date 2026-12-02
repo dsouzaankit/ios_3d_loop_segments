@@ -512,6 +512,14 @@ extension ExportLANServer {
             case .success(let body):
                 do {
                     try body.write(to: fileURL, options: .atomic)
+                    // LAN page Resume / Export buttons PUT the trigger file directly. Kick the poller
+                    // (same as REST queueTrigger) so the click is consumed now, not left sitting until a
+                    // later tick starts it on top of whatever the user did since (e.g. Queue selected).
+                    if fileURL.standardizedFileURL.path == LANExportTriggerControl.triggerURL?.standardizedFileURL.path {
+                        DispatchQueue.main.async {
+                            NotificationCenter.default.post(name: .lanExportTriggerDidQueue, object: nil)
+                        }
+                    }
                     if existed {
                         sendNoContent(connection: connection, done: done)
                     } else {

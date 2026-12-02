@@ -80,6 +80,8 @@ enum LANExportTriggerControl {
     static let ackRelativePath = "\(ExportPaths.mediaExportFolderName)/scripts/export_trigger.ack.json"
     private static let enabledKey = "lanExportTriggerEnabled"
     private static let lastHandledIdKey = "lanExportTriggerLastHandledId"
+    /// Unconsumed `export_trigger.json` older than this is dropped instead of run.
+    static let maxUnconsumedTriggerAgeSeconds: TimeInterval = 300
 
     static var isEnabled: Bool {
         get {
@@ -294,6 +296,24 @@ enum LANExportTriggerControl {
     ) async -> String? {
         guard isEnabled else { return nil }
         guard let url = triggerURL, FileManager.default.fileExists(atPath: url.path) else { return nil }
+
+        // A click the app never consumed (poller stopped) must not start an export minutes later.
+        if let modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date,
+           Date().timeIntervalSince(modified) > maxUnconsumedTriggerAgeSeconds {
+            let stale = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(LANExportTrigger.self, from: $0) }
+            try? FileManager.default.removeItem(at: url)
+            let age = Int(Date().timeIntervalSince(modified))
+            writeAck(
+                command: stale?.command.rawValue ?? "unknown",
+                status: "expired",
+                message: "Dropped trigger left unconsumed for \(age) s — click again",
+                triggerId: stale?.id
+            )
+            ExportRuntimeLog.mirror(
+                "LAN trigger expired (\(age) s old, \(stale?.command.rawValue ?? "?") \(stale?.displayName ?? "")) — not started"
+            )
+            return "Trigger expired"
+        }
 
         guard let data = try? Data(contentsOf: url) else { return nil }
 

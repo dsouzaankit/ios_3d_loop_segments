@@ -249,7 +249,14 @@ extension ExportLANServer {
           window.refreshLANPlayback = function () {
             return fetch("status.json", { cache: "no-store" })
               .then(function (r) { return r.json(); })
-              .then(function (j) { applyPlaybackSection(j); return j; });
+              .then(function (j) {
+                applyExportSource(j.exportSource);
+                applyLive(j.lanLive);
+                applyPendingQueue(j.pendingExportQueue);
+                applyPausedExports(j.pausedExports);
+                applyPlaybackSection(j);
+                return j;
+              });
           };
           function applyLists(j) {
             if (!j) return;
@@ -1453,6 +1460,8 @@ extension ExportLANServer {
           var listsBtn = document.getElementById("lan-refresh-lists");
           if (statusBtn) statusBtn.onclick = refreshStatus;
           if (listsBtn) listsBtn.onclick = refreshLists;
+          // /browse putTrigger refreshes through this after an accepted trigger (monitor has no auto-poll).
+          window.refreshLANPlayback = refreshStatus;
           function applyWifiWwwProbe(j) {
             var el = document.getElementById("lan-wifi-www-probe-result");
             if (!el || !j) return;
@@ -1506,7 +1515,30 @@ extension ExportLANServer {
               cache: "no-store"
             }).then(function (r) {
               if (!r.ok) throw new Error("trigger HTTP " + r.status);
+              return refreshAfterTrigger();
             });
+          }
+          function sleepMs(ms) { return new Promise(function (res) { setTimeout(res, ms); }); }
+          // No timers on this page: wait for the phone's ack, then refresh a few times while it switches source.
+          function refreshAfterTrigger() {
+            var ackUrl = "/\(LANExportTriggerControl.ackRelativePath)";
+            var tries = 0;
+            function waitAck() {
+              if (tries++ >= 8) return Promise.resolve();
+              return sleepMs(500)
+                .then(function () { return fetch(ackUrl, { cache: "no-store" }); })
+                .then(function (r) { return r.ok ? r.json() : null; })
+                .then(function (j) {
+                  if (j && (j.status === "accepted" || j.status === "rejected")) return;
+                  return waitAck();
+                }, function () { return waitAck(); });
+            }
+            return waitAck()
+              .then(function () { return refreshStatus(); })
+              .then(function () { return sleepMs(1500); })
+              .then(function () { return refreshStatus(); })
+              .then(function () { return sleepMs(3000); })
+              .then(function () { return refreshStatus(); });
           }
           function queueParkedResume(btn) {
             if (!btn) return;
