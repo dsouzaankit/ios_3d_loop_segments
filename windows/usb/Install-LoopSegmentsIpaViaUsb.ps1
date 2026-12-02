@@ -57,7 +57,9 @@
      the repo, else PATH), signs the IPA on this PC with it and the phone's newest profile for the installed bundle id,
      and installs it over USB (..\env_setup\zsign\sidestore_sign.py): no tap, no Wi-Fi moves. Loop Segments is
      killed over USB first (LoopSegments-UsbInfo.py quit-loopsegments; a failed kill only warns). Confirmed by the new
-     build as in step 4. Not set up, or it fails: steps 2-6 as usual. -NoSignedInstall skips it.
+     build as in step 4. If the kill found it running, the new build is opened over USB afterwards
+     (Launch-LoopSegmentsViaUsb.ps1 -SkipMount, then Home), since iOS does not reopen an updated app and
+     its LAN page stays down until it runs again. Not running before: left closed. Not set up, or it fails: steps 2-6 as usual. -NoSignedInstall skips it.
      No LocalDevVPN needed: the phone prep skips it when this is ready, and before steps 2-5 the
      VPN is connected if it is not (Prepare-PhoneForSideStoreViaUsb.ps1 -ForceVpn).
      Setup on any PC: ..\setup\Set-LoopSegmentsSigning.ps1 [-P12 <SideStore export>] (zsign download,
@@ -143,6 +145,24 @@ function Invoke-WifiReorient {
     }
     if ($code -eq 0) { Write-Inst 'Wi-Fi reorient done: phone LAN page reachable.' Green }
     else { Write-Inst "Wi-Fi reorient did not finish (exit $code); the companion's start-up check will retry, or run lan\Invoke-LoopSegmentsCompanionWifiReorientAfterIpa.ps1." Yellow }
+}
+
+function Restart-LoopSegmentsAfterInstall {
+    # iOS does not reopen an app it updated, so its LAN page (:8765) stays down until it runs again.
+    # Open the new build over USB (as the companion does at start-up), then Home: it keeps serving in
+    # the background on its Keep Alive audio. A failed launch only warns: the install itself is done.
+    $ps1 = Join-Path $PSScriptRoot 'Launch-LoopSegmentsViaUsb.ps1'
+    Write-Inst 'Loop Segments was running before the install - opening the new build so the LAN page comes back...' Cyan
+    & pwsh -NoProfile -ExecutionPolicy Bypass -File $ps1 -SkipMount | ForEach-Object { Write-Host "  $_" }
+    $code = $LASTEXITCODE
+    if ($code -ne 0) {
+        $why = switch ($code) { 2 { 'no USB phone / app not found' } 3 { 'phone is locked' } default { 'launch failed' } }
+        Write-Inst "Could not open Loop Segments (exit ${code}: $why). Open it on the phone to bring the LAN page back." Yellow
+        return
+    }
+    $homeOut = Invoke-Py @($InfoPy, 'home')
+    if ($homeOut -match '(?m)^HOME\b') { Write-Inst 'Loop Segments reopened and sent to the background.' Green }
+    else { Write-Inst "Loop Segments reopened; Home did not go through ($($homeOut.Trim())) - it is still in front." Yellow }
 }
 
 function Get-InstalledApp {
@@ -458,9 +478,12 @@ if ($NoSignedInstall) {
     # Kill Loop Segments first (foreground and background Keep Alive): installd has to tear down a
     # running app to replace it, and the phone's installd has stuck on installs. An export running
     # now ends either way. A failed kill only warns; the install still runs.
+    # Remembered so a confirmed install relaunches it (the kill and the install both stop the LAN page).
+    $wasRunning = $false
     if ($beforeApp) {
         $k = Invoke-Py @($InfoPy, 'quit-loopsegments')
         $kLine = (($k -split "`n") | Where-Object { $_ -match '^(QUIT|NOT_RUNNING|STILL_RUNNING|NO_DEVICE|ERROR)\b' } | Select-Object -First 1)
+        if ($kLine -match '^(QUIT|STILL_RUNNING)\b') { $wasRunning = $true }
         if ($kLine -match '^QUIT\b') { Write-Inst 'Killed Loop Segments before the install.' }
         elseif ($kLine -match '^NOT_RUNNING\b') { Write-Inst 'Loop Segments was not running.' DarkGray }
         else { Write-Inst "Could not kill Loop Segments ($(if ($kLine) { $kLine -replace "`t", ' ' } else { 'no result' })) - installing anyway." Yellow }
@@ -476,6 +499,7 @@ if ($NoSignedInstall) {
         if ($ok) {
             Write-Inst "Installed (PC-signed): the phone now has build $ipaBuild." Green
             Restore-Vpn $true
+            if ($wasRunning) { Restart-LoopSegmentsAfterInstall }
             exit 0
         }
         Write-Inst "The phone did not report build $ipaBuild after the PC-signed install - trying SideStore." Yellow
