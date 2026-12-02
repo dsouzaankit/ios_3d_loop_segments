@@ -224,8 +224,8 @@ Separate On / Off shortcuts also work: choose **Turn** + **On** or **Off** in st
 |-------|--------|
 | Toggle safety | Turning on runs the toggle only if no tether ("Apple Mobile Device Ethernet") is up after `-GraceSec` (8 s): a phone whose Hotspot is already on brings the adapter up by itself. `-Off` runs it only while the tether is up. If the adapter is slower than `-GraceSec`, the toggle turns Hotspot off: FAILED, run again |
 | Loop Segments restarts | Opening the link restarts Loop Segments, and it quits itself 1.5 s later: Keep Alive and `:8765` stop. That includes the companion's quit step (`-SkipTetherOffOnQuit` keeps tethering on and the app running) |
-| Companion quit | After Keep Alive reset and the Wi-Fi probe (they may use the tether), the companion runs `-Off` when tethered, then Home |
-| Phone must be unlocked | The USB launch fails on a locked phone |
+| Companion quit | After Keep Alive reset and the Wi-Fi probe (they may use the tether), the companion runs `-Off` when tethered, then Home. **Unlock the phone before quitting**: on a locked phone the off step fails once, is not retried, and Personal Hotspot stays on (turn it off on the iPhone). The finish still ends with `Companion finish complete`; the sign is `[tether] Could not open the shortcut link: LAUNCH_FAILED … Failed to launch process …` then `Hotspot off did not succeed (exit 1)` |
+| Phone must be unlocked | The USB launch fails on a locked phone. The PC cannot see the lock state over USB, so the error never says "locked": a `LAUNCH_FAILED` while Keep Alive / `:8765` still answer (app alive in the background) almost always means a locked screen |
 | Route metrics | While tethered, Windows ranks the tether and Wi-Fi equally (35 each), so traffic, including Clash/Mihomo's own outgoing traffic, may use cellular data |
 | `No iPhone on USB` while Windows shows the phone | Apple Mobile Device Service is listening (`127.0.0.1:27015`) but `usbmux list` is `[]`: restart the service (admin), **then replug** the phone. A restart alone or a replug alone did not fix it |
 
