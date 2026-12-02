@@ -15,7 +15,8 @@
      says "not available", for up to -ConnectWaitSec. If no profile gets an IP there, the PC goes
      back to the Wi-Fi it was on. Whether the AP answers (ping, else tcp/23 or tcp/80) is reported.
    - 172.20.10.x (USB tether, 172.20.10.0/28): runs usb\Enable-IphoneTetheringViaUsb.ps1
-     -NoWaitEnter (an already-on tether is used as it is; otherwise the "Hotspot Toggle" shortcut).
+     -NoWaitEnter -GraceSec 0 (an already-up tether is used as it is; otherwise the "Hotspot On"
+     shortcut runs at once, without the 8 s wait for the tether to come up by itself).
    - Anything else (or empty): nothing is done.
 
   loop-segments-windows.json is never changed by this script: if the tether script rewrote it and
@@ -198,7 +199,9 @@ if ($phoneHost -and (Test-InSubnet $phoneHost '172.20.10.0' 28)) {
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        & (Get-LoopSegmentsPwshExe) -NoProfile -ExecutionPolicy Bypass -File $TetherPs1 -NoWaitEnter
+        # -GraceSec 0: "Hotspot On" is safe to run when Hotspot is already on, and at start-up the phone
+        # has usually been plugged in long enough that an already-on tether is up (checked first).
+        & (Get-LoopSegmentsPwshExe) -NoProfile -ExecutionPolicy Bypass -File $TetherPs1 -NoWaitEnter -GraceSec 0
         if ($null -ne $LASTEXITCODE) { $code = [int]$LASTEXITCODE }
     } catch {
         Write-Net "Tether: $($_.Exception.Message)" Red
