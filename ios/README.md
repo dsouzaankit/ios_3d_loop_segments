@@ -1199,3 +1199,12 @@ On-device paths stay under Application Support; clients use LAN:
 | Logs | **`http://<ip>:8765/pcld_ios_media/logs/export_latest.txt`** (or legacy **`/export_latest.txt`**) — not in the Files app |
 
 PC copy/mount/companion: [../windows/README.md](../windows/README.md). End-to-end flow: [../WORKFLOW.md](../WORKFLOW.md).
+
+## Hiding the app from Search
+
+The app itself never adds anything to Spotlight or Siri: it donates no `NSUserActivity`, Spotlight items, App Shortcuts or App Intents. When it shows up in Search, iOS put it there.
+
+| How it was hidden | In Search? | Fix |
+|-------------------|------------|-----|
+| **Remove from Home Screen** (App Library only) | **Yes.** Moving it off the Home Screen doesn't hide it | **Settings → Apps → Loop Segments → Siri** (older iOS: **Settings → Siri & Search → Loop Segments**): turn off **Show App in Search**, **Show Content in Search** and **Suggest App** |
+| **Hide and Require Face ID** (iOS 18+) | Should not be | Check **App Library → Hidden**. A zsign/USB deploy reinstalls the app and may drop it from Hidden, so hide it again after the deploy. A leftover **Siri Suggestions** entry from recent use goes away when **Suggest App** is off |
