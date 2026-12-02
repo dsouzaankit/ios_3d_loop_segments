@@ -76,12 +76,10 @@ function Get-DefaultLoopSegmentsWindowsSettings {
         questCloseLanTabsOnExit = $true
         # Companion session: hold the Quest proximity sensor off (headset stays awake and on adb), turn it back on at cleanup.
         questKeepAwakeDuringSession = $true
-        # Companion session: lock this PC when the headset is in use at, or first starts moving after, a URL push to it
-        # (quest_tools Watch-QuestPushLock.ps1, shared with a 3d_playlist_local workflow's).
-        questLockPcAfterPush = $true
-        # Same watcher: lock this PC on headset input (controller, pinch, click) after this many seconds with
-        # none, push or not. 0 = off. Read by quest_tools (lockPcOnInputQuietSec there wins).
-        questLockPcOnInputQuietSec = 60
+        # Companion session: lock this PC when the xr page enters VR / AR (Enter VR / Enter AR) on the Quest
+        # (quest_tools Watch-QuestXrLock.ps1, shared with a 3d_playlist_local workflow's). The watcher reads
+        # this itself, as quest_tools' lockPcOnXrEnter fallback (quest-tools.json wins).
+        questLockPcOnXrEnter = $true
         # Companion session (its keep-awake job, so questKeepAwakeDuringSession must be on): once the phone's
         # Keep Alive has run out (its 60 min session, not an export's) and the phone has not answered for this
         # many minutes since, and no 3d_playlist_local workflow runs, close the companion's Chromium so its

@@ -2,8 +2,8 @@
 # _profile_exit_watchdog.ps1). Each hook runs quest\Watch-LoopSegmentsQuestLanTab.ps1 in a
 # hidden pwsh; log lines go to %TEMP%\loopsegments-quest-lantab.log.
 #   startup : -KeepAwakeSession (background, until the companion exits) - questKeepAwakeDuringSession
-#   startup : quest_tools' Watch-QuestPushLock.ps1 -ParentPid <companion> (background): lock this PC
-#             when the headset is in use at, or first starts moving after, a URL push - questLockPcAfterPush
+#   startup : quest_tools' Watch-QuestXrLock.ps1 -ParentPid <companion> (background): lock this PC
+#             when the xr page enters VR / AR - questLockPcOnXrEnter (the watcher reads it itself)
 #   startup : this repo's tiles (LoopSegmentsControlTiles.ps1: SKYBOX Push / Update / Clear, PC <-> phone
 #             LAN) on the shared Quest control page that quest_tools hosts, until the companion exits
 #             - questControlPage / questSkyboxWebDav
@@ -248,26 +248,23 @@ function Start-QuestKeepAwakeInBackground {
     }
 }
 
-# Startup: lock this PC when the headset is in use at, or first starts moving after, a URL push (Open on Quest),
-# for as long as this companion runs. quest_tools' Watch-QuestPushLock.ps1: one watcher shared with a
-# 3d_playlist_local workflow (a running one adds this PID to its parents and keeps going).
-function Start-QuestPushLockInBackground {
+# Startup: lock this PC when the xr page enters VR / AR (Enter VR / Enter AR) on the Quest, for as long as
+# this companion runs. quest_tools' Watch-QuestXrLock.ps1: one watcher shared with a 3d_playlist_local
+# workflow (a running one adds this PID to its parents and keeps going). The watcher checks its own
+# on/off setting (lockPcOnXrEnter / questLockPcOnXrEnter) and exits when off.
+function Start-QuestXrLockInBackground {
     param([int] $CompanionPid = $PID)
-    if (-not (Get-QuestCompanionSetting -Name 'questLockPcAfterPush')) {
-        Write-Host '[quest] Not locking the PC after a push (questLockPcAfterPush=false)'
-        return
-    }
     try {
         . (Join-Path $PSScriptRoot 'QuestToolsPath.ps1')
-        $lock = if ($script:QuestToolsRepo) { Join-Path $script:QuestToolsRepo 'Watch-QuestPushLock.ps1' } else { '' }
+        $lock = if ($script:QuestToolsRepo) { Join-Path $script:QuestToolsRepo 'Watch-QuestXrLock.ps1' } else { '' }
         if (-not ($lock -and (Test-Path -LiteralPath $lock))) {
-            Write-Warning '[quest] Lock after push: quest_tools\Watch-QuestPushLock.ps1 not found.'
+            Write-Warning '[quest] XR lock: quest_tools\Watch-QuestXrLock.ps1 not found.'
             return
         }
         $p = Start-QuestWatchProcess -Script $lock -Arguments @('-ParentPid', "$CompanionPid")
-        Write-Host "[quest] The PC locks when the headset starts moving after a push to it (PID $($p.Id))"
+        Write-Host "[quest] The PC locks when the xr page enters VR / AR on the Quest (PID $($p.Id))"
     } catch {
-        Write-Warning "[quest] Could not start the lock-after-push watcher: $($_.Exception.Message)"
+        Write-Warning "[quest] Could not start the XR-lock watcher: $($_.Exception.Message)"
     }
 }
 
