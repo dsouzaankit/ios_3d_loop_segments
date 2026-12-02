@@ -68,6 +68,10 @@
 .PARAMETER NoWaitEnter
   Never wait for Enter before closing.
 
+.PARAMETER LaunchTimeoutSec
+  Stop a pymobiledevice3 step (the shortcut launch, the Home step, the USB check) that has not
+  finished after this many seconds (default 60): a dead USB link (usbmux list = []) hangs it for good.
+
 .EXITCODES
   0  Tether adapter up (already, or after the shortcut); -Off: tether down / was not up
   1  Shortcut / launch failed, or adapter did not come up (-Off: go down) in time
@@ -92,7 +96,8 @@ param(
     [switch] $Watch,
     [int] $PollSec = 3,
     [switch] $NoGoHome,
-    [switch] $NoWaitEnter
+    [switch] $NoWaitEnter,
+    [int] $LaunchTimeoutSec = 60
 )
 
 Set-StrictMode -Version Latest
@@ -227,10 +232,34 @@ function Get-UsbIphoneSerials {
         Sort-Object -Unique)
 }
 
+function Invoke-PythonTimed([string[]] $ArgumentList, [int] $TimeoutSec = $LaunchTimeoutSec) {
+    # Like Invoke-LoopSegmentsPythonRuntime, with a time limit: a dead USB link (usbmux list = [])
+    # can hang pymobiledevice3 for good. Returns { ExitCode; Lines; TimedOut }; ExitCode -1 on timeout.
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $script:rt.Exe
+    foreach ($a in (@(@($script:rt.Prefix) | Where-Object { $_ }) + $ArgumentList)) { [void]$psi.ArgumentList.Add([string]$a) }
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $out = $p.StandardOutput.ReadToEndAsync()
+    $err = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit([Math]::Max(1, $TimeoutSec) * 1000)) {
+        try { $p.Kill($true) } catch {}
+        return [pscustomobject]@{ ExitCode = -1; Lines = @("TIMEOUT after ${TimeoutSec}s"); TimedOut = $true }
+    }
+    $p.WaitForExit()
+    $lines = @((([string]$out.Result) + "`n" + ([string]$err.Result)) -split "`r?`n" | Where-Object { $_ -ne '' })
+    return [pscustomobject]@{ ExitCode = $p.ExitCode; Lines = $lines; TimedOut = $false }
+}
+
+$StuckUsbHint = "The USB link to the phone is stuck: if 'py -3.12 -m pymobiledevice3 usbmux list' shows [], restart 'Apple Mobile Device Service' (admin), then replug the iPhone."
+
 function Invoke-GoHome {
     if ($NoGoHome) { return }
     $code = "import asyncio,sys; sys.path.insert(0, r'$PSScriptRoot'); from loopsegments_dvt import go_home; asyncio.run(go_home())"
-    $r = Invoke-LoopSegmentsPythonRuntime -Runtime $script:rt -ArgumentList @('-c', $code)
+    $r = Invoke-PythonTimed @('-c', $code)
     if ($r.ExitCode -ne 0) {
         Write-Tether "Home Screen step failed (ignored): $(($r.Lines | Select-Object -Last 1))" DarkYellow
     }
@@ -238,7 +267,8 @@ function Invoke-GoHome {
 
 function Get-UsbIphone {
     # First USB iPhone per usbmuxd, or $null.
-    $list = Invoke-LoopSegmentsPythonRuntime -Runtime $script:rt -ArgumentList @('-m', 'pymobiledevice3', 'usbmux', 'list')
+    $list = Invoke-PythonTimed @('-m', 'pymobiledevice3', 'usbmux', 'list')
+    if ($list.TimedOut) { Write-Tether "usbmux list did not answer within ${LaunchTimeoutSec}s. $StuckUsbHint" Red }
     $devices = @()
     try { $devices = @(($list.Lines -join "`n") | ConvertFrom-Json) } catch { $devices = @() }
     @($devices | Where-Object { $_.ConnectionType -eq 'USB' }) | Select-Object -First 1
@@ -249,8 +279,9 @@ function Invoke-ShortcutViaLoopSegments([string] $Name) {
     # Note: this restarts Loop Segments, and it quits itself 1.5 s after opening the link.
     $link = 'shortcuts://run-shortcut?name=' + [uri]::EscapeDataString($Name)
     Write-Tether "Running shortcut '$Name' via Loop Segments..."
-    $r = Invoke-LoopSegmentsPythonRuntime -Runtime $script:rt -ArgumentList @($OpenPy, $link)
+    $r = Invoke-PythonTimed @($OpenPy, $link)
     if ($r.ExitCode -eq 0) { return '' }
+    if ($r.TimedOut) { return "The shortcut launch did not finish within ${LaunchTimeoutSec}s and was stopped. $StuckUsbHint" }
     $last = [string]($r.Lines | Where-Object { $_ -match '^(LAUNCHED|NOT_INSTALLED|LAUNCH_FAILED|NO_DEVICE)' } | Select-Object -Last 1)
     if (-not $last) { $last = [string]($r.Lines | Select-Object -Last 1) }
     $hint = if ($last -like 'NOT_INSTALLED*') {

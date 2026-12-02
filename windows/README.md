@@ -215,6 +215,25 @@ pymobiledevice3 has no Personal Hotspot switch, and over USB the PC can launch a
 
 Other names: pass `-ShortcutName` / `-OffShortcutName`.
 
+**Optional: `Hotspot Screen On` shortcut, so a Wi-Fi client (Quest) can find the hotspot.** With no Wi-Fi client joined, iOS stops advertising the hotspot's Wi-Fi name a short while after Hotspot turns on, even while the PC is tethered over USB, so the Quest's Wi-Fi scan does not list it. The Personal Hotspot screen in Settings makes iOS advertise it again, without touching the USB tether. Shortcuts > **+** > action **Set Personal Hotspot** (Turn On), then action **Open URLs** > URL `prefs:root=INTERNET_TETHERING` > rename to exactly **`Hotspot Screen On`** > **Done** (turning Hotspot on first means it also works when Hotspot is off). Then, when the Quest cannot find the hotspot (phone unlocked; switch the Quest's Wi-Fi on while it waits):
+
+```powershell
+.\usb\Open-IphoneHotspotScreen.ps1                  # open the screen, wait up to 90 s for the Quest on adb, relaunch Loop Segments
+.\usb\Open-IphoneHotspotScreen.ps1 -QuestWaitSec 0  # open the screen and relaunch at once
+```
+
+| Point | Detail |
+|-------|--------|
+| Quest already there | The Quest on adb over the hotspot (`172.20.10.x`) means nothing is run (`-Force` runs anyway) |
+| Export running | Skipped (exit 4), even with `-Force`, while the phone's `status.json` says an export is running: launching Loop Segments with the link kills the running app, export included. Open Settings > Personal Hotspot on the phone by hand instead |
+| Loop Segments restarts | The shortcut runs through Loop Segments (`-openURL`), which quits itself 1.5 s later, so Keep Alive and `:8765` stop. The script relaunches it over USB afterwards (`-NoRelaunch` skips that). Relaunching takes the Settings screen away; once joined, the Quest keeps the hotspot awake |
+| Waiting | The Quest counts as joined when it shows on adb over the hotspot: `adb devices`, `adb connect` to its last address, then to every hotspot address that answers a ping, on each known adb port (the last address's, the port it has on another network, `questAdbPort`). Without adb on the Quest, the wait runs its full `-QuestWaitSec` and exits 3, though the Quest may have joined |
+| Quest on another network | When the Quest is on adb over another network (seen: it moved to a saved Wi-Fi while Hotspot was off), the script names that Wi-Fi: Android does not leave a working network for another saved one, so pick the iPhone in the headset's Wi-Fi list while the script waits. Still there at the end: exit 5 |
+| Stuck USB | The shortcut launch is stopped after `-LaunchTimeoutSec` (60 s; exit 1) and the relaunch after `-RelaunchTimeoutSec` (180 s). Seen: turning Hotspot on dropped the phone from usbmux (`usbmux list` = `[]`) and the launch hung. Fix: restart *Apple Mobile Device Service* (admin), then replug the iPhone |
+| Companion start | With the tether up, the companion runs it once at start-up (`-QuestWaitSec 0 -NoRelaunch`; its own USB launch opens Loop Segments again just after). The Quest's Wi-Fi is usually off then (`questWifiOffOnExit`), so the advertising may lapse before you switch it on: run the script by hand then. `"hotspotScreenOnTetherStart": false` turns the start-up run off |
+
+Loop Segments cannot open the `prefs:` link itself (iOS does not let apps open Settings pages), so it goes through Shortcuts.
+
 **Optional fallback: Hotspot off on unplug.** Shortcuts > **Automation** > **+** > **Charger** > **Is Disconnected** > **Run Immediately** > action **Run Shortcut** `Hotspot Off` (or **Set Personal Hotspot** Off directly). This turns Hotspot off when the USB cable comes out, which covers a companion quit on a locked phone (below).
 
 ```powershell
@@ -225,6 +244,7 @@ Other names: pass `-ShortcutName` / `-OffShortcutName`.
 
 | Point | Detail |
 |-------|--------|
+| Stuck USB | Each pymobiledevice3 step (shortcut launch, Home, USB check) is stopped after `-LaunchTimeoutSec` (60 s); a stopped shortcut launch fails the run (exit 1). Seen: the phone dropped from usbmux (`usbmux list` = `[]`) and the launch hung for good. Fix: restart *Apple Mobile Device Service* (admin), then replug the iPhone |
 | When a shortcut runs | Turning on runs `Hotspot On` only if no tether ("Apple Mobile Device Ethernet") is up after `-GraceSec` (8 s): a phone whose Hotspot is already on brings the adapter up by itself, so Loop Segments is not restarted for nothing. `-Off` runs `Hotspot Off` only while the tether is up |
 | Loop Segments restarts | Opening the link restarts Loop Segments, and it quits itself 1.5 s later: Keep Alive and `:8765` stop. That includes the companion's quit step (`-SkipTetherOffOnQuit` keeps tethering on and the app running) |
 | Companion start | When the saved `phoneLanHost` is the tether address (`172.20.10.x`, left by the last tethered session), the companion runs this script (`-NoWaitEnter -GraceSec 0`: `Hotspot On` runs at once unless the tether is already up) at start-up, before `lan_config.json`, via `lan\Select-LoopSegmentsPhoneNetwork.ps1`. With no wait, a phone plugged in moments before start-up whose Hotspot is already on may not have its adapter up yet: `Hotspot On` then runs anyway (Hotspot stays on), which restarts Loop Segments and it quits itself; the companion's USB launch later in start-up opens it again. Plug the phone in a few seconds before starting the companion to avoid it. A saved `10.0.100.x` joins the `*5pmY*` Wi-Fi instead, with no tether. A failed tether does not fall back to Wi-Fi, and `phoneLanHost` stays `172.20.10.1`. `-SkipNetworkSelect` skips it

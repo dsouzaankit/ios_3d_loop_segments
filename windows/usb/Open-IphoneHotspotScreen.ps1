@@ -1,0 +1,324 @@
+# Entry may start under Windows PowerShell 5.1; re-launch with pwsh.
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+  Show the iPhone's Personal Hotspot screen over USB, so a Wi-Fi client (the Quest) can find the hotspot.
+
+.DESCRIPTION
+  With no Wi-Fi client joined, iOS stops advertising the hotspot's Wi-Fi name a short while after
+  Hotspot turns on, even while this PC is tethered over USB: the Quest's Wi-Fi scan then does not
+  list it. While Settings > Personal Hotspot is on screen, iOS advertises it again (the USB tether
+  is not touched).
+
+  Over USB the PC cannot open a Settings page, so this runs the iPhone shortcut -ShortcutName
+  ("Hotspot Screen On": "Set Personal Hotspot" Turn On, then "Open URLs" prefs:root=INTERNET_TETHERING) through Loop Segments
+  (Open-LinkViaLoopSegments.py, -openURL shortcuts://run-shortcut?name=...). That restarts Loop
+  Segments, and it quits itself 1.5 s later: Keep Alive and :8765 stop.
+
+  Steps:
+   1. Quest already on adb over the hotspot (172.20.10.x): nothing to do (-Force runs anyway).
+      An export running on the phone (its status.json says manualRefresh): skipped, even with -Force,
+      since launching Loop Segments with the link kills the running app and its export.
+   2. Run the shortcut (phone must be unlocked).
+   3. Wait up to -QuestWaitSec for the Quest to show on adb over the hotspot: adb devices, adb connect
+      to its last address (%TEMP%\loopsegments-quest-last-adb.txt), then adb connect to every hotspot
+      address that answers a ping, on each known adb port (the last address's, the one the Quest has
+      on another network, questAdbPort). No adb: no wait. When the Quest is on adb over another
+      network, its Wi-Fi name is shown (it will not move by itself: pick the iPhone in the headset).
+      The shortcut launch is stopped after -LaunchTimeoutSec, the relaunch after -RelaunchTimeoutSec.
+   4. Relaunch Loop Segments over USB (Launch-LoopSegmentsViaUsb.ps1) so :8765 is back, unless
+      -NoRelaunch (the companion start does that itself a moment later).
+
+.PARAMETER ShortcutName
+  iPhone shortcut that turns Personal Hotspot on and opens its screen (default "Hotspot Screen On").
+
+.PARAMETER QuestWaitSec
+  Seconds to wait for the Quest on adb over the hotspot after the screen opens (default 90; 0 = no wait).
+
+.PARAMETER NoRelaunch
+  Do not relaunch Loop Segments afterwards.
+
+.PARAMETER Force
+  Run the shortcut even when the Quest is already on adb over the hotspot.
+
+.PARAMETER NoWaitEnter
+  Never wait for Enter before closing.
+
+.EXITCODES
+  0  Quest on the hotspot (already, or joined within -QuestWaitSec), or the screen opened with no wait
+  1  The shortcut could not be run
+  2  No iPhone on USB
+  1  Also: the shortcut launch hung past -LaunchTimeoutSec (stuck USB link) and was stopped
+  3  Screen opened, but the Quest was not seen on adb over the hotspot within -QuestWaitSec
+  5  Screen opened, but the Quest stayed on adb over another network (e.g. a saved Wi-Fi): it does not
+     move to the hotspot by itself, so pick the iPhone in the headset's Wi-Fi list
+  4  Skipped: an export is running on the phone (status.json manualRefresh); the launch would kill it
+
+.EXAMPLE
+  .\usb\Open-IphoneHotspotScreen.ps1
+
+.EXAMPLE
+  .\usb\Open-IphoneHotspotScreen.ps1 -NoWaitEnter -QuestWaitSec 0 -NoRelaunch
+#>
+[CmdletBinding()]
+param(
+    [string] $ShortcutName = 'Hotspot Screen On',
+    [int] $QuestWaitSec = 90,
+    [switch] $NoRelaunch,
+    [switch] $Force,
+    [switch] $NoWaitEnter,
+    [int] $LaunchTimeoutSec = 60,
+    [int] $RelaunchTimeoutSec = 180
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+$LibDir = Join-Path (Split-Path -Parent $PSScriptRoot) "lib"
+. (Join-Path $LibDir "Get-LoopSegmentsPwsh.ps1")
+Ensure-LoopSegmentsPwshHost -ScriptPath $PSCommandPath -BoundParameters $PSBoundParameters
+. (Join-Path $LibDir "Get-LoopSegmentsPython.ps1")
+. (Join-Path $LibDir "LoopSegments-Windows.ps1")
+
+$OpenPy = Join-Path $PSScriptRoot 'Open-LinkViaLoopSegments.py'
+$LaunchPs1 = Join-Path $PSScriptRoot 'Launch-LoopSegmentsViaUsb.ps1'
+$LastAdbPath = Join-Path $env:TEMP 'loopsegments-quest-last-adb.txt'
+$HotspotPrefix = '172.20.10.'
+
+function Write-Hs([string] $Message, [string] $Color = 'Gray') {
+    Write-Host "[hotspot-screen] $Message" -ForegroundColor $Color
+}
+
+function Exit-Hs([int] $Code) {
+    if (-not $NoWaitEnter) {
+        Write-Host ""
+        Write-Host "Press Enter to close..." -ForegroundColor Yellow
+        [void](Read-Host)
+    }
+    exit $Code
+}
+
+function Find-Adb {
+    try {
+        Initialize-LoopSegmentsWindowsConfig
+        $p = [string](Get-LoopSegmentsWindowsSettings).questAdbExe
+        if ($p -and (Test-Path -LiteralPath $p)) { return $p }
+    } catch {}
+    $cmd = Get-Command -Name adb.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return [string]$cmd.Source }
+    return $null
+}
+
+function Invoke-Timed([string] $Exe, [string[]] $Arguments, [int] $TimeoutSec) {
+    # Runs a process with a time limit (a dead USB link can hang pymobiledevice3 for good).
+    # Returns { Code; Lines; TimedOut }; Code -1 and the process tree killed on timeout.
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $Exe
+    foreach ($a in $Arguments) { [void]$psi.ArgumentList.Add($a) }
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $out = $p.StandardOutput.ReadToEndAsync()
+    $err = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit($TimeoutSec * 1000)) {
+        try { $p.Kill($true) } catch {}
+        return [pscustomobject]@{ Code = -1; Lines = @(); TimedOut = $true }
+    }
+    $p.WaitForExit()
+    $lines = @((([string]$out.Result) + "`n" + ([string]$err.Result)) -split "`r?`n" | Where-Object { $_ -ne '' })
+    return [pscustomobject]@{ Code = $p.ExitCode; Lines = $lines; TimedOut = $false }
+}
+
+function Invoke-AdbQuick([string[]] $Arguments, [int] $TimeoutSec = 5) {
+    $r = Invoke-Timed $script:Adb $Arguments $TimeoutSec
+    return ($r.Lines -join "`n")
+}
+
+function Test-QuestLine([string] $Line) {
+    return ($Line -match '(?i)\bmodel:Quest' -or $Line -match '(?i)\bproduct:(hollywood|eureka|seacliff|panther|monterey)')
+}
+
+function Get-OnlineQuestSerials {
+    @((Invoke-AdbQuick @('devices', '-l')) -split "`r?`n" |
+        Where-Object { $_ -match '^\S+\s+device\b' -and (Test-QuestLine $_) } |
+        ForEach-Object { ($_ -split '\s+')[0] })
+}
+
+function Add-QuestPort([string] $Serial) {
+    # Wireless debugging keeps its port across networks (until a reboot / toggle), so the port seen on
+    # another network is the one to try on the hotspot.
+    if ($Serial -match ':(\d+)$') { [void]$script:QuestPorts.Add([int]$Matches[1]) }
+}
+
+function Get-HotspotLiveHosts {
+    # Hotspot addresses (172.20.10.2-14, not this PC) that answer a ping.
+    $mine = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        Where-Object { $_.IPAddress -like "$HotspotPrefix*" } | ForEach-Object { $_.IPAddress })
+    if ($mine.Count -eq 0) { return @() }
+    $ips = @(2..14 | ForEach-Object { "$HotspotPrefix$_" } | Where-Object { $mine -notcontains $_ })
+    @($ips | ForEach-Object -Parallel {
+        if (Test-Connection -TargetName $_ -Count 1 -TimeoutSeconds 1 -Quiet -ErrorAction SilentlyContinue) { $_ }
+    } -ThrottleLimit 16)
+}
+
+function Get-QuestOnHotspot {
+    # The Quest's adb serial (172.20.10.x:port) when it is on adb over the hotspot, else $null.
+    # Tries the last address, then every live hotspot address on each known adb port.
+    if (-not $script:Adb) { return $null }
+    $onHotspot = { @(Get-OnlineQuestSerials | Where-Object { $_ -like "$HotspotPrefix*" }) | Select-Object -First 1 }
+    $s = & $onHotspot
+    if ($s) { return $s }
+    $last = ''
+    try { if (Test-Path -LiteralPath $LastAdbPath) { $last = (Get-Content -LiteralPath $LastAdbPath -Raw).Trim() } } catch {}
+    if ($last -like "$HotspotPrefix*" -and $last -match '^\d{1,3}(\.\d{1,3}){3}:\d+$') {
+        [void](Invoke-AdbQuick @('connect', $last) 3)
+        $s = & $onHotspot
+        if ($s) { return $s }
+    }
+    foreach ($ip in (Get-HotspotLiveHosts)) {
+        foreach ($port in $script:QuestPorts) {
+            $target = "${ip}:$port"
+            if ($target -eq $last) { continue }
+            if ((Invoke-AdbQuick @('connect', $target) 3) -match '(?i)\bconnected to\b') {
+                $s = & $onHotspot
+                if ($s) { return $s }
+            }
+        }
+    }
+    return $null
+}
+
+function Get-QuestElsewhere {
+    # The Quest on adb but not over the hotspot: { Serial; Ssid } ('' = not on Wi-Fi), else $null.
+    if (-not $script:Adb) { return $null }
+    foreach ($s in (Get-OnlineQuestSerials | Where-Object { $_ -notlike "$HotspotPrefix*" })) {
+        Add-QuestPort $s
+        $st = Invoke-AdbQuick @('-s', $s, 'shell', 'cmd wifi status') 5
+        $ssid = if ($st -match 'connected to "([^"]*)"') { $Matches[1] } else { '' }
+        return [pscustomobject]@{ Serial = $s; Ssid = $ssid }
+    }
+    return $null
+}
+
+function Write-QuestElsewhere($Q) {
+    $where = if ($Q.Ssid) { "on Wi-Fi '$($Q.Ssid)'" } else { 'not on Wi-Fi' }
+    Write-Hs "Quest is $where ($($Q.Serial)), not the hotspot: it will not move by itself. In the headset: Wi-Fi > pick the iPhone." Yellow
+}
+
+function Test-PhoneExportRunning {
+    # $true while the phone's status.json says an export is running (manualRefresh), else $false.
+    # Not reachable (Loop Segments not running / suspended): $false.
+    try {
+        Initialize-LoopSegmentsWindowsConfig
+        foreach ($entry in @(Get-LoopSegmentsPhoneHostEntries)) {
+            try {
+                $status = Invoke-LoopSegmentsPhoneLANJson -Entry $entry -RelativePath 'status.json' -TimeoutSec 4
+                $flag = $status.PSObject.Properties['manualRefresh']
+                if ($flag -and [bool]$flag.Value) { return $true }
+            } catch {}
+        }
+    } catch {}
+    return $false
+}
+
+function Invoke-Relaunch {
+    if ($NoRelaunch) { return }
+    Write-Hs "Relaunching Loop Segments over USB (brings :8765 back)..."
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $r = Invoke-Timed (Get-LoopSegmentsPwshExe) @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $LaunchPs1) $RelaunchTimeoutSec
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    if ($r.Code -eq 0) { Write-Hs "Loop Segments relaunched." Green; return }
+    if ($r.TimedOut) {
+        Write-Hs "Loop Segments relaunch did not finish within ${RelaunchTimeoutSec}s (USB link stuck?): open it on the phone." Yellow
+        return
+    }
+    $r.Lines | Select-Object -Last 4 | ForEach-Object { Write-Host "  $_" -ForegroundColor DarkGray }
+    Write-Hs "Loop Segments relaunch failed (exit $($r.Code)): open it on the phone." Yellow
+}
+
+# ---------------------------------------------------------------------------
+
+$script:Adb = Find-Adb
+if (-not $script:Adb) { Write-Hs "adb not found: the Quest cannot be checked or waited for." DarkYellow }
+
+$script:QuestPorts = [System.Collections.Generic.List[int]]::new()
+try { if (Test-Path -LiteralPath $LastAdbPath) { Add-QuestPort ((Get-Content -LiteralPath $LastAdbPath -Raw).Trim()) } } catch {}
+$elsewhere = Get-QuestElsewhere   # also learns the Quest's current adb port
+try { $p = [int](Get-LoopSegmentsWindowsSettings).questAdbPort; if ($p -gt 0) { [void]$script:QuestPorts.Add($p) } } catch {}
+$script:QuestPorts = [System.Collections.Generic.List[int]]@($script:QuestPorts | Select-Object -Unique)
+
+$quest = Get-QuestOnHotspot
+if ($quest -and -not $Force) {
+    Write-Hs "Quest already on the hotspot ($quest) - Hotspot screen not needed." Green
+    Exit-Hs 0
+}
+if ($elsewhere) { Write-QuestElsewhere $elsewhere }
+
+if (Test-PhoneExportRunning) {
+    Write-Hs "An export is running on the phone: opening the Hotspot screen would kill Loop Segments and the export. Skipped - run again when it is done, or open Settings > Personal Hotspot on the phone." Yellow
+    Exit-Hs 4
+}
+
+$rt = Get-LoopSegmentsPythonRuntime -RequirePymobiledevice3
+if ($null -eq $rt) {
+    Write-Hs 'No Python with pymobiledevice3.' Red
+    Write-Host (Get-LoopSegmentsPythonInstallHint)
+    Exit-Hs 1
+}
+
+$link = 'shortcuts://run-shortcut?name=' + [uri]::EscapeDataString($ShortcutName)
+Write-Hs "Opening the Personal Hotspot screen (shortcut '$ShortcutName' via Loop Segments)..." Cyan
+$r = Invoke-Timed $rt.Exe (@(@($rt.Prefix) | Where-Object { $_ }) + @($OpenPy, $link)) $LaunchTimeoutSec
+if ($r.TimedOut) {
+    Write-Hs "The shortcut launch did not finish within ${LaunchTimeoutSec}s and was stopped: the USB link to the phone is stuck. If 'py -3.12 -m pymobiledevice3 usbmux list' shows [], restart 'Apple Mobile Device Service' (admin), then replug the iPhone." Red
+    Exit-Hs 1
+}
+if ($r.Code -ne 0) {
+    $last = [string]($r.Lines | Where-Object { $_ -match '^(LAUNCHED|NOT_INSTALLED|LAUNCH_FAILED|NO_DEVICE)' } | Select-Object -Last 1)
+    if (-not $last) { $last = [string]($r.Lines | Select-Object -Last 1) }
+    if ($r.Code -eq 2) {
+        Write-Hs "No iPhone on USB: $last" Red
+        Exit-Hs 2
+    }
+    $hint = if ($last -like 'NOT_INSTALLED*') { 'Loop Segments (build 428+) must be installed - it opens the link.' } else { 'Is the phone unlocked?' }
+    Write-Hs "Could not open the shortcut link: $last. $hint" Red
+    Exit-Hs 1
+}
+Write-Hs "Personal Hotspot screen open: the iPhone advertises its hotspot again (keep the phone unlocked)." Green
+
+if ($QuestWaitSec -le 0 -or -not $script:Adb) {
+    Invoke-Relaunch
+    Exit-Hs 0
+}
+
+Write-Hs "Waiting up to ${QuestWaitSec}s for the Quest on adb over the hotspot (switch its Wi-Fi on / pick the iPhone)..."
+$deadline = (Get-Date).AddSeconds($QuestWaitSec)
+$quest = $null
+$lastElsewhere = if ($elsewhere) { "$($elsewhere.Serial)|$($elsewhere.Ssid)" } else { '' }
+while ((Get-Date) -lt $deadline) {
+    Start-Sleep -Seconds 3
+    $quest = Get-QuestOnHotspot
+    if ($quest) { break }
+    # Keep the screen open (you may switch in the headset), but say so when the Quest is elsewhere.
+    $elsewhere = Get-QuestElsewhere
+    $key = if ($elsewhere) { "$($elsewhere.Serial)|$($elsewhere.Ssid)" } else { '' }
+    if ($elsewhere -and $key -ne $lastElsewhere) { Write-QuestElsewhere $elsewhere }
+    $lastElsewhere = $key
+}
+if ($quest) {
+    Write-Hs "Quest joined the hotspot ($quest)." Green
+} elseif ($elsewhere) {
+    $where = if ($elsewhere.Ssid) { "on Wi-Fi '$($elsewhere.Ssid)'" } else { 'not on Wi-Fi' }
+    Write-Hs "Quest still $where after ${QuestWaitSec}s - pick the iPhone in the headset's Wi-Fi list (run this again if it no longer lists it)." Yellow
+} else {
+    Write-Hs "Quest not seen on adb within ${QuestWaitSec}s (asleep, Wi-Fi off, or joined with adb off)." Yellow
+}
+
+Invoke-Relaunch
+Exit-Hs $(if ($quest) { 0 } elseif ($elsewhere) { 5 } else { 3 })

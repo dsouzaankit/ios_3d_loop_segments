@@ -16,7 +16,10 @@
      back to the Wi-Fi it was on. Whether the AP answers (ping, else tcp/23 or tcp/80) is reported.
    - 172.20.10.x (USB tether, 172.20.10.0/28): runs usb\Enable-IphoneTetheringViaUsb.ps1
      -NoWaitEnter -GraceSec 0 (an already-up tether is used as it is; otherwise the "Hotspot On"
-     shortcut runs at once, without the 8 s wait for the tether to come up by itself).
+     shortcut runs at once, without the 8 s wait for the tether to come up by itself). With the
+     tether up, usb\Open-IphoneHotspotScreen.ps1 then shows the iPhone's Personal Hotspot screen so
+     the Quest can find the hotspot (skipped when the Quest is already on adb over it;
+     hotspotScreenOnTetherStart = false turns it off).
    - Anything else (or empty): nothing is done.
 
   loop-segments-windows.json is never changed by this script: if the tether script rewrote it and
@@ -70,6 +73,28 @@ $WindowsDir = Split-Path -Parent $PSScriptRoot
 . (Join-Path $WindowsDir "lib\Get-LoopSegmentsWifi.ps1")
 
 $TetherPs1 = Join-Path $WindowsDir "usb\Enable-IphoneTetheringViaUsb.ps1"
+$HotspotScreenPs1 = Join-Path $WindowsDir "usb\Open-IphoneHotspotScreen.ps1"
+
+function Invoke-HotspotScreen {
+    # Tether up: show the iPhone's Personal Hotspot screen so the Quest can find the hotspot (iOS stops
+    # advertising it soon after Hotspot turns on). Skipped when the Quest is already on adb over it.
+    # No Quest wait and no relaunch: the companion's USB launch opens Loop Segments again just after.
+    # Soft: never changes the exit code. hotspotScreenOnTetherStart = false turns it off.
+    $on = $true
+    try { $on = [bool](Get-LoopSegmentsWindowsSettings).hotspotScreenOnTetherStart } catch {}
+    if (-not $on) { return }
+    if (-not (Test-Path -LiteralPath $HotspotScreenPs1)) { Write-Net "Missing $HotspotScreenPs1" Yellow; return }
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & (Get-LoopSegmentsPwshExe) -NoProfile -ExecutionPolicy Bypass -File $HotspotScreenPs1 -NoWaitEnter -QuestWaitSec 0 -NoRelaunch
+    } catch {
+        Write-Net "Hotspot screen: $($_.Exception.Message)" Yellow
+    } finally {
+        $ErrorActionPreference = $prev
+        $global:LASTEXITCODE = 0
+    }
+}
 
 function Write-Net([string] $Message, [string] $Color = 'Gray') {
     Write-Host "[net] $Message" -ForegroundColor $Color
@@ -210,6 +235,7 @@ if ($phoneHost -and (Test-InSubnet $phoneHost '172.20.10.0' 28)) {
     }
     if ($code -eq 0) {
         Write-Net "Using USB tethering (phoneLanHost $(([string](Get-LoopSegmentsWindowsSettings).phoneLanHost)))." Green
+        Invoke-HotspotScreen
         Exit-Net 3
     }
     if ($null -ne $snapshot) {
