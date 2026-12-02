@@ -12,8 +12,9 @@
    1. Wi-Fi AP. The AP counts as available when this PC gets an IPv4 on its /24 and the AP answers
       (ping, else tcp/23 or tcp/80). Already on that /24: just checked. Otherwise the saved Wi-Fi
       profile matching -WifiProfileMatch ("5pmY"; the 5 GHz one first) is connected with netsh
-      (scan first, rescan on "not available"), for up to -ConnectWaitSec. If that fails the PC goes
-      back to the Wi-Fi it was on.
+      (scan first; on "not available" rescan, at most -MaxRescans times, then the next profile).
+      Once netsh accepts the connect, the PC gets up to -ConnectWaitSec for an IP. If no profile
+      works the PC goes back to the Wi-Fi it was on.
       OK -> phoneLanHost = the phone's address on that Wi-Fi (-WifiPhoneHost; default: phoneLanHost
       if already on the AP's /24, else the first phoneLanHosts entry there, else 10.0.100.10).
    2. Else USB tethering: usb\Enable-IphoneTetheringViaUsb.ps1 -NoWaitEnter (saves the phone's
@@ -40,7 +41,11 @@
   phoneLanHost to save when the AP is used (default: see step 1).
 
 .PARAMETER ConnectWaitSec
-  Seconds to wait for an IPv4 on the AP's /24 after connecting a profile (default 25).
+  Seconds to wait for an IPv4 on the AP's /24 after netsh accepts a profile (default 7).
+
+.PARAMETER MaxRescans
+  Per profile: how many times to rescan and retry when netsh says it is not available
+  (AP out of range, or a 5 GHz AP missing from the scan cache) before moving on (default 2).
 
 .PARAMETER SkipWifi
   Do not try the AP (tether, else keep config).
@@ -71,7 +76,8 @@ param(
     [string] $WifiProfileMatch = '5pmY',
     [string] $WifiProfile = '',
     [string] $WifiPhoneHost = '',
-    [int] $ConnectWaitSec = 25,
+    [int] $ConnectWaitSec = 7,
+    [int] $MaxRescans = 2,
     [switch] $SkipWifi,
     [switch] $SkipTether,
     [switch] $Quit,
@@ -185,26 +191,29 @@ function Connect-ApWifi {
     $before = (Get-LoopSegmentsWifiState).Current
     if (Request-LoopSegmentsWifiScan) { Start-Sleep -Seconds 4 }
     foreach ($p in $profiles) {
-        Write-Net "Connecting Wi-Fi to '$p' (want an IP on $WifiApHost /24, up to ${ConnectWaitSec}s)..."
-        $until = (Get-Date).AddSeconds([Math]::Max(5, $ConnectWaitSec))
+        Write-Net "Connecting Wi-Fi to '$p' (want an IP on $WifiApHost /24, up to ${ConnectWaitSec}s once accepted)..."
+        $start = Get-Date
         $accepted = $false
         $refusal = ''
-        while ((Get-Date) -lt $until) {
-            if (-not $accepted) {
-                $out = (Invoke-LoopSegmentsNetsh wlan connect "name=$p") -join ' '
-                if ($out -match '(?i)completed successfully') {
-                    $accepted = $true
-                } else {
-                    # Not in the scan cache yet (5 GHz APs often missing): rescan and retry.
-                    $refusal = $out.Trim()
-                    [void](Request-LoopSegmentsWifiScan)
-                    Start-Sleep -Seconds 3
-                    continue
+        for ($try = 0; -not $accepted; $try++) {
+            $out = (Invoke-LoopSegmentsNetsh wlan connect "name=$p") -join ' '
+            if ($out -match '(?i)completed successfully') { $accepted = $true; break }
+            $refusal = $out.Trim()
+            if ($try -ge $MaxRescans) { break }
+            # Not in the scan cache yet (5 GHz APs often missing): rescan and retry.
+            [void](Request-LoopSegmentsWifiScan)
+            Start-Sleep -Seconds 3
+        }
+        if ($accepted) {
+            $until = (Get-Date).AddSeconds([Math]::Max(3, $ConnectWaitSec))
+            while ((Get-Date) -lt $until) {
+                Start-Sleep -Seconds 1
+                $ip = Get-LoopSegmentsPcIpv4OnSubnet -HostIp $WifiApHost -PrefixLength 24
+                if ($ip) {
+                    Write-Net ("PC is on '{0}' ({1}) after {2:N1}s." -f $p, $ip, ((Get-Date) - $start).TotalSeconds) Green
+                    return $ip
                 }
             }
-            Start-Sleep -Seconds 2
-            $ip = Get-LoopSegmentsPcIpv4OnSubnet -HostIp $WifiApHost -PrefixLength 24
-            if ($ip) { Write-Net "PC is on '$p' ($ip)." Green; return $ip }
         }
         if ($accepted) { Write-Net "  '$p' connected but gave no IP on that /24." DarkGray }
         elseif ($refusal) { Write-Net "  '$p' not in range: $refusal" DarkGray }
