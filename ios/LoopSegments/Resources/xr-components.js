@@ -1949,7 +1949,8 @@
    * - Both thumbs up held (same hold time) switch pinch-only on / off (window.__xrHandPinchOnly):
    *   pinches keep playing / pausing but a fist no longer exits. The ring fills amber, then flashes
    *   amber (pinch-only) or green (all gestures). From gestures off it turns pinches back on,
-   *   pinch-only. A thumbs-up (four fingers curled, thumb out and pointing up) is never a fist.
+   *   pinch-only. A thumbs-up (four fingers curled, thumb pointing up, tip well above the index
+   *   knuckle) is never a fist; any other curled hand is.
    * Auto-attached to <a-scene>; window.__xrHandGestures = false before load turns it off.
    */
   AFRAME.registerComponent("xr-hand-gestures", {
@@ -1989,7 +1990,7 @@
     },
     // "fist", "thumbs" (thumbs up) or "": the four fingertips near the wrist compared with the
     // hand's own size (wrist → middle-finger knuckle), so it works for small and large hands; the
-    // thumb tip tells them apart (out past the index knuckle and pointing up = thumbs up).
+    // thumb tells them apart (pointing up, tip well above the index knuckle = thumbs up).
     handPose: function (frame, refSpace, hand) {
       function pos(name) {
         var joint = hand.get ? hand.get(name) : null;
@@ -2020,20 +2021,20 @@
         var tip = pos(tips[i]);
         if (!tip || dist(tip, wrist) > size * limit) return "";
       }
-      // Thumb tip to index knuckle / hand size: a fist wraps the thumb over the curled fingers
-      // (expected ≈ 0.4-0.5), a thumbs-up holds it out (≈ 0.8+). Not yet measured on a Quest:
-      // window.__xrHandThumbRatio tunes it; hand-exit and hand-pinch-only log the value.
+      // Thumbs up = the thumb tip well above the index knuckle and the thumb pointing up.
+      // Everything else curled is a fist: a fist lays the thumb across the fingers (sideways),
+      // and build 464 treated a sideways thumb as neither, so a single fist stopped exiting.
+      // Height = (thumb tip y - index knuckle y) / hand size; not yet measured on a Quest:
+      // window.__xrHandThumbRatio tunes it; hand-exit and hand-pinch-only log it as thumb.
       var indexKnuckle = pos("index-finger-phalanx-proximal");
       var thumbBase = pos("thumb-phalanx-proximal");
       if (!indexKnuckle || !thumbBase) return "fist";
-      var thumbOut = dist(thumb, indexKnuckle) / size;
-      this._lastThumb = Math.round(thumbOut * 100) / 100;
-      var thumbLimit = Number(window.__xrHandThumbRatio) > 0 ? Number(window.__xrHandThumbRatio) : 0.65;
-      if (thumbOut < thumbLimit) return "fist";
-      // Thumb out: up (base → tip mostly along +y in the reference space) = thumbs up. Out sideways
-      // or down is neither, so it never exits.
+      var height = (thumb.y - indexKnuckle.y) / size;
+      this._lastThumb = Math.round(height * 100) / 100;
+      var thumbLimit = Number(window.__xrHandThumbRatio) > 0 ? Number(window.__xrHandThumbRatio) : 0.35;
       var len = dist(thumb, thumbBase);
-      return len > 0.01 && (thumb.y - thumbBase.y) / len > 0.6 ? "thumbs" : "";
+      var up = len > 0.01 && (thumb.y - thumbBase.y) / len > 0.6;
+      return up && height >= thumbLimit ? "thumbs" : "fist";
     },
     showProgress: function (p, color) {
       var cam = this.el.camera;

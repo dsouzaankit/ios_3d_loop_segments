@@ -14,6 +14,8 @@
 
 Build **1.0.6+** uses **AVFoundation** stream copy to `op_00.mp4` / `op_01.mp4` (no embedded ffmpeg). Required on **iOS 26.x** (ffmpeg-kit crashes at launch).
 
+**Build 466 (1.3.1):** Quest /xr: a single held fist leaves AR / VR again. Build 464 took a fist whose thumb lies across the fingers (sideways) as neither fist nor thumbs-up; now only a thumb pointing up with its tip well above the index knuckle is a thumbs-up, and any other curled hand is a fist.
+
 **Build 465 (1.3.1):** LAN page **Resume export (…)** (Paused exports list and top **Start export**) refreshes the page by itself: waits for the phone's ack, then runs **Refresh status** a few times while the source switches (`/` still has no timers otherwise). `/browse` also refreshes the export source line and the Paused / Queued lists after a trigger. A browser PUT of `export_trigger.json` now wakes the phone's trigger poller at once (it used to sit until the next poll, so an old Resume click could start an older paused clip right after **Queue selected**). A trigger left unconsumed for more than 5 min is dropped (ack `expired`, runtime log "LAN trigger expired") instead of started.
 
 **Build 464 (1.3.1):** Quest /xr hand gestures: **both thumbs up** held 1 s switch **pinch-only** on / off: pinches keep playing / pausing, a fist no longer leaves AR / VR (ring fills amber, flashes amber = pinch-only, green = all gestures). From gestures off (both fists) it turns pinches back on, pinch-only. A thumbs-up no longer counts as a fist. Engine change in `quest_tools/xr` (3d_playlist_local's XR page gets it too).
