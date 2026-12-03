@@ -736,15 +736,11 @@ function Write-WebCompanionHybridMediaList {
     # Append-only: keep the paths already listed and add only new ones (case-insensitive,
     # Windows paths). When existing + new would pass the max, overwrite with this selection.
     $maxPaths = Get-WebCompanionMediaListMax
-    $existing = [System.Collections.Generic.List[string]]::new()
-    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    if (Test-Path -LiteralPath $outFile -PathType Leaf) {
-        foreach ($line in [System.IO.File]::ReadAllLines($outFile)) {
-            $t = ([string]$line).Trim()
-            if ([string]::IsNullOrWhiteSpace($t)) { continue }
-            if ($seen.Add($t)) { [void]$existing.Add($t) }
-        }
-    }
+    # Only real video paths survive the read (junk lines are counted and dropped).
+    $read = Read-MediaListPaths -Path $outFile
+    $existing = $read.paths
+    $ignoredLines = $read.ignored
+    $seen = [System.Collections.Generic.HashSet[string]]::new([string[]]@($existing), [System.StringComparer]::OrdinalIgnoreCase)
     $newPaths = [System.Collections.Generic.List[string]]::new()
     foreach ($full in $paths) {
         $t = $full.Trim()
@@ -760,10 +756,12 @@ function Write-WebCompanionHybridMediaList {
         $appended = $newPaths.Count
     }
     $alreadyListed = $paths.Count - $newPaths.Count
-    $utf8 = New-Object System.Text.UTF8Encoding $false
     $text = ($final -join "`r`n") + "`r`n"
-    [System.IO.File]::WriteAllText($outFile, $text, $utf8)
-    Write-LogLine "$(Get-Date -Format o) WRITE_HYBRID_MEDIA_LIST $outFile mode=$mode selected=$($paths.Count) added=$appended alreadyListed=$alreadyListed total=$($final.Count) max=$maxPaths missing=$missingOnDisk skipped=$skippedNonVideo"
+    $w = Write-MediaListFileSafe -Path $outFile -Text $text
+    Write-LogLine "$(Get-Date -Format o) WRITE_HYBRID_MEDIA_LIST $outFile mode=$mode selected=$($paths.Count) added=$appended alreadyListed=$alreadyListed total=$($final.Count) max=$maxPaths missing=$missingOnDisk skipped=$skippedNonVideo ignoredLines=$ignoredLines verified=$($w.ok) attempts=$($w.attempts)"
+    if (-not $w.ok) {
+        throw "media_files.txt did not read back as written (pCloud Drive: expected $([System.Text.Encoding]::UTF8.GetByteCount($text)) bytes, got $($w.actualBytes)) - check the file"
+    }
 
     $explorerOpened = $false
     $explorerPath = $dir
@@ -801,24 +799,85 @@ function Write-WebCompanionHybridMediaList {
     }
 }
 
+function Test-MediaListPathLine {
+    # A real list entry: rooted Windows path ending in a batch video extension. Anything
+    # else (e.g. another file's bytes pCloud Drive left in the file) is dropped on read.
+    param([string]$Line)
+    $t = ([string]$Line).Trim()
+    if ($t -notmatch '^[A-Za-z]:\\' -and $t -notmatch '^\\\\') { return $false }
+    return (Test-BatchVideoLeafName ([System.IO.Path]::GetFileName($t)))
+}
+
+function Read-MediaListPaths {
+    # Existing list entries, de-duplicated (case-insensitive). Returns @{ paths; ignored }.
+    param([string]$Path)
+    $paths = [System.Collections.Generic.List[string]]::new()
+    $ignored = 0
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    if (Test-Path -LiteralPath $Path -PathType Leaf) {
+        foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
+            $t = ([string]$line).Trim()
+            if ([string]::IsNullOrWhiteSpace($t)) { continue }
+            if (-not (Test-MediaListPathLine $t)) { $ignored++; continue }
+            if ($seen.Add($t)) { [void]$paths.Add($t) }
+        }
+    }
+    return @{ paths = $paths; ignored = $ignored }
+}
+
+function Write-MediaListFileSafe {
+    # pCloud Drive (P:) has left another file's bytes after a shorter in-place rewrite
+    # (WriteAllText kept the old length, tail = _rest_log_sink.ps1 at the same offsets).
+    # So: write a temp file beside it, rename it over the list (a new file, no in-place
+    # truncate), then read back. pCloud can briefly serve the old file, so re-read a few
+    # times before rewriting. Returns @{ ok; attempts; actualBytes }.
+    param([string]$Path, [string]$Text)
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    $expected = $utf8.GetBytes($Text)
+    $tmp = "$Path.tmp"
+    $actual = -1
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        [System.IO.File]::WriteAllBytes($tmp, $expected)
+        [System.IO.File]::Move($tmp, $Path, $true)
+        for ($check = 0; $check -lt 6; $check++) {
+            Start-Sleep -Milliseconds $(if ($check -eq 0) { 150 } else { 500 })
+            try {
+                $got = [System.IO.File]::ReadAllBytes($Path)
+                $actual = $got.Length
+                if ($got.Length -eq $expected.Length -and
+                    [System.Linq.Enumerable]::SequenceEqual([byte[]]$got, [byte[]]$expected)) {
+                    return @{ ok = $true; attempts = $attempt; actualBytes = $actual }
+                }
+            } catch {}
+        }
+        Write-LogLine "$(Get-Date -Format o) MEDIA_LIST_VERIFY_RETRY $Path attempt=$attempt expected=$($expected.Length) actual=$actual"
+    }
+    return @{ ok = $false; attempts = 3; actualBytes = $actual }
+}
+
 function Clear-WebCompanionHybridMediaList {
     # Empty media_files.txt (session start, or the popup's Clear button). No file = nothing to clear.
     param([string]$Reason = 'request')
     $outFile = Get-WebCompanionMediaListFilePath
     $cleared = 0
+    $ignored = 0
+    $verified = $true
     $existed = Test-Path -LiteralPath $outFile -PathType Leaf
     if ($existed) {
-        foreach ($line in [System.IO.File]::ReadAllLines($outFile)) {
-            if (-not [string]::IsNullOrWhiteSpace($line)) { $cleared++ }
-        }
-        [System.IO.File]::WriteAllText($outFile, '', (New-Object System.Text.UTF8Encoding $false))
+        $read = Read-MediaListPaths -Path $outFile
+        $cleared = $read.paths.Count
+        $ignored = $read.ignored
+        $w = Write-MediaListFileSafe -Path $outFile -Text ''
+        $verified = [bool]$w.ok
     }
-    Write-LogLine "$(Get-Date -Format o) CLEAR_HYBRID_MEDIA_LIST $outFile cleared=$cleared ($Reason)"
+    Write-LogLine "$(Get-Date -Format o) CLEAR_HYBRID_MEDIA_LIST $outFile cleared=$cleared ignoredLines=$ignored verified=$verified ($Reason)"
     return @{
-        ok            = $true
+        ok            = $verified
         cleared       = $cleared
+        ignoredLines  = $ignored
         existed       = $existed
         mediaListFile = $outFile
+        error         = $(if ($verified) { $null } else { 'media_files.txt did not read back empty (pCloud Drive) - check the file' })
     }
 }
 
