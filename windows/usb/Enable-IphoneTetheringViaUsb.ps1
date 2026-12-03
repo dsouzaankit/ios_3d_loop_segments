@@ -69,7 +69,9 @@
 
 .PARAMETER UsbBackSec
   Turning Hotspot on or off drops the iPhone off USB for a few seconds. Before going Home, wait
-  up to this long for it to be back on USB (default 30); not back = Home skipped.
+  up to this long for it to be back on USB (default 30); not back = Home skipped. A failed Home
+  press (the drop can start after the shortcut returns) is retried, waiting for USB each time,
+  until this runs out.
 
 .PARAMETER NoWaitEnter
   Never wait for Enter before closing.
@@ -286,20 +288,30 @@ function Wait-UsbIphoneBack {
 
 function Invoke-GoHome {
     if ($NoGoHome) { return }
-    if (-not (Wait-UsbIphoneBack)) {
-        Write-Tether "iPhone not back on USB within ${UsbBackSec}s - Home skipped (Shortcuts stays in front)." DarkYellow
-        return
-    }
+    # The drop off USB can start only after the shortcut returns: the iPhone is still listed, then
+    # the Home press fails with NoDeviceConnectedError (2026-12-03 23:28: phone left on All
+    # Shortcuts). So retry until -UsbBackSec runs out, waiting for USB again before each try.
     $code = "import asyncio,sys; sys.path.insert(0, r'$PSScriptRoot'); from loopsegments_dvt import go_home; asyncio.run(go_home())"
-    $r = Invoke-PythonTimed @('-c', $code)
-    if ($r.ExitCode -ne 0 -and -not $r.TimedOut) {
-        # Just back on USB: lockdown can still refuse for a moment.
-        Start-Sleep -Seconds 3
+    $deadline = (Get-Date).AddSeconds([Math]::Max(1, $UsbBackSec))
+    $tries = 0
+    $r = $null
+    while ($true) {
+        if (-not (Wait-UsbIphoneBack)) {
+            Write-Tether "iPhone not back on USB within ${UsbBackSec}s - Home skipped (Shortcuts stays in front)." DarkYellow
+            return
+        }
+        $tries++
         $r = Invoke-PythonTimed @('-c', $code)
+        if ($r.ExitCode -eq 0) {
+            if ($tries -gt 1) { Write-Tether "Home Screen step OK (try $tries)." DarkGray }
+            return
+        }
+        if ($r.TimedOut -or (Get-Date) -ge $deadline) { break }
+        # Dropping off USB, or just back and lockdown still refuses for a moment.
+        Write-Tether "Home Screen step failed (try $tries): $(($r.Lines | Select-Object -Last 1)) - retrying..." DarkGray
+        Start-Sleep -Seconds 3
     }
-    if ($r.ExitCode -ne 0) {
-        Write-Tether "Home Screen step failed (ignored): $(($r.Lines | Select-Object -Last 1))" DarkYellow
-    }
+    Write-Tether "Home Screen step failed after $tries tries (ignored; Shortcuts stays in front): $(($r.Lines | Select-Object -Last 1))" DarkYellow
 }
 
 function Get-UsbIphone {
