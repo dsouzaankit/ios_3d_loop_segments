@@ -672,11 +672,8 @@ function Start-RestLogSink {
         "-Port", "18765",
         "-CompanionPid", "$PID"
     )
-    if (-not $KeepExistingLog) {
-        # Session start: empty the hybrid media_files.txt once (revives keep it).
-        $sinkArgs += "-ClearMediaList"
-        Write-Host "[rest-log] Clearing hybrid media_files.txt for this session"
-    }
+    # The hybrid media_files.txt is kept across sessions (no -ClearMediaList at start);
+    # clear it by hand with Ctrl+Shift+L or the popup's Clear button.
     # Break away from the console job - otherwise the sink can vanish mid-session while
     # the companion console stays up, and every Open pCloud Drive folder click fails hard.
     [void](Start-HiddenPowerShell -BreakAwayFromConsoleJob -ArgumentList $sinkArgs)
