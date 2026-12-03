@@ -26,6 +26,12 @@
         margin-right: 6px;
         margin-bottom: 8px;
       }
+      .opt {
+        display: block;
+        margin-bottom: 8px;
+        color: #ccc;
+        cursor: pointer;
+      }
     </style>
   </head>
   <body>
@@ -36,6 +42,10 @@
       <button id="openP">Open pCloud Drive folder</button>
       <button id="writeHybrid">Write hybrid media_files.txt</button>
       <button id="clearHybrid">Clear media_files.txt</button>
+    <label class="opt" title="Rewrite filter=all to filter=2 in my.pcloud.com URLs (search results open on Video)">
+      <input type="checkbox" id="filterVideo" checked />
+      pCloud: Video by default (filter=all → filter=2)
+    </label>
     <div id="list"></div>
     <script src="logs.js"></script>
   </body>

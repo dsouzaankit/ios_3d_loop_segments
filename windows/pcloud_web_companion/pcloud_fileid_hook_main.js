@@ -199,4 +199,81 @@
   } catch {
     // ignore
   }
+
+  // filter=all -> filter=2 (Video). my.pcloud.com is a React Router hash app
+  // (#/filemanager?q=name%3Axyz&folderid=0&filter=all); its search box sends
+  // filter=all when no type is picked. Rewriting history.pushState alone would
+  // change only the URL: the router keeps the location it was handed. So:
+  //  1. wrap window.globalNavigate (pCloud reassigns it every render) and fix
+  //     the `to` before the router sees it — results and URL both say Video;
+  //  2. fix the hash at document_start for a loaded / reloaded URL;
+  //  3. fix it on popstate (typed / pasted URL, back/forward) in window capture,
+  //     before the router's own listener reads window.location.
+  //  Off switch: popup checkbox -> chrome.storage -> pcloud_folder_tracker.js, which
+  //  mirrors it into this origin's localStorage (read here synchronously at
+  //  document_start) and posts live changes. Default on.
+  try {
+    const FILTER_FLAG_KEY = "loopSegmentsFilterVideo";
+    let filterRewriteOn = true;
+    try {
+      filterRewriteOn = localStorage.getItem(FILTER_FLAG_KEY) !== "0";
+    } catch {
+      // ignore
+    }
+    window.addEventListener("message", (event) => {
+      if (event.source !== window) return;
+      if (event.data?.source !== "loop-segments-filter-video") return;
+      filterRewriteOn = event.data.enabled !== false;
+    });
+    const FILTER_ALL_RE = /([?&])filter=all(?=&|$)/i;
+    const fixFilter = (s) =>
+      filterRewriteOn && typeof s === "string" && FILTER_ALL_RE.test(s)
+        ? s.replace(FILTER_ALL_RE, "$1filter=2")
+        : s;
+    const fixHashInPlace = () => {
+      const h = location.hash;
+      const fixed = fixFilter(h);
+      if (fixed !== h) {
+        history.replaceState(history.state, "", location.pathname + location.search + fixed);
+      }
+    };
+    fixHashInPlace();
+    window.addEventListener("popstate", fixHashInPlace, true);
+    window.addEventListener("hashchange", fixHashInPlace, true);
+
+    const wrapNavigate = (nav) => {
+      if (typeof nav !== "function" || nav.__lsFilterWrapped) return nav;
+      const wrapped = function (to, opts) {
+        try {
+          if (typeof to === "string") {
+            to = fixFilter(to);
+          } else if (to && typeof to === "object" && typeof to.search === "string") {
+            // pCloud passes URLSearchParams.toString() (no leading "?").
+            const raw = to.search;
+            const q = raw.startsWith("?") ? raw : "?" + raw;
+            const fixed = fixFilter(q);
+            if (fixed !== q) to = { ...to, search: raw.startsWith("?") ? fixed : fixed.slice(1) };
+          }
+        } catch {
+          // ignore — never break pCloud navigation
+        }
+        return nav.apply(this, [to, opts, ...Array.prototype.slice.call(arguments, 2)]);
+      };
+      wrapped.__lsFilterWrapped = true;
+      return wrapped;
+    };
+    let navigateFn = wrapNavigate(window.globalNavigate);
+    Object.defineProperty(window, "globalNavigate", {
+      configurable: true,
+      enumerable: true,
+      get() {
+        return navigateFn;
+      },
+      set(v) {
+        navigateFn = wrapNavigate(v);
+      },
+    });
+  } catch {
+    // ignore
+  }
 })();

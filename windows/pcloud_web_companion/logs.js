@@ -24,6 +24,20 @@ document.getElementById("clear").addEventListener("click", async () => {
   render([]);
 });
 
+// pCloud filter=all -> filter=2 rewrite (pcloud_fileid_hook_main.js). On by default;
+// pcloud_folder_tracker.js pushes the change to open my.pcloud.com tabs.
+const filterVideoBox = document.getElementById("filterVideo");
+void chrome.storage.local.get({ pcloudFilterVideo: true }).then(({ pcloudFilterVideo }) => {
+  filterVideoBox.checked = pcloudFilterVideo !== false;
+});
+filterVideoBox.addEventListener("change", async () => {
+  const enabled = filterVideoBox.checked;
+  await chrome.storage.local.set({ pcloudFilterVideo: enabled });
+  document.getElementById("meta").textContent = enabled
+    ? "pCloud URLs: filter=all → filter=2 (Video) on"
+    : "pCloud URLs: filter=all left alone (rewrite off)";
+});
+
 let openPBusy = false;
 document.getElementById("openP").addEventListener("click", async () => {
   if (openPBusy) return;

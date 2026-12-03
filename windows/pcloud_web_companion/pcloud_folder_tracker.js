@@ -243,6 +243,31 @@
     }
   });
 
+  // filter=all -> filter=2 switch (popup checkbox). The MAIN-world hook cannot read
+  // chrome.storage, so mirror it into this origin's localStorage (read at
+  // document_start on the next load) and post it for the page already open.
+  const syncFilterVideo = (enabled) => {
+    const on = enabled !== false;
+    try {
+      localStorage.setItem("loopSegmentsFilterVideo", on ? "1" : "0");
+    } catch {
+      // ignore
+    }
+    window.postMessage({ source: "loop-segments-filter-video", enabled: on }, "*");
+  };
+  try {
+    void chrome.storage.local
+      .get({ pcloudFilterVideo: true })
+      .then(({ pcloudFilterVideo }) => syncFilterVideo(pcloudFilterVideo));
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === "local" && changes.pcloudFilterVideo) {
+        syncFilterVideo(changes.pcloudFilterVideo.newValue);
+      }
+    });
+  } catch {
+    // ignore
+  }
+
   // Ctrl+L — caught in pcloud_fileid_hook_main.js (MAIN world, before pCloud's
   // own Share Link handler) and posted here; used when chrome.commands did not
   // consume the chord first.
