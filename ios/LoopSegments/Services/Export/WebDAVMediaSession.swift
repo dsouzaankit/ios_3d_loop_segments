@@ -30,7 +30,11 @@ enum WebDAVMediaSession {
     enum Profile {
         case export
         case signIn
+        /// WAN speed probe: never queues behind export connections, never waits for connectivity, no retries.
+        case probe
     }
+
+    static let probeRequestTimeout: TimeInterval = 15
 
     static let shared: URLSession = {
         let config = URLSessionConfiguration.default
@@ -55,10 +59,25 @@ enum WebDAVMediaSession {
         return URLSession(configuration: config, delegate: sessionDelegate, delegateQueue: nil)
     }()
 
+    /// Own connection pool (ephemeral: no shared keep-alive connections with export), fast-fail.
+    private static let probe: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = probeRequestTimeout
+        config.timeoutIntervalForResource = 60
+        config.waitsForConnectivity = false
+        config.allowsCellularAccess = true
+        config.allowsExpensiveNetworkAccess = true
+        config.allowsConstrainedNetworkAccess = true
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        return URLSession(configuration: config, delegate: sessionDelegate, delegateQueue: nil)
+    }()
+
     private static func session(for profile: Profile) -> URLSession {
         switch profile {
         case .export: return shared
         case .signIn: return signIn
+        case .probe: return probe
         }
     }
 
@@ -74,7 +93,7 @@ enum WebDAVMediaSession {
         profile: Profile = .export
     ) async throws -> (Data, URLResponse) {
         let session = session(for: profile)
-        let attempts = profile == .signIn ? 1 : max(1, maxAttempts)
+        let attempts = profile == .export ? max(1, maxAttempts) : 1
         var lastError: Error?
         for attempt in 1 ... attempts {
             do {

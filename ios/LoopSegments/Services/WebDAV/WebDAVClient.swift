@@ -79,7 +79,11 @@ final class WebDAVClient {
         applySignInTimeoutIfNeeded(&request, context: context)
 
         let profile = mediaProfile(for: context)
-        let (data, response) = try await WebDAVMediaSession.data(for: request, profile: profile)
+        let (data, response) = try await WebDAVMediaSession.data(
+            for: request,
+            maxAttempts: context == .wanProbe ? 1 : 8,
+            profile: profile
+        )
         guard let http = response as? HTTPURLResponse else {
             throw WebDAVError.invalidResponse
         }
@@ -123,17 +127,20 @@ final class WebDAVClient {
     }
 
     private func mediaProfile(for context: WebDAVHTTPContext) -> WebDAVMediaSession.Profile {
-        .export
+        context == .wanProbe ? .probe : .export
     }
 
     private func effectiveMaxAttempts(_ maxAttempts: Int, context: WebDAVHTTPContext) -> Int {
-        context == .signIn ? 1 : maxAttempts
+        (context == .signIn || context == .wanProbe) ? 1 : maxAttempts
     }
 
-    /// URLRequest defaults to 60s even when the session is shorter — pin sign-in probes.
+    /// URLRequest defaults to 60s even when the session is shorter — pin sign-in and WAN-probe requests.
     private func applySignInTimeoutIfNeeded(_ request: inout URLRequest, context: WebDAVHTTPContext) {
-        guard context == .signIn else { return }
-        request.timeoutInterval = 12
+        switch context {
+        case .signIn: request.timeoutInterval = 12
+        case .wanProbe: request.timeoutInterval = WebDAVMediaSession.probeRequestTimeout
+        default: break
+        }
     }
 }
 

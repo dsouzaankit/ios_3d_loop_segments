@@ -1549,14 +1549,18 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
         authorization: String,
         offset: Int64,
         endInclusive: Int64,
-        log: ((String) -> Void)? = nil
+        log: ((String) -> Void)? = nil,
+        profile: WebDAVMediaSession.Profile = .export
     ) async throws -> Data {
         var request = URLRequest(url: remoteURL)
         request.httpMethod = "GET"
         WebDAVAuth.applyAuthorization(authorization, to: &request)
         request.setValue("bytes=\(offset)-\(endInclusive)", forHTTPHeaderField: "Range")
+        if profile == .probe {
+            request.timeoutInterval = WebDAVMediaSession.probeRequestTimeout
+        }
 
-        let (data, response) = try await WebDAVMediaSession.data(for: request, log: log)
+        let (data, response) = try await WebDAVMediaSession.data(for: request, log: log, profile: profile)
         guard let http = response as? HTTPURLResponse else {
             throw WebDAVResourceLoaderError.invalidResponse
         }

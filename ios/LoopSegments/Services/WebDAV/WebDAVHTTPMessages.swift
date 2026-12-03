@@ -7,6 +7,8 @@ enum WebDAVHTTPContext: Sendable {
     case vanillaDownloadResume
     case sparseSourceRead
     case filesRootDiscovery
+    /// WAN speed probe: own fast-fail session, one attempt, short timeouts.
+    case wanProbe
 }
 
 enum WebDAVHTTPMessages {
@@ -68,7 +70,7 @@ enum WebDAVHTTPMessages {
             Could not find your pCloud files root over WebDAV (HTTP 404). Sign out, match US/Europe to my.pcloud.com, \
             and sign in again.
             """
-        case .generic:
+        case .generic, .wanProbe:
             return """
             pCloud WebDAV not found (HTTP 404). The path may have moved, or Sign in may need the other datacenter (US/Europe).
             """

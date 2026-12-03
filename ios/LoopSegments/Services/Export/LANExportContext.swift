@@ -34,11 +34,15 @@ enum LANExportSourceDisplay {
     private static let activeNameKey = "lan_export_source_active_name"
     private static let lastFinishedNameKey = "lan_export_source_last_finished_name"
     private static let lastFinishedAtKey = "lan_export_source_last_finished_at"
+    /// `runningKey` lives in UserDefaults, so it survives the app being killed mid-export. Only trust it
+    /// when this launch set it; otherwise `status.json` reported a paused export as "Exporting".
+    private static var runningThisLaunch = false
 
     static func setRunning(_ displayName: String) {
         let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let defaults = UserDefaults.standard
+        runningThisLaunch = true
         defaults.set(true, forKey: runningKey)
         defaults.set("running", forKey: phaseKey)
         defaults.set(trimmed, forKey: activeNameKey)
@@ -48,6 +52,7 @@ enum LANExportSourceDisplay {
         let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let defaults = UserDefaults.standard
+        runningThisLaunch = false
         defaults.set(false, forKey: runningKey)
         defaults.set("paused", forKey: phaseKey)
         defaults.set(trimmed, forKey: activeNameKey)
@@ -57,6 +62,7 @@ enum LANExportSourceDisplay {
         let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let defaults = UserDefaults.standard
+        runningThisLaunch = false
         defaults.set(false, forKey: runningKey)
         defaults.set("finished", forKey: phaseKey)
         defaults.set(trimmed, forKey: activeNameKey)
@@ -66,6 +72,7 @@ enum LANExportSourceDisplay {
 
     static func clearActive() {
         let defaults = UserDefaults.standard
+        runningThisLaunch = false
         defaults.set(false, forKey: runningKey)
         if let last = defaults.string(forKey: lastFinishedNameKey), !last.isEmpty {
             defaults.set("finished", forKey: phaseKey)
@@ -88,7 +95,8 @@ enum LANExportSourceDisplay {
     static func resolve() -> (phase: String, displayName: String)? {
         let defaults = UserDefaults.standard
         // Authoritative running flag — set by AppSession.startExport before coordinator work begins.
-        if defaults.bool(forKey: runningKey),
+        if runningThisLaunch,
+           defaults.bool(forKey: runningKey),
            let name = defaults.string(forKey: activeNameKey),
            !name.isEmpty {
             return ("running", name)

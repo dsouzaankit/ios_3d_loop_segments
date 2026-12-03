@@ -1,12 +1,17 @@
 import Foundation
 
 /// Timed pCloud WAN download (random video, ~30 s of Range GETs) → Mbps for the LAN page.
-/// Uses the same WebDAV path as export (cellular allowed). Temp bytes are discarded.
+/// Uses its own fast-fail URLSession (`WebDAVMediaSession.Profile.probe`, cellular allowed), never the
+/// export session: export's 180 s / wait-for-connectivity / 8-retry requests could hold a probe for many minutes.
+/// The whole run (listing + download) is capped at `overallTimeoutSeconds`. Temp bytes are discarded.
 enum WanSpeedProbe {
     static let durationSeconds: TimeInterval = 30
+    /// Hard cap for one run: bookmark listing + download. Ends a stuck run with an error and clears `running`.
+    static let overallTimeoutSeconds: TimeInterval = 60
     /// Ceiling bandwidth used when sizing candidates: 100 Mbps × 30 s ≈ 375 MB.
     static let designMaxMbps: Double = 100
-    private static let chunkBytes: Int64 = 2 * 1024 * 1024
+    /// Larger chunks so per-request latency does not cap the reading well below fast links (200+ Mbps).
+    private static let chunkBytes: Int64 = 8 * 1024 * 1024
     /// Must sustain a full `durationSeconds` at `designMaxMbps` (375 MiB ≈ 100 Mbps × 30 s + slack).
     static let minCandidateBytes: Int64 = 375 * 1024 * 1024
     private static let measureMethod = "http-wan-page"
@@ -14,6 +19,52 @@ enum WanSpeedProbe {
     private static let lock = NSLock()
     private static var lastResult: ResultSnapshot = .idle
     private static var inFlight = false
+    private static var currentStep = "starting"
+
+    /// Records where the run is (shown on timeout / failure); `log` also mirrors it to the export runtime log.
+    private static func setStep(_ step: String, log: Bool = true) {
+        lock.lock()
+        currentStep = step
+        lock.unlock()
+        if log { ExportRuntimeLog.mirror("WAN probe: \(step)") }
+    }
+
+    private static func stepNow() -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return currentStep
+    }
+
+    /// Resumes a continuation once: the probe or the deadline, whichever comes first.
+    private final class ResumeGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var resumed = false
+
+        @discardableResult
+        func resume(
+            _ continuation: CheckedContinuation<ResultSnapshot, Error>,
+            with result: Result<ResultSnapshot, Error>
+        ) -> Bool {
+            lock.lock()
+            if resumed {
+                lock.unlock()
+                return false
+            }
+            resumed = true
+            lock.unlock()
+            continuation.resume(with: result)
+            return true
+        }
+    }
+
+    private final class OutcomeBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: ResultSnapshot?
+        var value: ResultSnapshot? {
+            get { lock.lock(); defer { lock.unlock() }; return stored }
+            set { lock.lock(); stored = newValue; lock.unlock() }
+        }
+    }
 
     struct ResultSnapshot: Sendable {
         var ok: Bool?
@@ -93,13 +144,19 @@ enum WanSpeedProbe {
     @discardableResult
     static func runBlocking(folderPath: String? = nil) -> ResultSnapshot {
         let semaphore = DispatchSemaphore(value: 0)
-        var outcome = ResultSnapshot.idle
-        Task {
-            outcome = await run(folderPath: folderPath)
+        let box = OutcomeBox()
+        Task.detached {
+            box.value = await run(folderPath: folderPath)
             semaphore.signal()
         }
-        _ = semaphore.wait(timeout: .now() + durationSeconds + 45)
-        return outcome
+        // `run` ends itself at `overallTimeoutSeconds`; the slack covers scheduling only.
+        if semaphore.wait(timeout: .now() + overallTimeoutSeconds + 10) == .timedOut {
+            // Report the live state (running: true) instead of a blank idle snapshot.
+            var snap = currentSnapshot()
+            snap.error = snap.error ?? "WAN speed test still running (\(stepNow()))"
+            return snap
+        }
+        return box.value ?? currentSnapshot()
     }
 
     static func run(folderPath: String? = nil) async -> ResultSnapshot {
@@ -118,12 +175,25 @@ enum WanSpeedProbe {
         runningSnap.ok = nil
         runningSnap.checkedAt = Date()
         lastResult = runningSnap
+        currentStep = "starting"
         lock.unlock()
 
+        let started = Date()
         let finished: ResultSnapshot
         do {
-            finished = try await measureOnce(folderPath: folderPath)
+            finished = try await withDeadline(overallTimeoutSeconds) {
+                try await measureOnce(folderPath: folderPath)
+            }
+            ExportRuntimeLog.mirror("WAN probe: done \(String(format: "%.1f", finished.measuredMbps ?? 0)) Mbps")
         } catch {
+            let step = stepNow()
+            let message: String
+            if error is ProbeError {
+                message = error.localizedDescription
+            } else {
+                message = "\(error.localizedDescription) (while \(step))"
+            }
+            ExportRuntimeLog.mirror("WAN probe: FAIL after \(Int(Date().timeIntervalSince(started))) s — \(message)")
             finished = ResultSnapshot(
                 ok: false,
                 running: false,
@@ -134,7 +204,7 @@ enum WanSpeedProbe {
                 displayName: nil,
                 sourcePath: nil,
                 folderPath: folderPath,
-                error: error.localizedDescription,
+                error: message,
                 measureMethod: measureMethod
             )
         }
@@ -146,11 +216,37 @@ enum WanSpeedProbe {
         return finished
     }
 
+    /// Runs `operation`, but returns (throws `.timedOut`) after `seconds` even if the operation is stuck in a
+    /// call that ignores cancellation; the operation is cancelled and its late result is dropped.
+    private static func withDeadline(
+        _ seconds: TimeInterval,
+        operation: @escaping @Sendable () async throws -> ResultSnapshot
+    ) async throws -> ResultSnapshot {
+        let gate = ResumeGate()
+        return try await withCheckedThrowingContinuation { continuation in
+            let work = Task {
+                do {
+                    let value = try await operation()
+                    gate.resume(continuation, with: .success(value))
+                } catch {
+                    gate.resume(continuation, with: .failure(error))
+                }
+            }
+            Task {
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                if gate.resume(continuation, with: .failure(ProbeError.timedOut(step: stepNow()))) {
+                    work.cancel()
+                }
+            }
+        }
+    }
+
     private enum ProbeError: LocalizedError {
         case notSignedIn
         case noVideos
         case tooSmall
         case cancelled
+        case timedOut(step: String)
 
         var errorDescription: String? {
             switch self {
@@ -163,6 +259,8 @@ enum WanSpeedProbe {
                 return "Downloaded too little in \(Int(WanSpeedProbe.durationSeconds))s to measure."
             case .cancelled:
                 return "WAN speed test cancelled."
+            case .timedOut(let step):
+                return "WAN speed test timed out after \(Int(WanSpeedProbe.overallTimeoutSeconds)) s while \(step)."
             }
         }
     }
@@ -175,12 +273,11 @@ enum WanSpeedProbe {
 
         let pick = try await pickRandomVideo(folderPath: folderPath, credentials: credentials)
         let auth = WebDAVAuth.provider(fallback: credentials)
-        let (remoteURL, item) = try await WebDAVAccessProbe.resolveMediaURL(
-            for: pick.item,
-            credentials: credentials,
-            authorization: auth,
-            log: nil
-        )
+        // The item comes from a listing made seconds ago: no HEAD / rename repair (export session) needed.
+        let item = pick.item
+        let remoteURL = item.mediaURL(credentials: credentials)
+        let sizeText = item.contentLength.map { String($0 / (1024 * 1024)) + " MB" } ?? "size ?"
+        setStep("downloading \(item.name) (\(sizeText))")
 
         let totalLength = item.contentLength ?? 0
         let deadline = Date().addingTimeInterval(durationSeconds)
@@ -202,12 +299,14 @@ enum WanSpeedProbe {
             }
             if end < offset { break }
 
+            setStep("downloading chunk at \(offset / (1024 * 1024)) MB", log: false)
             let data = try await WebDAVTempFileDownload.fetchRemoteRange(
                 remoteURL: remoteURL,
                 authorization: auth(),
                 offset: offset,
                 endInclusive: end,
-                log: nil
+                log: nil,
+                profile: .probe
             )
             let n = Int64(data.count)
             if n <= 0 { break }
@@ -247,15 +346,24 @@ enum WanSpeedProbe {
         if let raw = folderPath?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
             let folder = WebDAVURLBuilder.directoryListingPath(raw)
             usedFolder = folder
-            candidates = try await AlternateExportFilePicker.listVideos(in: folder, credentials: credentials)
+            setStep("listing \(folder)")
+            candidates = try await AlternateExportFilePicker.listVideos(
+                in: folder,
+                credentials: credentials,
+                context: .wanProbe
+            )
         } else {
-            let bookmarks = await MainActor.run { FolderBookmarkStore.shared.bookmarks() }
+            setStep("reading bookmarks")
+        let bookmarks = await MainActor.run { FolderBookmarkStore.shared.bookmarks() }
             if !bookmarks.isEmpty {
                 var seen = Set<String>()
-                for bookmark in bookmarks {
+                for (index, bookmark) in bookmarks.enumerated() {
+                    if Task.isCancelled { throw ProbeError.cancelled }
+                    setStep("listing bookmark \(index + 1)/\(bookmarks.count)")
                     let videos = try await AlternateExportFilePicker.listVideos(
                         in: bookmark.listingPath,
-                        credentials: credentials
+                        credentials: credentials,
+                        context: .wanProbe
                     )
                     for video in videos where seen.insert(video.fileKey).inserted {
                         candidates.append(video)
@@ -264,7 +372,12 @@ enum WanSpeedProbe {
                 usedFolder = "bookmarks"
             } else {
                 usedFolder = "/"
-                candidates = try await AlternateExportFilePicker.listVideos(in: "/", credentials: credentials)
+                setStep("listing /")
+                candidates = try await AlternateExportFilePicker.listVideos(
+                    in: "/",
+                    credentials: credentials,
+                    context: .wanProbe
+                )
             }
         }
 
