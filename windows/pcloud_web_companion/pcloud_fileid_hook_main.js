@@ -171,4 +171,29 @@
   } catch {
     // ignore
   }
+
+  // Ctrl+L = write hybrid media_files.txt. my.pcloud.com binds Ctrl+L to its own
+  // Share Link, so take the chord here: MAIN world, document_start, window capture
+  // runs before any listener pCloud's scripts add later. keyup/keypress are eaten
+  // too in case pCloud reacts on those. The isolated tracker forwards the message
+  // to the service worker (MAIN world has no chrome.runtime).
+  try {
+    const isHybridChord = (event) => {
+      if (!event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return false;
+      return event.code === "KeyL" || String(event.key || "").toLowerCase() === "l";
+    };
+    const takeHybridChord = (event) => {
+      if (!isHybridChord(event)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.type === "keydown" && !event.repeat) {
+        window.postMessage({ source: "loop-segments-hybrid-hotkey" }, "*");
+      }
+    };
+    for (const type of ["keydown", "keypress", "keyup"]) {
+      window.addEventListener(type, takeHybridChord, true);
+    }
+  } catch {
+    // ignore
+  }
 })();

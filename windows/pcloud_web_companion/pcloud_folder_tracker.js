@@ -243,18 +243,15 @@
     }
   });
 
+  // Ctrl+L — caught in pcloud_fileid_hook_main.js (MAIN world, before pCloud's
+  // own Share Link handler) and posted here; used when chrome.commands did not
+  // consume the chord first.
   let hybridHotkeyBusy = false;
-  document.addEventListener(
-    "keydown",
+  window.addEventListener(
+    "message",
     (event) => {
-      const key = String(event.key || "").toLowerCase();
-      const ctrl = event.ctrlKey && !event.metaKey;
-      // Ctrl+Shift+H — page hook only when chrome.commands did not consume the chord.
-      const hit = ctrl && event.shiftKey && !event.altKey && key === "h";
-      if (!hit) return;
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
+      if (event.source !== window) return;
+      if (event.data?.source !== "loop-segments-hybrid-hotkey") return;
       if (hybridHotkeyBusy) return;
       hybridHotkeyBusy = true;
       window.setTimeout(() => {

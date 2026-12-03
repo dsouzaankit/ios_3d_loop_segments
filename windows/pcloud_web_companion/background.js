@@ -18,7 +18,7 @@ const QUEST_OPEN_POLL_MS = 1000;
 const QUEST_OPEN_TIMEOUT_MS = 60000;
 const LOCAL_WRITE_HYBRID_MEDIA_LIST_URL =
   "http://127.0.0.1:18765/write-hybrid-media-list";
-/** Coalesce Ctrl+Shift+H when both chrome.commands and the page hook fire. */
+/** Coalesce Ctrl+L when both chrome.commands and the page hook fire. */
 let hybridMediaListWriteInFlight = null;
 const LAN_FETCH_TIMEOUT_MS = 12000;
 const PENDING_LAN_KEY = "pendingPhoneLanExports";
@@ -2491,7 +2491,7 @@ async function writeHybridMediaListFromSelectionInner() {
     fileIdSource = "session";
   }
   if (!fileIds.length) {
-    const err = "no selected video tiles (select videos with playButton, then Ctrl+Shift+H)";
+    const err = "no selected video tiles (select videos with playButton, then Ctrl+L)";
     await appendRestLog({
       phase: "hybrid_media_list",
       ok: false,
@@ -2575,6 +2575,9 @@ async function writeHybridMediaListFromSelectionInner() {
     itemCount: batchItems.length,
     skippedNonVideo,
     written: api?.written ?? null,
+    mode: api?.mode ?? null,
+    total: api?.total ?? null,
+    maxPaths: api?.maxPaths ?? null,
     missingOnDisk: api?.missingOnDisk ?? null,
     mediaListFile: api?.mediaListFile ?? null,
     errors: errors.slice(0, 12),
@@ -2585,7 +2588,12 @@ async function writeHybridMediaListFromSelectionInner() {
 
   const title = ok ? "3d playlist: media_files.txt" : "3d playlist: write failed";
   const message = ok
-    ? `Wrote ${api.written} video path(s)` +
+    ? (api.mode === "overwrite"
+        ? `Overwrote list with ${api.written} path(s) (max ${api.maxPaths} reached)`
+        : api.mode === "append"
+          ? `Appended ${api.written} path(s); list has ${api.total}/${api.maxPaths}` +
+            (api.alreadyListed ? ` (${api.alreadyListed} already listed)` : "")
+          : `Wrote ${api.written} video path(s)`) +
       (api.missingOnDisk ? ` (${api.missingOnDisk} missing on Drive)` : "") +
       (skippedNonVideo ? `; skipped ${skippedNonVideo} non-batch video` : "") +
       (api.explorerOpened ? ` — opened ${api.explorerPath || api.mediaListFile}` : "")
@@ -2606,6 +2614,9 @@ async function writeHybridMediaListFromSelectionInner() {
     ? {
         ok: true,
         written: api.written,
+        mode: api.mode,
+        total: api.total,
+        maxPaths: api.maxPaths,
         missingOnDisk: api.missingOnDisk,
         mediaListFile: api.mediaListFile,
         skippedNonVideo,

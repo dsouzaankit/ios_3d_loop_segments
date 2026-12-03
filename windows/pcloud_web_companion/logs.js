@@ -58,7 +58,12 @@ document.getElementById("writeHybrid").addEventListener("click", async () => {
       type: "write-hybrid-media-list",
     });
     if (result?.ok) {
-      let msg = `Wrote ${result.written} path(s)`;
+      let msg =
+        result.mode === "overwrite"
+          ? `Overwrote list with ${result.written} path(s) (max ${result.maxPaths} reached)`
+          : result.mode === "append"
+            ? `Appended ${result.written} path(s); list has ${result.total}/${result.maxPaths}`
+            : `Wrote ${result.written} path(s)`;
       if (result.missingOnDisk) msg += ` (${result.missingOnDisk} missing on Drive)`;
       if (result.skippedNonVideo) msg += `; skipped ${result.skippedNonVideo} non-batch`;
       if (result.mediaListFile) msg += ` → ${result.mediaListFile}`;

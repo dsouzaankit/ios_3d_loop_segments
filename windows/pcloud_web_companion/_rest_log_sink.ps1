@@ -1,7 +1,10 @@
 param(
     [string]$LogFile = $(Join-Path $PSScriptRoot "rest.log"),
     [int]$Port = 18765,
-    [int]$CompanionPid = 0
+    [int]$CompanionPid = 0,
+    # Companion session start only (not mid-session revives): empty the hybrid
+    # media_files.txt once, so this session's appends start from a blank list.
+    [switch]$ClearMediaList
 )
 
 $ErrorActionPreference = "Stop"
@@ -529,6 +532,25 @@ function Get-WebCompanionMediaListFilePath {
     }
 }
 
+function Get-WebCompanionMediaListMax {
+    # Append-only until the list would pass this many paths; then the next write overwrites.
+    # Env WEB_COMPANION_MEDIA_LIST_MAX, else loop-segments-windows.json webCompanionMediaListMax, else 20.
+    $default = 20
+    $raw = [string]$env:WEB_COMPANION_MEDIA_LIST_MAX
+    if ([string]::IsNullOrWhiteSpace($raw) -and -not [string]::IsNullOrWhiteSpace($PSScriptRoot)) {
+        try {
+            $settingsPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'loop-segments-windows.json'
+            if (Test-Path -LiteralPath $settingsPath -PathType Leaf) {
+                $cfg = Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($null -ne $cfg.webCompanionMediaListMax) { $raw = [string]$cfg.webCompanionMediaListMax }
+            }
+        } catch {}
+    }
+    $n = 0
+    if ([int]::TryParse(([string]$raw).Trim(), [ref]$n) -and $n -ge 1) { return $n }
+    return $default
+}
+
 function Test-BatchVideoLeafName {
     param([string]$Name)
     if ([string]::IsNullOrWhiteSpace($Name)) { return $false }
@@ -674,10 +696,37 @@ function Write-WebCompanionHybridMediaList {
     if (-not (Test-Path -LiteralPath $dir -PathType Container)) {
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
     }
+    # Append-only: keep the paths already listed and add only new ones (case-insensitive,
+    # Windows paths). When existing + new would pass the max, overwrite with this selection.
+    $maxPaths = Get-WebCompanionMediaListMax
+    $existing = [System.Collections.Generic.List[string]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    if (Test-Path -LiteralPath $outFile -PathType Leaf) {
+        foreach ($line in [System.IO.File]::ReadAllLines($outFile)) {
+            $t = ([string]$line).Trim()
+            if ([string]::IsNullOrWhiteSpace($t)) { continue }
+            if ($seen.Add($t)) { [void]$existing.Add($t) }
+        }
+    }
+    $newPaths = [System.Collections.Generic.List[string]]::new()
+    foreach ($full in $paths) {
+        $t = $full.Trim()
+        if ($seen.Add($t)) { [void]$newPaths.Add($t) }
+    }
+    $mode = 'append'
+    if ($existing.Count -gt 0 -and ($existing.Count + $newPaths.Count) -gt $maxPaths) {
+        $mode = 'overwrite'
+        $final = @($paths | ForEach-Object { $_.Trim() })
+        $appended = $final.Count
+    } else {
+        $final = @($existing) + @($newPaths)
+        $appended = $newPaths.Count
+    }
+    $alreadyListed = $paths.Count - $newPaths.Count
     $utf8 = New-Object System.Text.UTF8Encoding $false
-    $text = (($paths | ForEach-Object { $_.Trim() }) -join "`r`n") + "`r`n"
+    $text = ($final -join "`r`n") + "`r`n"
     [System.IO.File]::WriteAllText($outFile, $text, $utf8)
-    Write-LogLine "$(Get-Date -Format o) WRITE_HYBRID_MEDIA_LIST $outFile count=$($paths.Count) missing=$missingOnDisk skipped=$skippedNonVideo"
+    Write-LogLine "$(Get-Date -Format o) WRITE_HYBRID_MEDIA_LIST $outFile mode=$mode selected=$($paths.Count) added=$appended alreadyListed=$alreadyListed total=$($final.Count) max=$maxPaths missing=$missingOnDisk skipped=$skippedNonVideo"
 
     $explorerOpened = $false
     $explorerPath = $dir
@@ -697,7 +746,11 @@ function Write-WebCompanionHybridMediaList {
 
     return @{
         ok              = $true
-        written         = $paths.Count
+        written         = $appended
+        mode            = $mode
+        total           = $final.Count
+        maxPaths        = $maxPaths
+        alreadyListed   = $(if ($mode -eq 'append') { $alreadyListed } else { 0 })
         missingOnDisk   = $missingOnDisk
         skippedNonVideo = $skippedNonVideo
         mediaListFile   = $outFile
@@ -854,6 +907,19 @@ function Get-CompanionLoopSegmentsLib {
         . $lib
     }
     Initialize-LoopSegmentsWindowsConfig
+}
+
+if ($ClearMediaList) {
+    try {
+        $mediaList = Get-WebCompanionMediaListFilePath
+        if (Test-Path -LiteralPath $mediaList -PathType Leaf) {
+            [System.IO.File]::WriteAllText($mediaList, '', (New-Object System.Text.UTF8Encoding $false))
+            Write-LogLine "$(Get-Date -Format o) CLEAR_HYBRID_MEDIA_LIST $mediaList (session start)"
+        }
+    } catch {
+        # pCloud Drive can briefly lock the file; the sink must still come up.
+        Write-LogLine "$(Get-Date -Format o) CLEAR_HYBRID_MEDIA_LIST_ERROR $_"
+    }
 }
 
 while ($true) {

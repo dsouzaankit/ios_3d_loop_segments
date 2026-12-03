@@ -661,15 +661,21 @@ function Start-RestLogSink {
         Initialize-CompanionRestLogArchive -RestLogPath $logFile -CompanionRoot $ScriptDir
     }
     Write-Host "[rest-log] Starting sink -> $logFile"
+    $sinkArgs = @(
+        "-ExecutionPolicy", "Bypass",
+        "-File", $sinkScript,
+        "-LogFile", $logFile,
+        "-Port", "18765",
+        "-CompanionPid", "$PID"
+    )
+    if (-not $KeepExistingLog) {
+        # Session start: empty the hybrid media_files.txt once (revives keep it).
+        $sinkArgs += "-ClearMediaList"
+        Write-Host "[rest-log] Clearing hybrid media_files.txt for this session"
+    }
     # Break away from the console job - otherwise the sink can vanish mid-session while
     # the companion console stays up, and every Open pCloud Drive folder click fails hard.
-    [void](Start-HiddenPowerShell -BreakAwayFromConsoleJob -ArgumentList @(
-            "-ExecutionPolicy", "Bypass",
-            "-File", $sinkScript,
-            "-LogFile", $logFile,
-            "-Port", "18765",
-            "-CompanionPid", "$PID"
-        ))
+    [void](Start-HiddenPowerShell -BreakAwayFromConsoleJob -ArgumentList $sinkArgs)
 
     # Child powershell cold-start + sink's own "kill previous" sleep. Clash TUN can break
     # WinHTTP to 127.0.0.1 - probe with raw TCP HTTP, not HttpWebRequest.
@@ -1973,7 +1979,7 @@ function ConvertTo-ChromiumUnpackedExtensionId {
     return [string]::new($chars)
 }
 
-# Pin the unpacked companion to the toolbar and bind Ctrl+E / Ctrl+Shift+H. Python json keeps
+# Pin the unpacked companion to the toolbar and bind Ctrl+E / Ctrl+L. Python json keeps
 # Chrome's large integers intact (PowerShell ConvertTo-Json does not).
 function Set-CompanionToolbarPinAndShortcut {
     param(
@@ -1981,7 +1987,7 @@ function Set-CompanionToolbarPinAndShortcut {
         [Parameter(Mandatory = $true)][string]$ExtensionDir
     )
     if (-not (Test-Path -LiteralPath $PythonExe)) {
-        Write-Warning "[ext] Python missing - skip toolbar pin / Ctrl+E / Ctrl+Shift+H prefs"
+        Write-Warning "[ext] Python missing - skip toolbar pin / Ctrl+E / Ctrl+L prefs"
         return
     }
     $extId = ConvertTo-ChromiumUnpackedExtensionId -ExtensionDir $ExtensionDir
@@ -1994,7 +2000,7 @@ prefs_path, ext_id = sys.argv[1], sys.argv[2]
 bindings = sys.argv[3:]
 commands = [
     ("open-pcloud-on-p", "windows:Ctrl+E"),
-    ("write-hybrid-media-list", "windows:Ctrl+Shift+H"),
+    ("write-hybrid-media-list", "windows:Ctrl+L"),
 ]
 if bindings:
     commands = [(bindings[i], bindings[i + 1]) for i in range(0, len(bindings), 2)]
@@ -2055,10 +2061,10 @@ print(ext_id)
     try {
         $null = & $PythonExe $pyFile $prefs $extId
         if ($LASTEXITCODE -ne 0) {
-            Write-Warning "[ext] Failed to write toolbar pin / Ctrl+E / Ctrl+Shift+H into Preferences"
+            Write-Warning "[ext] Failed to write toolbar pin / Ctrl+E / Ctrl+L into Preferences"
             return
         }
-        Write-Host "[ext] Pinned $extId to toolbar; shortcuts Ctrl+E (Explorer), Ctrl+Shift+H (hybrid media_files.txt)"
+        Write-Host "[ext] Pinned $extId to toolbar; shortcuts Ctrl+E (Explorer), Ctrl+L (hybrid media_files.txt)"
     } catch {
         Write-Warning "[ext] Toolbar pin / shortcut prefs: $($_.Exception.Message)"
     }
