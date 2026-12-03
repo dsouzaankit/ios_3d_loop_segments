@@ -80,4 +80,27 @@ document.getElementById("writeHybrid").addEventListener("click", async () => {
   }
 });
 
+let clearHybridBusy = false;
+document.getElementById("clearHybrid").addEventListener("click", async () => {
+  if (clearHybridBusy) return;
+  clearHybridBusy = true;
+  const btn = document.getElementById("clearHybrid");
+  const meta = document.getElementById("meta");
+  btn.disabled = true;
+  meta.textContent = "Clearing web_compann_plst media_files.txt…";
+  try {
+    const result = await chrome.runtime.sendMessage({ type: "clear-hybrid-media-list" });
+    meta.textContent = result?.ok
+      ? result.existed
+        ? `Cleared ${result.cleared} path(s) → ${result.mediaListFile}`
+        : `No list to clear (${result.mediaListFile} not found)`
+      : `Clear list: ${result?.error || "failed"}`;
+  } catch (err) {
+    meta.textContent = `Clear list: ${err && err.message ? err.message : err}`;
+  } finally {
+    clearHybridBusy = false;
+    btn.disabled = false;
+  }
+});
+
 void load();

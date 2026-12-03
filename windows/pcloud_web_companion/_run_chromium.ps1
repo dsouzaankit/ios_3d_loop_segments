@@ -1979,7 +1979,7 @@ function ConvertTo-ChromiumUnpackedExtensionId {
     return [string]::new($chars)
 }
 
-# Pin the unpacked companion to the toolbar and bind Ctrl+E / Ctrl+L. Python json keeps
+# Pin the unpacked companion to the toolbar and bind Ctrl+E / Ctrl+L / Ctrl+Shift+L. Python json keeps
 # Chrome's large integers intact (PowerShell ConvertTo-Json does not).
 function Set-CompanionToolbarPinAndShortcut {
     param(
@@ -1987,7 +1987,7 @@ function Set-CompanionToolbarPinAndShortcut {
         [Parameter(Mandatory = $true)][string]$ExtensionDir
     )
     if (-not (Test-Path -LiteralPath $PythonExe)) {
-        Write-Warning "[ext] Python missing - skip toolbar pin / Ctrl+E / Ctrl+L prefs"
+        Write-Warning "[ext] Python missing - skip toolbar pin / Ctrl+E / Ctrl+L / Ctrl+Shift+L prefs"
         return
     }
     $extId = ConvertTo-ChromiumUnpackedExtensionId -ExtensionDir $ExtensionDir
@@ -2001,6 +2001,7 @@ bindings = sys.argv[3:]
 commands = [
     ("open-pcloud-on-p", "windows:Ctrl+E"),
     ("write-hybrid-media-list", "windows:Ctrl+L"),
+    ("clear-hybrid-media-list", "windows:Ctrl+Shift+L"),
 ]
 if bindings:
     commands = [(bindings[i], bindings[i + 1]) for i in range(0, len(bindings), 2)]
@@ -2061,10 +2062,10 @@ print(ext_id)
     try {
         $null = & $PythonExe $pyFile $prefs $extId
         if ($LASTEXITCODE -ne 0) {
-            Write-Warning "[ext] Failed to write toolbar pin / Ctrl+E / Ctrl+L into Preferences"
+            Write-Warning "[ext] Failed to write toolbar pin / Ctrl+E / Ctrl+L / Ctrl+Shift+L into Preferences"
             return
         }
-        Write-Host "[ext] Pinned $extId to toolbar; shortcuts Ctrl+E (Explorer), Ctrl+L (hybrid media_files.txt)"
+        Write-Host "[ext] Pinned $extId to toolbar; shortcuts Ctrl+E (Explorer), Ctrl+L (hybrid media_files.txt), Ctrl+Shift+L (clear it)"
     } catch {
         Write-Warning "[ext] Toolbar pin / shortcut prefs: $($_.Exception.Message)"
     }

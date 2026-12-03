@@ -761,6 +761,27 @@ function Write-WebCompanionHybridMediaList {
     }
 }
 
+function Clear-WebCompanionHybridMediaList {
+    # Empty media_files.txt (session start, or the popup's Clear button). No file = nothing to clear.
+    param([string]$Reason = 'request')
+    $outFile = Get-WebCompanionMediaListFilePath
+    $cleared = 0
+    $existed = Test-Path -LiteralPath $outFile -PathType Leaf
+    if ($existed) {
+        foreach ($line in [System.IO.File]::ReadAllLines($outFile)) {
+            if (-not [string]::IsNullOrWhiteSpace($line)) { $cleared++ }
+        }
+        [System.IO.File]::WriteAllText($outFile, '', (New-Object System.Text.UTF8Encoding $false))
+    }
+    Write-LogLine "$(Get-Date -Format o) CLEAR_HYBRID_MEDIA_LIST $outFile cleared=$cleared ($Reason)"
+    return @{
+        ok            = $true
+        cleared       = $cleared
+        existed       = $existed
+        mediaListFile = $outFile
+    }
+}
+
 function Write-LanConfigFiles {
     param(
         [Parameter(Mandatory = $true)][string] $HostName,
@@ -911,11 +932,7 @@ function Get-CompanionLoopSegmentsLib {
 
 if ($ClearMediaList) {
     try {
-        $mediaList = Get-WebCompanionMediaListFilePath
-        if (Test-Path -LiteralPath $mediaList -PathType Leaf) {
-            [System.IO.File]::WriteAllText($mediaList, '', (New-Object System.Text.UTF8Encoding $false))
-            Write-LogLine "$(Get-Date -Format o) CLEAR_HYBRID_MEDIA_LIST $mediaList (session start)"
-        }
+        [void](Clear-WebCompanionHybridMediaList -Reason 'session start')
     } catch {
         # pCloud Drive can briefly lock the file; the sink must still come up.
         Write-LogLine "$(Get-Date -Format o) CLEAR_HYBRID_MEDIA_LIST_ERROR $_"
@@ -1004,6 +1021,20 @@ while ($true) {
                 if ($msg -match 'not mounted|is not available') { $status = 503 }
                 $payload = (@{ ok = $false; error = $msg } | ConvertTo-Json -Compress)
                 Write-HttpResponse -Stream $req.Stream -StatusCode $status -Body $payload
+            }
+        } elseif ($line -match '^POST\s+/clear-hybrid-media-list\b') {
+            # Destructive: extension only (a web page cannot send this header without a preflight).
+            if (-not (Test-CompanionHeader -HeaderText $req.HeaderText)) {
+                Write-HttpResponse -Stream $req.Stream -StatusCode 400 -Body '{"ok":false,"error":"missing X-LoopSegments-Companion header"}'
+            } else {
+                try {
+                    $result = Clear-WebCompanionHybridMediaList -Reason 'popup button'
+                    Write-HttpResponse -Stream $req.Stream -StatusCode 200 -Body ($result | ConvertTo-Json -Compress)
+                } catch {
+                    $msg = "$_"
+                    Write-LogLine "$(Get-Date -Format o) CLEAR_HYBRID_MEDIA_LIST_ERROR $msg"
+                    Write-HttpResponse -Stream $req.Stream -StatusCode 500 -Body (@{ ok = $false; error = $msg } | ConvertTo-Json -Compress)
+                }
             }
         } else {
             Write-HttpResponse -Stream $req.Stream -StatusCode 404 -Body '{"ok":false}'

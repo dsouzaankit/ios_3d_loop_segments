@@ -18,6 +18,8 @@ const QUEST_OPEN_POLL_MS = 1000;
 const QUEST_OPEN_TIMEOUT_MS = 60000;
 const LOCAL_WRITE_HYBRID_MEDIA_LIST_URL =
   "http://127.0.0.1:18765/write-hybrid-media-list";
+const LOCAL_CLEAR_HYBRID_MEDIA_LIST_URL =
+  "http://127.0.0.1:18765/clear-hybrid-media-list";
 /** Coalesce Ctrl+L when both chrome.commands and the page hook fire. */
 let hybridMediaListWriteInFlight = null;
 const LAN_FETCH_TIMEOUT_MS = 12000;
@@ -2464,6 +2466,64 @@ async function postWriteHybridMediaList(items) {
   return json;
 }
 
+/** Popup button / Ctrl+Shift+L: empty the hybrid list via the local sink. */
+let hybridMediaListClearInFlight = null;
+async function clearHybridMediaList({ notify = false } = {}) {
+  // Coalesce chrome.commands + page hook firing for one Ctrl+Shift+L.
+  if (hybridMediaListClearInFlight) return hybridMediaListClearInFlight;
+  hybridMediaListClearInFlight = clearHybridMediaListInner(notify);
+  try {
+    return await hybridMediaListClearInFlight;
+  } finally {
+    hybridMediaListClearInFlight = null;
+  }
+}
+
+async function clearHybridMediaListInner(notify) {
+  let json = null;
+  try {
+    const res = await fetch(LOCAL_CLEAR_HYBRID_MEDIA_LIST_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-LoopSegments-Companion": "1",
+      },
+      body: "{}",
+      cache: "no-store",
+    });
+    try {
+      json = await res.json();
+    } catch {
+      json = { ok: false, error: `HTTP ${res.status}` };
+    }
+    if (!res.ok && json && !json.error) json.error = `HTTP ${res.status}`;
+  } catch (err) {
+    json = {
+      ok: false,
+      error: `sink POST failed (is companion console running?): ${err && err.message ? err.message : err}`,
+    };
+  }
+  await appendRestLog({ phase: "hybrid_media_list_clear", ok: Boolean(json?.ok), api: json });
+  if (notify) {
+    try {
+      await chrome.notifications.create({
+        type: "basic",
+        iconUrl: "icon.png",
+        title: json?.ok ? "3d playlist: media_files.txt cleared" : "3d playlist: clear failed",
+        message: json?.ok
+          ? json.existed
+            ? `Cleared ${json.cleared} path(s)`
+            : "No list to clear yet"
+          : json?.error || "clear failed",
+        priority: 2,
+      });
+    } catch {
+      // ignore
+    }
+  }
+  return json;
+}
+
 async function writeHybridMediaListFromSelection() {
   if (hybridMediaListWriteInFlight) {
     return hybridMediaListWriteInFlight;
@@ -3404,6 +3464,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     })();
     return true;
   }
+  if (message?.type === "clear-hybrid-media-list") {
+    void (async () => {
+      sendResponse(await clearHybridMediaList({ notify: Boolean(message.notify) }));
+    })();
+    return true;
+  }
   if (message?.type !== "pcloud-folder-context") return;
   const payload = message.payload || {};
   void (async () => {
@@ -3500,6 +3566,10 @@ if (chrome.commands?.onCommand) {
     }
     if (command === "write-hybrid-media-list") {
       void writeHybridMediaListFromSelection();
+      return;
+    }
+    if (command === "clear-hybrid-media-list") {
+      void clearHybridMediaList({ notify: true });
     }
   });
 }

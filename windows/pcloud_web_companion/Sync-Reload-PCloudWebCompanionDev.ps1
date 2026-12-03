@@ -103,6 +103,7 @@ prefs_path, ext_id = sys.argv[1], sys.argv[2]
 commands = [
     ("open-pcloud-on-p", "windows:Ctrl+E"),
     ("write-hybrid-media-list", "windows:Ctrl+L"),
+    ("clear-hybrid-media-list", "windows:Ctrl+Shift+L"),
 ]
 if os.path.isfile(prefs_path):
     with open(prefs_path, "r", encoding="utf-8") as f:
@@ -131,7 +132,7 @@ os.replace(tmp, prefs_path)
     [System.IO.File]::WriteAllText($pyFile, $py, (New-Object System.Text.UTF8Encoding $false))
     & $pythonExe $pyFile $prefs $extId | Out-Null
     if ($LASTEXITCODE -eq 0) {
-        Write-Host "[dev] Pinned shortcuts Ctrl+E + Ctrl+L in Chromium profile"
+        Write-Host "[dev] Pinned shortcuts Ctrl+E + Ctrl+L + Ctrl+Shift+L in Chromium profile"
     } else {
         Write-Warning '[dev] Shortcut pin failed — set manually at chrome://extensions/shortcuts'
     }

@@ -257,8 +257,12 @@
       window.setTimeout(() => {
         hybridHotkeyBusy = false;
       }, 1500);
+      const message =
+        event.data.action === "clear"
+          ? { type: "clear-hybrid-media-list", notify: true }
+          : { type: "write-hybrid-media-list" };
       try {
-        chrome.runtime.sendMessage({ type: "write-hybrid-media-list" }, () => {
+        chrome.runtime.sendMessage(message, () => {
           void chrome.runtime.lastError;
         });
       } catch {
