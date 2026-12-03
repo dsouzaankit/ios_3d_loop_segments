@@ -88,7 +88,16 @@
     );
   }
 
+  // A video opened in the focus screen asks for its stream link: buffered for Ctrl+L.
+  // (Not getthumblink: the viewer also preloads the neighbours' posters with it.)
+  const OPEN_FILE_RE = /\/(getvideolinks?|getmediatranscodelink|gethlslink)\b/i;
+
   function maybeCapture(url, body) {
+    if (url && OPEN_FILE_RE.test(url)) {
+      const id = parseFileIdsFromUrl(url)[0] || parseFileIdsFromBody(body)[0];
+      if (id) window.postMessage({ source: "loop-segments-opened-file", fileId: id }, "*");
+      return;
+    }
     if (!url || !/getthumbslinks|getziplink|getzip\b|savezip|pubzip/i.test(url)) {
       return;
     }

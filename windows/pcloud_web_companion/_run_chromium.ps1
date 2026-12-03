@@ -29,7 +29,11 @@ param(
     [switch]$SkipGoHome,
     # Do not POST wifi_www_probe.json before Home (default: probe Wi-Fi->www; bounce phone AP on fail).
     [switch]$SkipWifiWwwProbeOnQuit,
-    # Leave iPhone USB tethering on at quit (default: when tethered, run the "Hotspot Off" shortcut).
+    # Turn iPhone USB tethering off at quit (run the "Hotspot Off" shortcut when tethered). Off by
+    # default: the phone's own unplug automation turns Hotspot off, and doing it here drops the phone
+    # off USB, so a hidden Loop Segments is left on All Shortcuts (locked, Face ID / Trust prompts).
+    [switch]$TetherOffOnQuit,
+    # Old name for the default (leave tethering on); kept so existing callers still work.
     [switch]$SkipTetherOffOnQuit,
     # Do not bring up the network the saved phoneLanHost points at, at start-up
     # (lan\Select-LoopSegmentsPhoneNetwork.ps1: 10.0.100.x -> join 5pmY Wi-Fi, 172.20.10.1 -> USB tethering).
@@ -2467,8 +2471,9 @@ function Invoke-TetherOffOnFinish {
     # shortcut (usb\Enable-IphoneTetheringViaUsb.ps1 -Off). Runs after the Keep Alive reset / Wi-Fi
     # probe (they may reach :8765 over the tether). Build 467+ opens the shortcut in the running app
     # (no restart); older builds restart Loop Segments, which then quits itself (skipped mid-export).
-    if ($SkipTetherOffOnQuit) {
-        Write-Host "[tether] Leaving USB tethering as it is (-SkipTetherOffOnQuit)"
+    # Default: leave it on (the phone's unplug automation turns Hotspot off). -TetherOffOnQuit to run it.
+    if ($SkipTetherOffOnQuit -or -not $TetherOffOnQuit) {
+        Write-Host "[tether] Leaving USB tethering as it is (Hotspot off on unplug; -TetherOffOnQuit to turn it off at quit)"
         return
     }
     $tetherUp = $null -ne (Get-NetAdapter -ErrorAction SilentlyContinue |

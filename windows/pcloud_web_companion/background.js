@@ -2349,11 +2349,16 @@ function splitPathToFolderAndName(fullPath) {
 }
 
 /** Files resolved at once: each is a stat + (uncached) parent walk; folder walks are shared. */
-const RESOLVE_FILE_CONCURRENCY = 4;
+const RESOLVE_FILE_CONCURRENCY = 8;
+/** fileId -> { value, at }: a repeat Ctrl+L on the same files makes no API calls. */
+const pcloudFilePathCache = new Map();
+const PCLOUD_FILE_PATH_TTL_MS = 10 * 60 * 1000;
 
 async function resolveFileIdsToExportItems(fileIds, folderHint) {
   const authCandidates = await readAuthCandidatesFromCookies();
   const resolveOne = async (fileId) => {
+    const hit = pcloudFilePathCache.get(fileId);
+    if (hit && Date.now() - hit.at < PCLOUD_FILE_PATH_TTL_MS) return hit.value;
     let resolved = null;
     for (const cand of authCandidates.slice(0, 4)) {
       resolved = await pcloudApiFilePath(
@@ -2364,6 +2369,7 @@ async function resolveFileIdsToExportItems(fileIds, folderHint) {
       );
       if (resolved?.path || resolved?.name) break;
     }
+    if (resolved?.path) pcloudFilePathCache.set(fileId, { value: resolved, at: Date.now() });
     return resolved;
   };
   // Parallel, a few at a time; results keep the selection order.
@@ -2424,36 +2430,13 @@ async function resolveFileIdsToExportItems(fileIds, folderHint) {
   return { items, errors };
 }
 
+/** The tab's Ctrl+L buffer (pcloud_folder_tracker.js): { fileIds, fileTiles, buffer } or null. */
 async function collectSelectedVideoFileIdsFromTab(tabId) {
-  if (tabId == null) return [];
   try {
-    const res = await chrome.tabs.sendMessage(tabId, {
-      type: "collect-selected-video-fileids",
-    });
-    if (Array.isArray(res?.fileIds) && res.fileIds.length) {
-      return res.fileIds.map(String);
-    }
+    const res = await chrome.tabs.sendMessage(tabId, { type: "collect-selected-video-fileids" });
+    return Array.isArray(res?.fileIds) ? res : null;
   } catch {
-    // content script may be unavailable — inject fallback
-  }
-  try {
-    const injected = await chrome.scripting.executeScript({
-      target: { tabId },
-      func: () => {
-        const ids = new Set();
-        for (const tile of document.querySelectorAll("div.selected")) {
-          if (!tile.querySelector("div.playButton")) continue;
-          const raw = tile.getAttribute("data-id") || "";
-          const m = String(raw).match(/^f(\d+)$/i);
-          if (m) ids.add(m[1]);
-        }
-        return [...ids];
-      },
-    });
-    const ids = injected?.[0]?.result;
-    return Array.isArray(ids) ? ids.map(String) : [];
-  } catch {
-    return [];
+    return null; // content script not loaded in this tab (refresh it)
   }
 }
 
@@ -2562,14 +2545,25 @@ async function writeHybridMediaListFromSelectionInner() {
     return { ok: false, error: err };
   }
 
-  let fileIds = await collectSelectedVideoFileIdsFromTab(tabId);
-  let fileIdSource = "dom";
+  // The tab's buffer (pcloud_folder_tracker.js): every tile selected and every video opened
+  // in the focus screen since the last Ctrl+L. (Ids captured from pCloud's thumbnail
+  // requests are every file on screen, not a selection, so they are never used here.)
+  const sel = await collectSelectedVideoFileIdsFromTab(tabId);
+  const fileIds = sel ? sel.fileIds.map(String) : [];
+  const fileIdSource = "buffer";
+  // On the focus screen the tab has already dropped the video opened last.
+  const dropped = sel?.droppedFileId ? `dropped the open video; ` : "";
+  void appendRestLog({
+    phase: "hybrid_buffer",
+    ok: fileIds.length > 0,
+    buffer: sel?.buffer ?? null,
+    droppedFileId: sel?.droppedFileId ?? null,
+    fileTiles: sel?.fileTiles ?? null,
+  });
   if (!fileIds.length) {
-    fileIds = await waitForSelectedFileIds({ timeoutMs: 800, intervalMs: 120 });
-    fileIdSource = "session";
-  }
-  if (!fileIds.length) {
-    const err = "no selected video tiles (select videos with playButton, then Ctrl+L)";
+    const err = !sel
+      ? "pCloud tab not ready: refresh it, then Ctrl+L"
+      : `${dropped}nothing else selected or opened since the last Ctrl+L`;
     await appendRestLog({
       phase: "hybrid_media_list",
       ok: false,
@@ -2610,6 +2604,15 @@ async function writeHybridMediaListFromSelectionInner() {
   });
 
   if (!batchItems.length) {
+    // Only non-videos buffered (e.g. images): drop them so the next Ctrl+L starts clean.
+    // A lookup failure keeps the buffer for a retry.
+    if (errors.every((e) => /skip non-video/.test(e))) {
+      try {
+        await chrome.tabs.sendMessage(tabId, { type: "hybrid-buffer-written", fileIds });
+      } catch {
+        // tab gone
+      }
+    }
     const err =
       errors[0] ||
       "no batch video paths resolved (.mp4/.mkv/.wmv/.ts only)";
@@ -2645,6 +2648,14 @@ async function writeHybridMediaListFromSelectionInner() {
   }
 
   const ok = Boolean(api?.ok);
+  if (ok) {
+    // Written (or skipped as non-video): empty the tab's buffer and clear pCloud's selection.
+    try {
+      await chrome.tabs.sendMessage(tabId, { type: "hybrid-buffer-written", fileIds });
+    } catch {
+      // tab gone
+    }
+  }
   await appendRestLog({
     phase: "hybrid_media_list",
     ok,
@@ -2666,7 +2677,8 @@ async function writeHybridMediaListFromSelectionInner() {
 
   const title = ok ? "3d playlist: media_files.txt" : "3d playlist: write failed";
   const message = ok
-    ? (api.mode === "overwrite"
+    ? (sel?.droppedFileId ? "Dropped the open video. " : "") +
+      (api.mode === "overwrite"
         ? `Overwrote list with ${api.written} path(s) (max ${api.maxPaths} reached)`
         : api.mode === "append"
           ? `Appended ${api.written} path(s); list has ${api.total}/${api.maxPaths}` +
@@ -3482,13 +3494,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     })();
     return true;
   }
+  if (message?.type === "page-log") {
+    void appendRestLog({ ok: true, ...(message.entry || {}) });
+    sendResponse({ ok: true });
+    return;
+  }
   if (message?.type === "clear-hybrid-media-list") {
     void (async () => {
       sendResponse(await clearHybridMediaList({ notify: Boolean(message.notify) }));
     })();
     return true;
-  }
-  if (message?.type !== "pcloud-folder-context") return;
+  }  if (message?.type !== "pcloud-folder-context") return;
   const payload = message.payload || {};
   void (async () => {
     try {

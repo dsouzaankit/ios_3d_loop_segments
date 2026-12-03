@@ -144,15 +144,141 @@
     }
   }
 
-  function collectSelectedVideoFileIds() {
-    const ids = new Set();
-    for (const tile of document.querySelectorAll("div.selected")) {
-      if (!tile.querySelector("div.playButton")) continue;
-      const raw = tile.getAttribute("data-id") || "";
-      const m = String(raw).match(/^f(\d+)$/i);
-      if (m) ids.add(m[1]);
+  // ── Ctrl+L buffer ────────────────────────────────────────────────────────────
+  // Every file selected in the grid or opened in the focus screen since the last
+  // Ctrl+L, in the order seen. Ctrl+L writes it all, then it is emptied and
+  // pCloud's selection cleared. Kept in sessionStorage so a page refresh keeps it.
+  //   "select": a selected tile; unselecting it (while on screen) takes it out again.
+  //   "viewer": a video opened in the focus screen (its stream link was requested).
+  const BUFFER_KEY = "loopSegmentsHybridBuffer";
+  const buffer = new Map(); // fileId -> "select" | "viewer"
+  const written = new Set(); // written, still shown selected: ignore until unselected
+  try {
+    for (const [id, how] of JSON.parse(sessionStorage.getItem(BUFFER_KEY) || "[]")) {
+      buffer.set(id, how);
     }
-    return [...ids];
+  } catch {
+    // start empty
+  }
+  const saveBuffer = () => {
+    try {
+      sessionStorage.setItem(BUFFER_KEY, JSON.stringify([...buffer]));
+    } catch {
+      // ignore
+    }
+  };
+
+  // One file's whole item: climb from a data-id element while the parent still holds only
+  // that file. pCloud puts the "selected" class and the "checkBox checked" box on wrappers
+  // and siblings of the data-id elements, so the check must cover the whole item.
+  function itemRoot(el, dataId) {
+    for (let i = 0; i < 8 && el.parentElement && el.parentElement !== document.body; i++) {
+      const others = el.parentElement.querySelectorAll("[data-id]"); // files and folders
+      if ([...others].some((o) => o.getAttribute("data-id") !== dataId)) break;
+      el = el.parentElement;
+    }
+    return el;
+  }
+  // Class names are partly generated (e.g. "…-selected"): match the word inside a name.
+  const MARK_RE = /(^|[\s_-])(selected|isSelected|checked)([\s_-]|$)/i;
+  const isMarked = (el) =>
+    MARK_RE.test(String(el.className?.baseVal ?? el.className ?? "")) ||
+    el.getAttribute("aria-selected") === "true" ||
+    el.getAttribute("aria-checked") === "true" ||
+    el.matches?.("input[type='checkbox']:checked");
+  const isItemSelected = (root) =>
+    isMarked(root) ||
+    [...root.querySelectorAll("[class], [aria-selected], [aria-checked], input[type='checkbox']")].some(
+      isMarked
+    );
+
+  /** Bring the buffer in line with the items on screen; returns how many files are shown. */
+  function scanSelection() {
+    const firstTile = new Map(); // data-id -> first element carrying it
+    for (const el of document.querySelectorAll('[data-id^="f"]')) {
+      const dataId = el.getAttribute("data-id") || "";
+      if (/^f\d+$/.test(dataId) && !firstTile.has(dataId)) firstTile.set(dataId, el);
+    }
+    for (const [dataId, tile] of firstTile) {
+      const id = dataId.slice(1);
+      if (isItemSelected(itemRoot(tile, dataId))) {
+        if (!written.has(id) && !buffer.has(id)) buffer.set(id, "select");
+      } else {
+        written.delete(id);
+        if (buffer.get(id) === "select") buffer.delete(id);
+      }
+    }
+    saveBuffer();
+    return firstTile.size;
+  }
+
+  // pCloud slides in a side panel (ItemsInfo: Share Link, details) when files are
+  // selected. Hide it: climb from its ItemsInfo content while the next parent holds no
+  // file/folder tiles, so the top of the climb is the panel itself, never the layout
+  // around the grid.
+  function hideSelectionTray() {
+    const inner = document.querySelector('[class*="ItemsInfo__"]');
+    if (!inner) return;
+    let el = inner;
+    while (
+      el.parentElement &&
+      el.parentElement !== document.body &&
+      !el.parentElement.querySelector("[data-id]")
+    ) {
+      el = el.parentElement;
+    }
+    // Hide only when the climb stopped at the grid's container (the panel sits beside the
+    // tiles). If it ran up to <body> (page still loading, no tiles yet) it would be the
+    // whole app: 1.7.54 hid that and my.pcloud.com stayed blank.
+    if (!el.parentElement?.querySelector("[data-id]")) return;
+    if (el.dataset.loopSegmentsHidden) return;
+    const width = Math.round(el.getBoundingClientRect().width);
+    el.dataset.loopSegmentsHidden = "1";
+    el.style.setProperty("display", "none", "important");
+    try {
+      chrome.runtime.sendMessage(
+        {
+          type: "page-log",
+          entry: { phase: "selection_tray_hidden", className: String(el.className).slice(0, 160), width },
+        },
+        () => void chrome.runtime.lastError
+      );
+    } catch {
+      // ignore
+    }
+  }
+
+  let scanTimer = 0;
+  new MutationObserver(() => {
+    hideSelectionTray();
+    clearTimeout(scanTimer);
+    scanTimer = setTimeout(scanSelection, 150);
+  }).observe(document.documentElement, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: ["class", "aria-selected", "aria-checked", "checked"],
+  });
+
+  /** pCloud's viewer is open: a visible <video>, or before playback its poster, an image
+   * at least half the window wide (grid thumbnails are far smaller). */
+  const isFocusScreen = () =>
+    [...document.querySelectorAll("video")].some((v) => v.offsetWidth > 0 && v.offsetHeight > 0) ||
+    [...document.querySelectorAll("img")].some((i) => i.offsetWidth >= window.innerWidth / 2);
+
+  /** After a successful write: drop those files and clear pCloud's selection. */
+  function takeWritten(ids) {
+    for (const id of ids) {
+      buffer.delete(id);
+      written.add(id);
+    }
+    saveBuffer();
+    // pCloud clears its selection on Escape.
+    for (const type of ["keydown", "keyup"]) {
+      document.dispatchEvent(
+        new KeyboardEvent(type, { key: "Escape", code: "Escape", keyCode: 27, bubbles: true })
+      );
+    }
   }
 
   function rememberFileIds(ids, sourceUrl) {
@@ -180,6 +306,12 @@
   window.addEventListener("message", (event) => {
     if (event.source !== window) return;
     const data = event.data;
+    if (data?.source === "loop-segments-opened-file" && /^\d+$/.test(String(data.fileId))) {
+      const id = String(data.fileId);
+      if (!buffer.has(id)) buffer.set(id, "viewer");
+      saveBuffer();
+      return;
+    }
     if (!data || data.source !== "loop-segments-fileids") return;
     if (!Array.isArray(data.fileIds) || !data.fileIds.length) return;
     rememberFileIds(data.fileIds, data.url || null);
@@ -238,7 +370,28 @@
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type === "collect-selected-video-fileids") {
-      sendResponse({ ok: true, fileIds: collectSelectedVideoFileIds() });
+      const fileTiles = scanSelection();
+      // Ctrl+L on the focus screen: drop the most recently opened video, write the rest.
+      let droppedFileId = null;
+      if (isFocusScreen()) {
+        droppedFileId = [...buffer].reverse().find(([, how]) => how === "viewer")?.[0] ?? null;
+        if (droppedFileId) {
+          buffer.delete(droppedFileId);
+          saveBuffer();
+        }
+      }
+      sendResponse({
+        ok: true,
+        fileIds: [...buffer.keys()],
+        fileTiles,
+        buffer: [...buffer],
+        droppedFileId,
+      });
+      return;
+    }
+    if (message?.type === "hybrid-buffer-written") {
+      takeWritten((message.fileIds || []).map(String));
+      sendResponse({ ok: true, left: buffer.size });
       return;
     }
   });

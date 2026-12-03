@@ -377,7 +377,9 @@ function Get-ExplorerWindowForPath {
 }
 
 function Start-ExplorerAt {
-    param([string]$Path, [bool]$Select)
+    # -QuietIfOpen: a window already showing the folder only gets the selection, not focus
+    # (repeat Ctrl+L writes must not pull Explorer over the browser every time).
+    param([string]$Path, [bool]$Select, [switch]$QuietIfOpen)
     $explorer = Join-Path $env:WINDIR 'explorer.exe'
     $folderForWindow = $Path
     $selectPath = $null
@@ -391,6 +393,7 @@ function Start-ExplorerAt {
     $existingWin = Get-ExplorerWindowForPath -FolderPath $folderForWindow
     if ($null -ne $existingWin) {
         if ($selectPath) { [void](Select-ExplorerWindowItem -Window $existingWin -ItemPath $selectPath) }
+        if ($QuietIfOpen) { return 'selected' }
         $existing = [IntPtr]::Zero
         try { $existing = [IntPtr]$existingWin.HWND } catch {}
         if ($existing -ne [IntPtr]::Zero) { [void](Show-HwndForeground -Hwnd $existing) }
@@ -769,9 +772,10 @@ function Write-WebCompanionHybridMediaList {
     $selectInHub = Join-Path $dir 'run_batch_vr_hybrid.ps1'
     if (-not (Test-Path -LiteralPath $selectInHub -PathType Leaf)) { $selectInHub = $outFile }
     try {
-        Start-ExplorerAt -Path $selectInHub -Select $true
+        $how = Start-ExplorerAt -Path $selectInHub -Select $true -QuietIfOpen
         $explorerOpened = $true
-        Write-LogLine "$(Get-Date -Format o) OPEN_EXPLORER_HYBRID_HUB $selectInHub"
+        $note = $(if ($how -eq 'selected') { ' (already open: selected, not brought to front)' } else { '' })
+        Write-LogLine "$(Get-Date -Format o) OPEN_EXPLORER_HYBRID_HUB $selectInHub$note"
     } catch {
         try {
             Start-ExplorerAt -Path $dir -Select $false
