@@ -20,6 +20,7 @@ Startup and close steps are skipped (and logged) when the headset is not on adb.
 
 The open itself is quest_tools' `Open-QuestPage` (one tab reused, VIEW intent, sign-in and plain reload, empty new-tab pages closed, `isSecureContext` and the flag fix): [quest_tools](../../../../quest_tools/README.md#opening-a-page-push-to-quest) README, *Opening a page*. What Loop Segments adds:
 
+0. **USB tether: the Personal Hotspot screen first.** When the LAN page is on the iPhone USB tether (`172.20.10.x`) and the Quest is not on adb over the hotspot, `usb\Open-IphoneHotspotScreen.ps1` runs the `Hotspot Screen On` shortcut (build 467+: in the running Loop Segments, no restart; older builds: Loop Segments restarts and is relaunched after) and waits up to 90 s for the Quest to join; the button reports *queued* meanwhile. Soft: the page is opened whatever it returns. `"hotspotScreenOnQuestOpen": false` skips it ([iPhone USB tethering](../README.md#iphone-usb-tethering-personal-hotspot-over-usb)).
 1. **The control page first**, in its own tab, signed in the same way (below), so the LAN page ends up in front.
 2. **One LAN tab:** a tab already open on any phone LAN origin (LAN page or `/xr`) is reused, extra LAN tabs are closed. Reusing an `/xr` tab replaces the XR player with the LAN page.
 3. **Signed in** with `http://admin:<password>@<phone>:8765/`, then reloaded plain: the page is signed in, its URL has no password, `fetch()` works (`status_lists.json`), and **WebXR immersive VR/AR is available**. If the tab ends on Chromium's error page (phone app closed or phone off Wi-Fi), the button reports a failure instead of "Opened".
@@ -229,6 +230,7 @@ Log: `%TEMP%\loopsegments-quest-lantab.log`.
 | `questSendLanLogin` | `true` | Sign the tab in with the LAN login (`false` = sign in on the headset) |
 | `questEnsureInsecureOriginFlag` | `true` | Each Open on Quest: check `isSecureContext` in the LAN tab and, only if false, fix the insecure-origin flag (restarts Quest Browser and reopens the page) |
 | `questClearHistoryOnExit` | `true` | Companion close: delete the Quest Browser history entries on the phone LAN page, the control page and every page in quest_tools' shared origin list (other history is kept) |
+| `hotspotScreenOnQuestOpen` | `true` | Open on Quest on the USB tether: show the iPhone's Personal Hotspot screen first (step 0 of [Open on Quest](#open-on-quest-normal-tab-signed-in)) |
 | `questWifiOffOnExit` | `true` | Companion close: open Settings > Wi-Fi, then switch the headset's Wi-Fi off as the last step (see [Wi-Fi off at close](#wi-fi-off-at-close)) |
 | `questHistoryRetryMinutes` | `120` | The quit could not delete the history (headset not worn / not on adb): a background helper deletes it once the headset is worn, for up to this many minutes. `0` = off |
 | `questClearHistoryFallback` | `"day"` | If that selective delete fails (at quit or in the after-quit helper): clear **all** history from this range instead (`hour`, `day`, `week`, `fourweeks`, `all`; `none` = no fallback) |

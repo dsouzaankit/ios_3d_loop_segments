@@ -64,6 +64,9 @@ function Get-DefaultLoopSegmentsWindowsSettings {
         # Companion start on the USB tether: show the iPhone's Personal Hotspot screen (shortcut
         # "Hotspot Screen On", usb\Open-IphoneHotspotScreen.ps1) so the Quest can find the hotspot.
         hotspotScreenOnTetherStart = $true
+        # LAN page "Open on Quest" on the USB tether (page URL on 172.20.10.0/28): run the same
+        # hotspot-screen script first (shortcut, Quest wait), then open the page.
+        hotspotScreenOnQuestOpen = $true
         # deploy.ps1 USB install: Windows Wi-Fi profile to move the PC to while SideStore installs (off the
         # phoneLanHost subnet, with www). Empty = first saved profile in range that is off that subnet.
         ipaInstallWifiProfile   = ''

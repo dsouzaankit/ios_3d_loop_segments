@@ -13,9 +13,11 @@
 
   (Other names: pass -ShortcutName / -OffShortcutName.)
 
-  The script launches Loop Segments over USB with -openURL
-  shortcuts://run-shortcut?name=Hotspot%20On (Open-LinkViaLoopSegments.py; build 428+),
-  which runs the shortcut. With Hotspot on, iOS adds the USB network interface and
+  The script has Loop Segments open shortcuts://run-shortcut?name=Hotspot%20On
+  (usb\LoopSegmentsShortcutLink.ps1). Build 467+: Loop Segments is brought to the front without a
+  restart and the running app opens the link (POST /open_url.json over the USB cable), so a running
+  export carries on. Older builds: Loop Segments is relaunched with -openURL (it quits itself after),
+  which kills a running export, so that fallback is skipped while one runs (exit 4). With Hotspot on, iOS adds the USB network interface and
   Windows brings up "Apple Mobile Device Ethernet" (172.20.10.x). The script waits for
   that adapter to get an IPv4, then sends the phone back to the Home Screen.
 
@@ -36,7 +38,7 @@
   -Off does the reverse (the companion runs it on quit): if "Apple Mobile Device Ethernet"
   is up, it runs the "Hotspot Off" shortcut, waits for the
   adapter to go down, and goes Home. Not tethered = nothing to do (exit 0). phoneLanHost
-  is left as it is. Running a shortcut restarts Loop Segments, which then quits itself.
+  is left as it is.
 
 .PARAMETER ShortcutName
   iPhone shortcut that turns Hotspot on: "Set Personal Hotspot" Turn On
@@ -65,6 +67,10 @@
 .PARAMETER NoGoHome
   Leave the Shortcuts app in front instead of going to the Home Screen.
 
+.PARAMETER UsbBackSec
+  Turning Hotspot on or off drops the iPhone off USB for a few seconds. Before going Home, wait
+  up to this long for it to be back on USB (default 30); not back = Home skipped.
+
 .PARAMETER NoWaitEnter
   Never wait for Enter before closing.
 
@@ -76,6 +82,7 @@
   0  Tether adapter up (already, or after the shortcut); -Off: tether down / was not up
   1  Shortcut / launch failed, or adapter did not come up (-Off: go down) in time
   2  No USB iPhone
+  4  Skipped: Loop Segments older than build 467 and an export is running (the relaunch would kill it)
 
 .EXAMPLE
   .\Enable-IphoneTetheringViaUsb.ps1
@@ -97,7 +104,8 @@ param(
     [int] $PollSec = 3,
     [switch] $NoGoHome,
     [switch] $NoWaitEnter,
-    [int] $LaunchTimeoutSec = 60
+    [int] $LaunchTimeoutSec = 60,
+    [int] $UsbBackSec = 30
 )
 
 Set-StrictMode -Version Latest
@@ -123,6 +131,7 @@ if (-not (Test-Path -LiteralPath $WindowsLib)) {
 . $WindowsLib
 
 $OpenPy = Join-Path $PSScriptRoot 'Open-LinkViaLoopSegments.py'
+. (Join-Path $PSScriptRoot 'LoopSegmentsShortcutLink.ps1')
 $TetherAdapterMatch = 'Apple Mobile Device Ethernet*'
 
 function Write-Tether([string] $Message, [string] $Color = 'Gray') {
@@ -256,10 +265,38 @@ function Invoke-PythonTimed([string[]] $ArgumentList, [int] $TimeoutSec = $Launc
 
 $StuckUsbHint = "The USB link to the phone is stuck: if 'py -3.12 -m pymobiledevice3 usbmux list' shows [], restart 'Apple Mobile Device Service' (admin), then replug the iPhone."
 
+function Wait-UsbIphoneBack {
+    # Turning Hotspot on/off drops the iPhone off USB for a few seconds (usbmux re-enumerates it).
+    # Returns $true once usbmuxd lists a USB iPhone again, $false after -UsbBackSec.
+    $deadline = (Get-Date).AddSeconds([Math]::Max(1, $UsbBackSec))
+    $waited = $false
+    while ($true) {
+        if ($null -ne (Get-UsbIphone)) {
+            if ($waited) { Write-Tether 'iPhone is back on USB.' DarkGray }
+            return $true
+        }
+        if ((Get-Date) -ge $deadline) { return $false }
+        if (-not $waited) {
+            Write-Tether "iPhone dropped off USB (Hotspot change) - waiting up to ${UsbBackSec}s for it to come back before Home..." DarkGray
+            $waited = $true
+        }
+        Start-Sleep -Seconds 2
+    }
+}
+
 function Invoke-GoHome {
     if ($NoGoHome) { return }
+    if (-not (Wait-UsbIphoneBack)) {
+        Write-Tether "iPhone not back on USB within ${UsbBackSec}s - Home skipped (Shortcuts stays in front)." DarkYellow
+        return
+    }
     $code = "import asyncio,sys; sys.path.insert(0, r'$PSScriptRoot'); from loopsegments_dvt import go_home; asyncio.run(go_home())"
     $r = Invoke-PythonTimed @('-c', $code)
+    if ($r.ExitCode -ne 0 -and -not $r.TimedOut) {
+        # Just back on USB: lockdown can still refuse for a moment.
+        Start-Sleep -Seconds 3
+        $r = Invoke-PythonTimed @('-c', $code)
+    }
     if ($r.ExitCode -ne 0) {
         Write-Tether "Home Screen step failed (ignored): $(($r.Lines | Select-Object -Last 1))" DarkYellow
     }
@@ -275,19 +312,18 @@ function Get-UsbIphone {
 }
 
 function Invoke-ShortcutViaLoopSegments([string] $Name) {
-    # Runs an iPhone shortcut through Loop Segments (-openURL). Returns '' on success, else why it failed.
-    # Note: this restarts Loop Segments, and it quits itself 1.5 s after opening the link.
-    $link = 'shortcuts://run-shortcut?name=' + [uri]::EscapeDataString($Name)
+    # Runs an iPhone shortcut through Loop Segments (usb\LoopSegmentsShortcutLink.ps1). Returns
+    # { Code; Message }: 0 ok, 1 failed, 2 no USB iPhone, 4 skipped (export running, old build).
+    # Build 467+: the running app opens the link, no restart. Older builds: relaunch with the link.
     Write-Tether "Running shortcut '$Name' via Loop Segments..."
-    $r = Invoke-PythonTimed @($OpenPy, $link)
-    if ($r.ExitCode -eq 0) { return '' }
-    if ($r.TimedOut) { return "The shortcut launch did not finish within ${LaunchTimeoutSec}s and was stopped. $StuckUsbHint" }
-    $last = [string]($r.Lines | Where-Object { $_ -match '^(LAUNCHED|NOT_INSTALLED|LAUNCH_FAILED|NO_DEVICE)' } | Select-Object -Last 1)
-    if (-not $last) { $last = [string]($r.Lines | Select-Object -Last 1) }
-    $hint = if ($last -like 'NOT_INSTALLED*') {
-        'Loop Segments (build 428+) must be installed - it opens the link.'
-    } else { 'Is the phone unlocked?' }
-    return "Could not open the shortcut link: $last. $hint"
+    $r = Invoke-LoopSegmentsShortcutLink -Runtime $script:rt -Name $Name -TimeoutSec $LaunchTimeoutSec -Log { param($m, $c) Write-Tether $m $c }
+    if ($r.Code -eq 0) {
+        $how = if ($r.How -eq 'running') { 'the running app opened it (no restart)' } else { 'Loop Segments relaunched with the link (it quits itself)' }
+        Write-Tether "Shortcut '$Name' opened: $how." DarkGray
+        return $r
+    }
+    if ($r.TimedOut) { $r.Message = "$($r.Message) $StuckUsbHint" }
+    return $r
 }
 
 function Disable-Tethering {
@@ -302,10 +338,10 @@ function Disable-Tethering {
         Write-Tether 'Adapter is up but usbmuxd sees no USB iPhone - skipped.' Yellow
         return 2
     }
-    $err = Invoke-ShortcutViaLoopSegments $OffShortcutName
-    if ($err) {
-        Write-Tether $err Red
-        return 1
+    $sc = Invoke-ShortcutViaLoopSegments $OffShortcutName
+    if ($sc.Code -ne 0) {
+        Write-Tether $sc.Message $(if ($sc.Code -eq 4) { 'Yellow' } else { 'Red' })
+        return $(if ($sc.Code -in 2, 4) { $sc.Code } else { 1 })
     }
     $deadline = (Get-Date).AddSeconds([Math]::Max(5, $WaitSec))
     while ((Get-Date) -lt $deadline) {
@@ -343,10 +379,10 @@ function Enable-Tethering {
     }
     Write-Tether "iPhone on USB: $($usb.DeviceName) (iOS $($usb.ProductVersion))"
 
-    $err = Invoke-ShortcutViaLoopSegments $ShortcutName
-    if ($err) {
-        Write-TetherFailed $err
-        return 1
+    $sc = Invoke-ShortcutViaLoopSegments $ShortcutName
+    if ($sc.Code -ne 0) {
+        Write-TetherFailed $sc.Message
+        return $(if ($sc.Code -in 2, 4) { $sc.Code } else { 1 })
     }
 
     $s = Wait-TetherUp -Seconds ([Math]::Max(5, $WaitSec))

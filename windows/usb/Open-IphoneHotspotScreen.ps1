@@ -12,13 +12,14 @@
 
   Over USB the PC cannot open a Settings page, so this runs the iPhone shortcut -ShortcutName
   ("Hotspot Screen On": "Set Personal Hotspot" Turn On, then "Open URLs" prefs:root=INTERNET_TETHERING) through Loop Segments
-  (Open-LinkViaLoopSegments.py, -openURL shortcuts://run-shortcut?name=...). That restarts Loop
-  Segments, and it quits itself 1.5 s later: Keep Alive and :8765 stop.
+  (usb\LoopSegmentsShortcutLink.ps1). Build 467+: Loop Segments is brought to the front without a
+  restart and the running app opens the link (POST /open_url.json over the USB cable): a running
+  export carries on, Keep Alive and :8765 stay up. Older builds: Loop Segments is relaunched with
+  -openURL and quits itself 1.5 s later (Keep Alive and :8765 stop), which would kill a running
+  export, so that fallback is skipped while one runs (exit 4).
 
   Steps:
    1. Quest already on adb over the hotspot (172.20.10.x): nothing to do (-Force runs anyway).
-      An export running on the phone (its status.json says manualRefresh): skipped, even with -Force,
-      since launching Loop Segments with the link kills the running app and its export.
    2. Run the shortcut (phone must be unlocked).
    3. Wait up to -QuestWaitSec for the Quest to show on adb over the hotspot: adb devices, adb connect
       to its last address (%TEMP%\loopsegments-quest-last-adb.txt), then adb connect to every hotspot
@@ -26,8 +27,9 @@
       on another network, questAdbPort). No adb: no wait. When the Quest is on adb over another
       network, its Wi-Fi name is shown (it will not move by itself: pick the iPhone in the headset).
       The shortcut launch is stopped after -LaunchTimeoutSec, the relaunch after -RelaunchTimeoutSec.
-   4. Relaunch Loop Segments over USB (Launch-LoopSegmentsViaUsb.ps1) so :8765 is back, unless
-      -NoRelaunch (the companion start does that itself a moment later).
+   4. Old-build fallback only (Loop Segments was restarted and quit): relaunch it over USB
+      (Launch-LoopSegmentsViaUsb.ps1) so :8765 is back, unless -NoRelaunch (the companion start does
+      that itself a moment later). Build 467+ keeps the app running, so there is nothing to relaunch.
 
 .PARAMETER ShortcutName
   iPhone shortcut that turns Personal Hotspot on and opens its screen (default "Hotspot Screen On").
@@ -52,7 +54,8 @@
   3  Screen opened, but the Quest was not seen on adb over the hotspot within -QuestWaitSec
   5  Screen opened, but the Quest stayed on adb over another network (e.g. a saved Wi-Fi): it does not
      move to the hotspot by itself, so pick the iPhone in the headset's Wi-Fi list
-  4  Skipped: an export is running on the phone (status.json manualRefresh); the launch would kill it
+  4  Skipped: Loop Segments older than build 467 and an export is running (status.json manualRefresh);
+     the fallback relaunch would kill it
 
 .EXAMPLE
   .\usb\Open-IphoneHotspotScreen.ps1
@@ -80,7 +83,7 @@ Ensure-LoopSegmentsPwshHost -ScriptPath $PSCommandPath -BoundParameters $PSBound
 . (Join-Path $LibDir "Get-LoopSegmentsPython.ps1")
 . (Join-Path $LibDir "LoopSegments-Windows.ps1")
 
-$OpenPy = Join-Path $PSScriptRoot 'Open-LinkViaLoopSegments.py'
+. (Join-Path $PSScriptRoot 'LoopSegmentsShortcutLink.ps1')
 $LaunchPs1 = Join-Path $PSScriptRoot 'Launch-LoopSegmentsViaUsb.ps1'
 $LastAdbPath = Join-Path $env:TEMP 'loopsegments-quest-last-adb.txt'
 $HotspotPrefix = '172.20.10.'
@@ -207,24 +210,9 @@ function Write-QuestElsewhere($Q) {
     Write-Hs "Quest is $where ($($Q.Serial)), not the hotspot: it will not move by itself. In the headset: Wi-Fi > pick the iPhone." Yellow
 }
 
-function Test-PhoneExportRunning {
-    # $true while the phone's status.json says an export is running (manualRefresh), else $false.
-    # Not reachable (Loop Segments not running / suspended): $false.
-    try {
-        Initialize-LoopSegmentsWindowsConfig
-        foreach ($entry in @(Get-LoopSegmentsPhoneHostEntries)) {
-            try {
-                $status = Invoke-LoopSegmentsPhoneLANJson -Entry $entry -RelativePath 'status.json' -TimeoutSec 4
-                $flag = $status.PSObject.Properties['manualRefresh']
-                if ($flag -and [bool]$flag.Value) { return $true }
-            } catch {}
-        }
-    } catch {}
-    return $false
-}
-
 function Invoke-Relaunch {
-    if ($NoRelaunch) { return }
+    # Only after the old-build fallback (Loop Segments relaunched with the link, then quit itself).
+    if ($NoRelaunch -or -not $script:Restarted) { return }
     Write-Hs "Relaunching Loop Segments over USB (brings :8765 back)..."
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
@@ -260,11 +248,6 @@ if ($quest -and -not $Force) {
 }
 if ($elsewhere) { Write-QuestElsewhere $elsewhere }
 
-if (Test-PhoneExportRunning) {
-    Write-Hs "An export is running on the phone: opening the Hotspot screen would kill Loop Segments and the export. Skipped - run again when it is done, or open Settings > Personal Hotspot on the phone." Yellow
-    Exit-Hs 4
-}
-
 $rt = Get-LoopSegmentsPythonRuntime -RequirePymobiledevice3
 if ($null -eq $rt) {
     Write-Hs 'No Python with pymobiledevice3.' Red
@@ -272,25 +255,19 @@ if ($null -eq $rt) {
     Exit-Hs 1
 }
 
-$link = 'shortcuts://run-shortcut?name=' + [uri]::EscapeDataString($ShortcutName)
 Write-Hs "Opening the Personal Hotspot screen (shortcut '$ShortcutName' via Loop Segments)..." Cyan
-$r = Invoke-Timed $rt.Exe (@(@($rt.Prefix) | Where-Object { $_ }) + @($OpenPy, $link)) $LaunchTimeoutSec
-if ($r.TimedOut) {
-    Write-Hs "The shortcut launch did not finish within ${LaunchTimeoutSec}s and was stopped: the USB link to the phone is stuck. If 'py -3.12 -m pymobiledevice3 usbmux list' shows [], restart 'Apple Mobile Device Service' (admin), then replug the iPhone." Red
-    Exit-Hs 1
+$script:Restarted = $false
+$sc = Invoke-LoopSegmentsShortcutLink -Runtime $rt -Name $ShortcutName -TimeoutSec $LaunchTimeoutSec -Log { param($m, $c) Write-Hs $m $c }
+if ($sc.Code -ne 0) {
+    $msg = $sc.Message
+    if ($sc.TimedOut) { $msg += " If 'py -3.12 -m pymobiledevice3 usbmux list' shows [], restart 'Apple Mobile Device Service' (admin), then replug the iPhone." }
+    if ($sc.Code -eq 4) { $msg += ' Or open Settings > Personal Hotspot on the phone.' }
+    Write-Hs $msg $(if ($sc.Code -eq 4) { 'Yellow' } else { 'Red' })
+    Exit-Hs $sc.Code
 }
-if ($r.Code -ne 0) {
-    $last = [string]($r.Lines | Where-Object { $_ -match '^(LAUNCHED|NOT_INSTALLED|LAUNCH_FAILED|NO_DEVICE)' } | Select-Object -Last 1)
-    if (-not $last) { $last = [string]($r.Lines | Select-Object -Last 1) }
-    if ($r.Code -eq 2) {
-        Write-Hs "No iPhone on USB: $last" Red
-        Exit-Hs 2
-    }
-    $hint = if ($last -like 'NOT_INSTALLED*') { 'Loop Segments (build 428+) must be installed - it opens the link.' } else { 'Is the phone unlocked?' }
-    Write-Hs "Could not open the shortcut link: $last. $hint" Red
-    Exit-Hs 1
-}
-Write-Hs "Personal Hotspot screen open: the iPhone advertises its hotspot again (keep the phone unlocked)." Green
+$script:Restarted = ($sc.How -eq 'relaunch')
+$how = if ($script:Restarted) { 'Loop Segments relaunched with the link; it quits itself' } else { 'the running Loop Segments opened it, no restart' }
+Write-Hs "Personal Hotspot screen open ($how): the iPhone advertises its hotspot again (keep the phone unlocked)." Green
 
 if ($QuestWaitSec -le 0 -or -not $script:Adb) {
     Invoke-Relaunch

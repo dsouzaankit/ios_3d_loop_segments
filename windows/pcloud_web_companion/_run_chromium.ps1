@@ -2458,8 +2458,8 @@ function Invoke-KeepAliveResetOnFinish {
 function Invoke-TetherOffOnFinish {
     # Soft: if the PC is on iPhone USB tethering, turn Personal Hotspot off via the "Hotspot Off"
     # shortcut (usb\Enable-IphoneTetheringViaUsb.ps1 -Off). Runs after the Keep Alive reset / Wi-Fi
-    # probe (they may reach :8765 over the tether). Opening the shortcut restarts Loop Segments,
-    # which then quits itself.
+    # probe (they may reach :8765 over the tether). Build 467+ opens the shortcut in the running app
+    # (no restart); older builds restart Loop Segments, which then quits itself (skipped mid-export).
     if ($SkipTetherOffOnQuit) {
         Write-Host "[tether] Leaving USB tethering as it is (-SkipTetherOffOnQuit)"
         return

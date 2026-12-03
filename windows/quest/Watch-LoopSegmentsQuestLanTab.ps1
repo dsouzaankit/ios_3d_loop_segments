@@ -23,6 +23,12 @@
   -WaitMinutes N : when opening the page, a headset that is asleep or off adb is not an error: keep polling
                    for up to N minutes and open the page when it wakes (the button uses 7).
                    -StatusFile gets 'queued' / 'opening' so the companion sink can report it.
+  -HotspotScreenFirst : (opening the page; the button passes it) when -Url is on the iPhone USB
+                   tether (172.20.10.0/28), first run usb\Open-IphoneHotspotScreen.ps1: nothing when
+                   the Quest is already on adb over the hotspot; else the "Hotspot Screen On" shortcut,
+                   up to 90 s for the Quest to join (an old build's fallback also relaunches Loop Segments).
+                   -StatusFile gets 'hotspot' meanwhile. Soft: the page is opened whatever it returns.
+                   hotspotScreenOnQuestOpen = false turns it off.
   -EnsureFlags   : only the chrome://flags fix of step 3, for any phone LAN origin missing from
                    the flag (by hand; the companion no longer runs it at startup).
   -ClearHistory  : (-CloseLanTabs first closes every tab on a phone LAN origin; -SkipHistoryClear
@@ -124,6 +130,9 @@ param(
     [int] $WaitMinutes = 0,
     # Opening the page: file that gets 'queued' / 'opening' (read by the companion sink).
     [string] $StatusFile = '',
+    # Opening the page: when -Url is on the iPhone USB tether (172.20.10.0/28), first show the
+    # iPhone's Personal Hotspot screen (usb\Open-IphoneHotspotScreen.ps1) so the Quest can join.
+    [switch] $HotspotScreenFirst,
 
     # Do not sign the tab in with admin:<password>@ (you sign in on the headset).
     [switch] $NoLanLogin,
@@ -786,6 +795,42 @@ function Set-QuestOpenStatus {
     try { Set-Content -LiteralPath $StatusFile -Value $Value -Encoding ascii } catch {}
 }
 
+# -HotspotScreenFirst: -Url on the iPhone USB tether -> show the Personal Hotspot screen first, so
+# a Quest that is not on the hotspot can find it (iOS stops advertising it soon after Hotspot turns
+# on). usb\Open-IphoneHotspotScreen.ps1 does nothing when the Quest is already on adb over the
+# hotspot; otherwise it runs the shortcut (build 467+: in the running app; older builds: Loop Segments
+# restarts and is relaunched after) and waits up to 90 s for the Quest. Soft: never stops the open.
+function Invoke-HotspotScreenBeforeOpen {
+    if (-not $HotspotScreenFirst) { return }
+    $h = ''
+    try { $h = ([uri]$Url).Host } catch {}
+    if (-not ($h -match '^172\.20\.10\.(\d{1,3})$' -and [int]$Matches[1] -le 15)) { return }
+    $on = $true
+    try { if ($script:Cfg -and $script:Cfg.Contains('hotspotScreenOnQuestOpen')) { $on = [bool]$script:Cfg.hotspotScreenOnQuestOpen } } catch {}
+    if (-not $on) { Write-QuestLog 'Hotspot screen: off (hotspotScreenOnQuestOpen = false).'; return }
+    $ps1 = Join-Path (Split-Path -Parent $PSScriptRoot) 'usb\Open-IphoneHotspotScreen.ps1'
+    if (-not (Test-Path -LiteralPath $ps1)) { Write-QuestLog "Hotspot screen: missing $ps1"; return }
+    Set-QuestOpenStatus 'hotspot'
+    Write-QuestLog 'Hotspot screen: USB tether page - running usb\Open-IphoneHotspotScreen.ps1 first.'
+    $t0 = [DateTime]::UtcNow
+    $code = -1
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $lines = @(& (Get-Process -Id $PID).Path -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $ps1 -NoWaitEnter 2>&1)
+        $code = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }
+        foreach ($l in $lines) {
+            $s = ([string]$l).Trim()
+            if ($s.StartsWith('[hotspot-screen]')) { Write-QuestLog ("Hotspot screen: " + ($s -replace '^\[hotspot-screen\]\s*', '')) }
+        }
+    } catch {
+        Write-QuestLog "Hotspot screen: $($_.Exception.Message)"
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    Write-QuestLog ("Hotspot screen: exit {0} ({1:0} s); opening the page." -f $code, ([DateTime]::UtcNow - $t0).TotalSeconds)
+}
+
 # ---- After-quit history helper: quest_tools lib\QuestHistoryRetry.ps1 (Invoke-QuestHistoryRetry.ps1) ----
 
 # Hand a failed (or unreachable) history delete to quest_tools' after-quit helper, with Loop Segments'
@@ -1095,6 +1140,7 @@ if ($EnsureFlags -or $ClearHistory) {
 # Default: open the page once (the Open on Quest button). An asleep / unreachable headset is
 # polled for up to -WaitMinutes and the page opens when it wakes.
 Write-QuestLog ("Open start: url={0} adb={1} host={2} port={3} serial={4}" -f $Url, $script:Adb, $QuestHost, $Port, $Serial)
+Invoke-HotspotScreenBeforeOpen
 $w = Wait-QuestHeadsetAwake -WaitMinutes $WaitMinutes -PollSeconds $PollSeconds -OnStatus { param($s) Set-QuestOpenStatus $s }
 if (-not $w.Serial) { exit 1 }
 Set-QuestOpenStatus 'opening'

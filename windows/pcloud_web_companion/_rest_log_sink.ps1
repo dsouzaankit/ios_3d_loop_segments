@@ -775,6 +775,14 @@ function Get-QuestOpenStatus {
     if (-not $script:QuestOpenProc.HasExited) {
         $phase = ''
         try { $phase = ([string](Get-Content -LiteralPath $script:QuestOpenStatusPath -Raw -ErrorAction Stop)).Trim() } catch {}
+        if ($phase -eq 'hotspot') {
+            # USB tether: the Personal Hotspot screen step (shortcut, Quest wait up to 90 s) runs
+            # first; reported as queued so the button stops waiting.
+            return [ordered]@{
+                ok = $true; state = 'queued'; url = $script:QuestOpenUrl
+                message = "Opening the iPhone's Personal Hotspot screen first (keep the phone unlocked; switch the Quest's Wi-Fi on), then the page opens on Quest."
+            }
+        }
         if ($phase -eq 'queued') {
             $until = $script:QuestOpenStartedAt.AddMinutes($script:QuestOpenWaitMinutes).ToString('HH:mm')
             return [ordered]@{
@@ -826,7 +834,7 @@ function Start-QuestOpen {
     foreach ($a in @('-NoProfile', '-NoLogo', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
             '-File', $watcher, '-Url', $url, '-Once',
             '-WaitMinutes', "$($script:QuestOpenWaitMinutes)", '-StatusFile', $script:QuestOpenStatusPath,
-            '-ParentPid', "$PID")) { [void]$psi.ArgumentList.Add($a) }
+            '-ParentPid', "$PID", '-HotspotScreenFirst')) { [void]$psi.ArgumentList.Add($a) }
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $script:QuestOpenProc = [System.Diagnostics.Process]::Start($psi)
