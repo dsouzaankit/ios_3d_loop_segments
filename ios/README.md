@@ -14,7 +14,7 @@
 
 Build **1.0.6+** uses **AVFoundation** stream copy to `op_00.mp4` / `op_01.mp4` (no embedded ffmpeg). Required on **iOS 26.x** (ffmpeg-kit crashes at launch).
 
-**Build 470 (1.3.1):** Hotspot On / Off from the PC (`"thenHome"`): the shortcut opens through `x-callback-url` with `loopsegments://home` as the callback, and when it ends the app sends itself to the Home Screen, so the phone no longer stays on All Shortcuts when the Hotspot change drops it off USB.
+**Build 470 (1.3.1):** Hotspot On / Off from the PC (`"thenHome"`): the shortcut opens through `x-callback-url` with `loopsegments://home` as the callback, and when it ends the app sends itself to the Home Screen, so the phone no longer stays on All Shortcuts when the Hotspot change drops it off USB. Not while Loop Segments is hidden with Face ID: Shortcuts cannot open a hidden app, so end both shortcuts with **Go to Home Screen** instead ([../windows/README.md](../windows/README.md#iphone-usb-tethering-personal-hotspot-over-usb)).
 
 **Build 469 (1.3.1):** WAN speed test retries a dropped pCloud request: up to **3** tries (1 s, then 2 s apart) on timeouts / TLS failures / lost connections, still inside its 60 s cap. pCloud's US WebDAV host (`webdav.pcloud.com`) was dropping most TLS handshakes while its API (`api.pcloud.com`) was fine, so build 468 failed the test on the first drop. Retries show in the export runtime log as `WAN probe: pCloud retry …`.
 
