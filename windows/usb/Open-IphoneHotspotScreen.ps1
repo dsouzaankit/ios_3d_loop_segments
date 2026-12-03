@@ -30,6 +30,9 @@
    4. Old-build fallback only (Loop Segments was restarted and quit): relaunch it over USB
       (Launch-LoopSegmentsViaUsb.ps1) so :8765 is back, unless -NoRelaunch (the companion start does
       that itself a moment later). Build 467+ keeps the app running, so there is nothing to relaunch.
+   5. Quest joined within the wait: send the phone to the Home Screen (leaves Settings > Personal
+      Hotspot; a joined Quest keeps the hotspot advertised), unless -NoGoHome. Not joined, or no
+      wait (-QuestWaitSec 0): the screen stays open.
 
 .PARAMETER ShortcutName
   iPhone shortcut that turns Personal Hotspot on and opens its screen (default "Hotspot Screen On").
@@ -45,6 +48,9 @@
 
 .PARAMETER NoWaitEnter
   Never wait for Enter before closing.
+
+.PARAMETER NoGoHome
+  Leave the Personal Hotspot screen open after the Quest joins (default: go to the Home Screen).
 
 .EXITCODES
   0  Quest on the hotspot (already, or joined within -QuestWaitSec), or the screen opened with no wait
@@ -70,6 +76,7 @@ param(
     [switch] $NoRelaunch,
     [switch] $Force,
     [switch] $NoWaitEnter,
+    [switch] $NoGoHome,
     [int] $LaunchTimeoutSec = 60,
     [int] $RelaunchTimeoutSec = 180
 )
@@ -210,6 +217,20 @@ function Write-QuestElsewhere($Q) {
     Write-Hs "Quest is $where ($($Q.Serial)), not the hotspot: it will not move by itself. In the headset: Wi-Fi > pick the iPhone." Yellow
 }
 
+function Invoke-GoHome {
+    # Quest joined: the Personal Hotspot screen is no longer needed (a joined client keeps the hotspot
+    # advertised), so leave Settings for the Home Screen (DVT launch of SpringBoard, no kill).
+    if ($NoGoHome) { return }
+    $code = "import asyncio,sys; sys.path.insert(0, r'$PSScriptRoot'); from loopsegments_dvt import go_home; asyncio.run(go_home())"
+    $r = Invoke-LoopSegmentsUsbPython -Runtime $rt -ArgumentList @('-c', $code) -TimeoutSec $LaunchTimeoutSec
+    if ($r.Code -ne 0 -and -not $r.TimedOut) {
+        Start-Sleep -Seconds 3   # lockdown can refuse for a moment right after a USB re-enumeration
+        $r = Invoke-LoopSegmentsUsbPython -Runtime $rt -ArgumentList @('-c', $code) -TimeoutSec $LaunchTimeoutSec
+    }
+    if ($r.Code -eq 0) { Write-Hs 'Phone sent to the Home Screen (Personal Hotspot screen closed).' Green; return }
+    Write-Hs "Home Screen step failed (ignored): $(($r.Lines | Select-Object -Last 1))" DarkYellow
+}
+
 function Invoke-Relaunch {
     # Only after the old-build fallback (Loop Segments relaunched with the link, then quit itself).
     if ($NoRelaunch -or -not $script:Restarted) { return }
@@ -298,4 +319,5 @@ if ($quest) {
 }
 
 Invoke-Relaunch
+if ($quest) { Invoke-GoHome }
 Exit-Hs $(if ($quest) { 0 } elseif ($elsewhere) { 5 } else { 3 })
