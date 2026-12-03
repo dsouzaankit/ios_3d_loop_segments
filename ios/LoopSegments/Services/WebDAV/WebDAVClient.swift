@@ -79,11 +79,7 @@ final class WebDAVClient {
         applySignInTimeoutIfNeeded(&request, context: context)
 
         let profile = mediaProfile(for: context)
-        let (data, response) = try await WebDAVMediaSession.data(
-            for: request,
-            maxAttempts: context == .wanProbe ? 1 : 8,
-            profile: profile
-        )
+        let (data, response) = try await WebDAVMediaSession.data(for: request, profile: profile)
         guard let http = response as? HTTPURLResponse else {
             throw WebDAVError.invalidResponse
         }

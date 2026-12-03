@@ -30,11 +30,14 @@ enum WebDAVMediaSession {
     enum Profile {
         case export
         case signIn
-        /// WAN speed probe: never queues behind export connections, never waits for connectivity, no retries.
+        /// WAN speed probe: never queues behind export connections, never waits for connectivity,
+        /// a few quick retries (the probe's own 60 s cap bounds the total).
         case probe
     }
 
     static let probeRequestTimeout: TimeInterval = 15
+    /// pCloud's WebDAV hosts can drop TLS handshakes for a while; ride through a couple without hanging.
+    static let probeMaxAttempts = 3
 
     static let shared: URLSession = {
         let config = URLSessionConfiguration.default
@@ -93,16 +96,24 @@ enum WebDAVMediaSession {
         profile: Profile = .export
     ) async throws -> (Data, URLResponse) {
         let session = session(for: profile)
-        let attempts = profile == .export ? max(1, maxAttempts) : 1
+        let attempts: Int
+        switch profile {
+        case .export: attempts = max(1, maxAttempts)
+        case .signIn: attempts = 1
+        case .probe: attempts = probeMaxAttempts
+        }
         var lastError: Error?
         for attempt in 1 ... attempts {
             do {
                 return try await session.data(for: request)
             } catch {
                 lastError = error
-                guard profile == .export, isRetriable(error), attempt < attempts else { throw error }
-                let delaySec = min(30, attempt * 3)
-                log?("pCloud retry \(attempt + 1)/\(attempts) in \(delaySec)s: \(error.localizedDescription)")
+                guard isRetriable(error), attempt < attempts, !Task.isCancelled else { throw error }
+                // Probe: 1 s, 2 s (fits its 60 s cap); export: 3 s, 6 s, … up to 30 s.
+                let delaySec = profile == .probe ? attempt : min(30, attempt * 3)
+                let line = "pCloud retry \(attempt + 1)/\(attempts) in \(delaySec)s: \(error.localizedDescription)"
+                log?(line)
+                if profile == .probe { ExportRuntimeLog.mirror("WAN probe: \(line)") }
                 try await Task.sleep(nanoseconds: UInt64(delaySec) * 1_000_000_000)
             }
         }
