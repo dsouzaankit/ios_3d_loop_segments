@@ -329,6 +329,27 @@ function ConvertTo-PCloudExplorerTarget {
 
 function Get-ExplorerHwndForPath {
     param([string]$FolderPath)
+    $win = Get-ExplorerWindowForPath -FolderPath $FolderPath
+    if ($null -eq $win) { return [IntPtr]::Zero }
+    try { return [IntPtr]$win.HWND } catch { return [IntPtr]::Zero }
+}
+
+# Select (and focus) one item in an open Explorer window without opening another
+# (/select always spawns a new window). SVSI_SELECT|DESELECTOTHERS|ENSUREVISIBLE|FOCUSED = 29.
+function Select-ExplorerWindowItem {
+    param($Window, [string]$ItemPath)
+    try {
+        $item = $Window.Document.Folder.ParseName([System.IO.Path]::GetFileName($ItemPath))
+        if ($null -eq $item) { return $false }
+        $Window.Document.SelectItem($item, 29)
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function Get-ExplorerWindowForPath {
+    param([string]$FolderPath)
     $want = [System.IO.Path]::GetFullPath($FolderPath).TrimEnd('\').ToLowerInvariant()
     try {
         $shell = New-Object -ComObject Shell.Application
@@ -347,12 +368,12 @@ function Get-ExplorerHwndForPath {
                 if ([string]::IsNullOrWhiteSpace($loc)) { continue }
                 $have = [System.IO.Path]::GetFullPath($loc).TrimEnd('\').ToLowerInvariant()
                 if ($have -eq $want) {
-                    return [IntPtr]$win.HWND
+                    return $win
                 }
             } catch {}
         }
     } catch {}
-    return [IntPtr]::Zero
+    return $null
 }
 
 function Start-ExplorerAt {
@@ -365,10 +386,14 @@ function Start-ExplorerAt {
         $selectPath = $Path
     }
 
-    # Folder already open → foreground only (/select always spawns another Explorer window).
-    $existing = Get-ExplorerHwndForPath -FolderPath $folderForWindow
-    if ($existing -ne [IntPtr]::Zero) {
-        [void](Show-HwndForeground -Hwnd $existing)
+    # Folder already open → select the item in that window and foreground it
+    # (/select always spawns another Explorer window).
+    $existingWin = Get-ExplorerWindowForPath -FolderPath $folderForWindow
+    if ($null -ne $existingWin) {
+        if ($selectPath) { [void](Select-ExplorerWindowItem -Window $existingWin -ItemPath $selectPath) }
+        $existing = [IntPtr]::Zero
+        try { $existing = [IntPtr]$existingWin.HWND } catch {}
+        if ($existing -ne [IntPtr]::Zero) { [void](Show-HwndForeground -Hwnd $existing) }
         return
     }
 
@@ -393,10 +418,22 @@ function Start-ExplorerAt {
     }
 
     $hwnd = [IntPtr]::Zero
+    $newWin = $null
     for ($i = 0; $i -lt 40; $i++) {
         Start-Sleep -Milliseconds 125
-        $hwnd = Get-ExplorerHwndForPath -FolderPath $folderForWindow
-        if ($hwnd -ne [IntPtr]::Zero) { break }
+        $newWin = Get-ExplorerWindowForPath -FolderPath $folderForWindow
+        if ($null -ne $newWin) {
+            try { $hwnd = [IntPtr]$newWin.HWND } catch {}
+            if ($hwnd -ne [IntPtr]::Zero) { break }
+        }
+    }
+    if ($selectPath -and $null -ne $newWin) {
+        # /select can land on another item while the new window is still loading; set it
+        # explicitly once the view is up (retry briefly: Document is null until it is).
+        for ($j = 0; $j -lt 8; $j++) {
+            if (Select-ExplorerWindowItem -Window $newWin -ItemPath $selectPath) { break }
+            Start-Sleep -Milliseconds 150
+        }
     }
     if ($hwnd -ne [IntPtr]::Zero) {
         [void](Show-HwndForeground -Hwnd $hwnd)
@@ -730,10 +767,13 @@ function Write-WebCompanionHybridMediaList {
 
     $explorerOpened = $false
     $explorerPath = $dir
+    # Select the batch launcher (next step after writing the list); list file if it is missing.
+    $selectInHub = Join-Path $dir 'run_batch_vr_hybrid.ps1'
+    if (-not (Test-Path -LiteralPath $selectInHub -PathType Leaf)) { $selectInHub = $outFile }
     try {
-        Start-ExplorerAt -Path $outFile -Select $true
+        Start-ExplorerAt -Path $selectInHub -Select $true
         $explorerOpened = $true
-        Write-LogLine "$(Get-Date -Format o) OPEN_EXPLORER_HYBRID_HUB $outFile"
+        Write-LogLine "$(Get-Date -Format o) OPEN_EXPLORER_HYBRID_HUB $selectInHub"
     } catch {
         try {
             Start-ExplorerAt -Path $dir -Select $false

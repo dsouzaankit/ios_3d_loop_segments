@@ -1201,6 +1201,12 @@ function apiHostFromCdnUrl(urlOrHost) {
   return null;
 }
 
+/** Last API host that answered result 0 (account region): tried before the fixed fallbacks. */
+let lastGoodPcloudApiHost = null;
+function rememberGoodPcloudApiHost(host) {
+  if (host) lastGoodPcloudApiHost = String(host).toLowerCase();
+}
+
 function pcloudApiHosts(preferredHost, cdnUrl) {
   const hosts = [];
   const fromCdn = apiHostFromCdnUrl(cdnUrl);
@@ -1208,6 +1214,7 @@ function pcloudApiHosts(preferredHost, cdnUrl) {
   if (preferredHost) {
     hosts.push(String(preferredHost).replace(/^https?:\/\//i, "").toLowerCase());
   }
+  if (lastGoodPcloudApiHost) hosts.push(lastGoodPcloudApiHost);
   // Fallbacks only — prefer CDN-derived / discovered host.
   hosts.push(
     "apinyc1.pcloud.com",
@@ -1275,87 +1282,126 @@ async function readAuthCandidatesFromCookies() {
   return candidates;
 }
 
+// pCloud folderid -> full path. Folder ids are global and paths rarely change, so a
+// short-lived cache lets files in the same (or a nearby) folder skip the parent walk.
+const PCLOUD_FOLDER_PATH_TTL_MS = 10 * 60 * 1000;
+const pcloudFolderPathCache = new Map(); // id -> { path, at }
+const pcloudFolderMetaInFlight = new Map(); // id -> Promise (parallel files, one walk)
+
+function cachedPcloudFolderPath(folderId) {
+  const hit = pcloudFolderPathCache.get(String(folderId));
+  if (!hit) return null;
+  if (Date.now() - hit.at > PCLOUD_FOLDER_PATH_TTL_MS) {
+    pcloudFolderPathCache.delete(String(folderId));
+    return null;
+  }
+  return hit.path;
+}
+
+function rememberPcloudFolderPath(folderId, path) {
+  if (folderId == null || !path) return;
+  pcloudFolderPathCache.set(String(folderId), { path, at: Date.now() });
+}
+
+/** listfolder for the folder itself only (nofiles=1: no file list download). */
+async function pcloudListFolderSelf(folderId, auth, host) {
+  const url =
+    `https://${host}/listfolder?folderid=${encodeURIComponent(folderId)}` +
+    `&recursive=0&nofiles=1&noshares=1&auth=${encodeURIComponent(auth)}`;
+  const res = await fetch(url);
+  const json = await res.json();
+  return json && json.result === 0 && json.metadata ? json.metadata : { error: `result=${json?.result}` };
+}
+
 async function pcloudApiFolderMeta(folderId, auth, preferredHost, cdnUrl) {
+  const cached = cachedPcloudFolderPath(folderId);
+  if (cached) {
+    return { path: cached, name: baseName(cached) || cached, host: preferredHost, method: "cache" };
+  }
+  const key = String(folderId);
+  const pending = pcloudFolderMetaInFlight.get(key);
+  if (pending) return pending;
+  const run = pcloudApiFolderMetaUncached(folderId, auth, preferredHost, cdnUrl);
+  pcloudFolderMetaInFlight.set(key, run);
+  try {
+    return await run;
+  } finally {
+    pcloudFolderMetaInFlight.delete(key);
+  }
+}
+
+async function pcloudApiFolderMetaUncached(folderId, auth, preferredHost, cdnUrl) {
   const uniqueHosts = pcloudApiHosts(preferredHost, cdnUrl);
   const errors = [];
 
+  // (No getpath fallback: it is not a pCloud API method — returns an HTML 404.)
   for (const host of uniqueHosts) {
     try {
-      const listUrl =
-        `https://${host}/listfolder?folderid=${encodeURIComponent(folderId)}` +
-        `&recursive=0&iconformat=id&auth=${encodeURIComponent(auth)}`;
-      const listRes = await fetch(listUrl);
-      const listJson = await listRes.json();
-      if (listJson && listJson.result === 0 && listJson.metadata) {
-        const meta = listJson.metadata;
-        let path = typeof meta.path === "string" ? meta.path : null;
-        const name = typeof meta.name === "string" ? meta.name : null;
-        if (!path) {
-          path = await buildPathFromParents(folderId, auth, host, name);
-        }
-        return {
-          path,
-          name,
-          host,
-          method: "listfolder",
-        };
+      const meta = await pcloudListFolderSelf(folderId, auth, host);
+      if (meta.error) {
+        errors.push(`${host}/listfolder ${meta.error}`);
+        continue;
       }
-      errors.push(`${host}/listfolder result=${listJson?.result}`);
+      rememberGoodPcloudApiHost(host);
+      let path = typeof meta.path === "string" && meta.path ? meta.path : null;
+      const name = typeof meta.name === "string" ? meta.name : null;
+      if (!path) {
+        path = await buildPathFromParents(meta, auth, host);
+      }
+      if (path) rememberPcloudFolderPath(folderId, path);
+      return {
+        path,
+        name,
+        host,
+        method: "listfolder",
+      };
     } catch (err) {
       errors.push(`${host}/listfolder ${err}`);
-    }
-
-    try {
-      const pathUrl = `https://${host}/getpath?folderid=${encodeURIComponent(
-        folderId
-      )}&auth=${encodeURIComponent(auth)}`;
-      const pathRes = await fetch(pathUrl);
-      const pathJson = await pathRes.json();
-      if (pathJson && pathJson.result === 0 && typeof pathJson.path === "string") {
-        const path = pathJson.path;
-        const name = baseName(path) || path;
-        return { path, name, host, method: "getpath" };
-      }
-      errors.push(`${host}/getpath result=${pathJson?.result}`);
-    } catch (err) {
-      errors.push(`${host}/getpath ${err}`);
     }
   }
   return { error: errors.slice(0, 8).join("; ") };
 }
 
-/** Walk parentfolderid chain when listfolder metadata omits `path`. */
-async function buildPathFromParents(folderId, auth, host, leafName) {
-  const parts = [];
-  if (leafName && leafName !== "/") parts.push(leafName);
-  let currentId = folderId;
+/**
+ * Build a folder's path from its listfolder metadata (name, folderid,
+ * parentfolderid) when `path` is omitted: one nofiles listfolder per ancestor,
+ * stopping early at any cached ancestor. Every folder on the way is cached.
+ * Returns null if a lookup fails part-way (a partial path would be wrong).
+ */
+async function buildPathFromParents(meta, auth, host) {
+  const chain = []; // leaf -> root: { id, name }
+  let cur = meta;
+  let prefix = "";
   for (let depth = 0; depth < 32; depth++) {
-    try {
-      const url =
-        `https://${host}/listfolder?folderid=${encodeURIComponent(currentId)}` +
-        `&recursive=0&auth=${encodeURIComponent(auth)}`;
-      const res = await fetch(url);
-      const json = await res.json();
-      if (!json || json.result !== 0 || !json.metadata) break;
-      const meta = json.metadata;
-      const parentId = meta.parentfolderid;
-      if (parentId == null || Number(parentId) === 0) break;
-      const parentUrl =
-        `https://${host}/listfolder?folderid=${encodeURIComponent(parentId)}` +
-        `&recursive=0&auth=${encodeURIComponent(auth)}`;
-      const parentRes = await fetch(parentUrl);
-      const parentJson = await parentRes.json();
-      if (!parentJson || parentJson.result !== 0 || !parentJson.metadata) break;
-      const parentName = parentJson.metadata.name;
-      if (parentName && parentName !== "/") parts.unshift(parentName);
-      currentId = parentId;
-      if (Number(parentJson.metadata.parentfolderid) === 0) break;
-    } catch {
+    if (!cur || cur.error) return null;
+    const id = cur.folderid != null ? String(cur.folderid) : null;
+    if (id === "0" || cur.name === "/") break; // root
+    if (!cur.name) return null;
+    chain.push({ id, name: cur.name });
+    const parentId = cur.parentfolderid != null ? String(cur.parentfolderid) : null;
+    if (parentId == null) return null;
+    if (parentId === "0") break; // top-level folder: parent is the root
+    const cachedParent = cachedPcloudFolderPath(parentId);
+    if (cachedParent) {
+      prefix = String(cachedParent).replace(/\/+$/, "");
       break;
     }
+    try {
+      cur = await pcloudListFolderSelf(parentId, auth, host);
+    } catch {
+      return null;
+    }
   }
-  if (!parts.length) return null;
-  return "/" + parts.join("/");
+  if (!chain.length) return null;
+  // Root-first names; cache each folder's own path on the way down.
+  const names = chain.map((c) => c.name).reverse();
+  const ids = chain.map((c) => c.id).reverse();
+  let path = prefix;
+  for (let i = 0; i < names.length; i++) {
+    path = `${path}/${names[i]}`;
+    rememberPcloudFolderPath(ids[i], path);
+  }
+  return path;
 }
 
 async function loadTrackedFolderContext() {
@@ -1687,27 +1733,6 @@ async function repairFolderViaSearchApi(fileName, auth, preferredHost, cdnUrl) {
             const meta = await pcloudApiFolderMeta(parentId, auth, host, cdnUrl);
             if (meta && !meta.error) path = meta.path || path;
           }
-          // getpath by fileid when available
-          if (!path && best.entry.fileid != null) {
-            try {
-              const pathUrl =
-                `https://${host}/getpath?fileid=${encodeURIComponent(
-                  String(best.entry.fileid)
-                )}&auth=${encodeURIComponent(auth)}`;
-              const pathRes = await fetch(pathUrl);
-              const pathJson = await pathRes.json();
-              if (pathJson?.result === 0 && typeof pathJson.path === "string") {
-                path = parentPathFromFileEntry({
-                  name: best.name,
-                  path: pathJson.path,
-                  isfolder: false,
-                });
-              }
-            } catch {
-              // ignore
-            }
-          }
-
           if (!path) continue;
           return {
             ok: true,
@@ -2260,20 +2285,8 @@ async function waitForSelectedFileIds({ timeoutMs = 2500, intervalMs = 150 } = {
 async function pcloudApiFilePath(fileId, auth, preferredHost, cdnUrl) {
   const uniqueHosts = pcloudApiHosts(preferredHost, cdnUrl);
   const errors = [];
+  // stat first: getpath is not a pCloud API method (HTML 404), so it only cost a round trip.
   for (const host of uniqueHosts) {
-    try {
-      const pathUrl =
-        `https://${host}/getpath?fileid=${encodeURIComponent(fileId)}` +
-        `&auth=${encodeURIComponent(auth)}`;
-      const pathRes = await fetch(pathUrl);
-      const pathJson = await pathRes.json();
-      if (pathJson && pathJson.result === 0 && typeof pathJson.path === "string" && pathJson.path) {
-        return { path: pathJson.path, host, method: "getpath" };
-      }
-      errors.push(`${host}/getpath result=${pathJson?.result}`);
-    } catch (err) {
-      errors.push(`${host}/getpath ${err}`);
-    }
     try {
       const statUrl =
         `https://${host}/stat?fileid=${encodeURIComponent(fileId)}` +
@@ -2281,6 +2294,7 @@ async function pcloudApiFilePath(fileId, auth, preferredHost, cdnUrl) {
       const statRes = await fetch(statUrl);
       const statJson = await statRes.json();
       if (statJson?.result === 0 && statJson.metadata) {
+        rememberGoodPcloudApiHost(host);
         const meta = statJson.metadata;
         let path = typeof meta.path === "string" && meta.path ? meta.path : null;
         const name = typeof meta.name === "string" ? meta.name : null;
@@ -2310,27 +2324,6 @@ async function pcloudApiFilePath(fileId, auth, preferredHost, cdnUrl) {
                 : "stat+parent",
             };
           }
-          try {
-            const folderPathUrl =
-              `https://${host}/getpath?folderid=${encodeURIComponent(parentId)}` +
-              `&auth=${encodeURIComponent(auth)}`;
-            const folderPathRes = await fetch(folderPathUrl);
-            const folderPathJson = await folderPathRes.json();
-            if (
-              folderPathJson?.result === 0 &&
-              typeof folderPathJson.path === "string" &&
-              folderPathJson.path
-            ) {
-              const parentPath = String(folderPathJson.path).replace(/\/+$/, "");
-              path =
-                !parentPath || parentPath === "/"
-                  ? `/${name}`
-                  : `${parentPath}/${name}`;
-              return { path, name, host, method: "stat+getpath-folder" };
-            }
-          } catch (err) {
-            errors.push(`${host}/getpath-folder ${err}`);
-          }
         }
 
         if (path) return { path, name, host, method: "stat" };
@@ -2355,11 +2348,12 @@ function splitPathToFolderAndName(fullPath) {
   return { folderPath, displayName };
 }
 
+/** Files resolved at once: each is a stat + (uncached) parent walk; folder walks are shared. */
+const RESOLVE_FILE_CONCURRENCY = 4;
+
 async function resolveFileIdsToExportItems(fileIds, folderHint) {
   const authCandidates = await readAuthCandidatesFromCookies();
-  const items = [];
-  const errors = [];
-  for (const fileId of fileIds) {
+  const resolveOne = async (fileId) => {
     let resolved = null;
     for (const cand of authCandidates.slice(0, 4)) {
       resolved = await pcloudApiFilePath(
@@ -2370,6 +2364,30 @@ async function resolveFileIdsToExportItems(fileIds, folderHint) {
       );
       if (resolved?.path || resolved?.name) break;
     }
+    return resolved;
+  };
+  // Parallel, a few at a time; results keep the selection order.
+  const resolvedList = new Array(fileIds.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < fileIds.length) {
+      const i = next++;
+      try {
+        resolvedList[i] = await resolveOne(fileIds[i]);
+      } catch (err) {
+        resolvedList[i] = { error: String(err) };
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(RESOLVE_FILE_CONCURRENCY, fileIds.length) }, worker)
+  );
+
+  const items = [];
+  const errors = [];
+  for (let i = 0; i < fileIds.length; i++) {
+    const fileId = fileIds[i];
+    const resolved = resolvedList[i];
     if (resolved?.path) {
       const { folderPath, displayName } = splitPathToFolderAndName(resolved.path);
       if (displayName && isLikelyVideoName(displayName)) {
