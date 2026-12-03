@@ -14,6 +14,8 @@
 
 Build **1.0.6+** uses **AVFoundation** stream copy to `op_00.mp4` / `op_01.mp4` (no embedded ffmpeg). Required on **iOS 26.x** (ffmpeg-kit crashes at launch).
 
+**Build 470 (1.3.1):** Hotspot On / Off from the PC (`"thenHome"`): the shortcut opens through `x-callback-url` with `loopsegments://home` as the callback, and when it ends the app sends itself to the Home Screen, so the phone no longer stays on All Shortcuts when the Hotspot change drops it off USB.
+
 **Build 469 (1.3.1):** WAN speed test retries a dropped pCloud request: up to **3** tries (1 s, then 2 s apart) on timeouts / TLS failures / lost connections, still inside its 60 s cap. pCloud's US WebDAV host (`webdav.pcloud.com`) was dropping most TLS handshakes while its API (`api.pcloud.com`) was fine, so build 468 failed the test on the first drop. Retries show in the export runtime log as `WAN probe: pCloud retry …`.
 
 **Build 468 (1.3.1):** WAN speed test can no longer hang. It used the export's pCloud connection pool (180 s requests that wait for a network, 8 retries) with no overall limit, so one stuck request left it "running" for many minutes and every later test only got "already running". It now has its own fast-fail pool (15 s per request, no retries, no waiting for connectivity), a hard **60 s** limit on the whole run (listing + download) that ends with an error naming the step, and logs its steps to the export runtime log (`WAN probe: …`). A POST that outlives its wait answers the live `running: true` state instead of a blank one. Chunks are 8 MiB (was 2 MiB) so fast links read closer to their speed. Also: `status.json` no longer shows a paused export as **Exporting** after the app was killed mid-export (the stored running flag is only trusted when this launch set it).
