@@ -10,7 +10,10 @@ import UIKit
 /// `--no-kill-existing`), then posts the link here over the USB cable (usbmux to the phone's own
 /// :8765), so a running export carries on and the app keeps running.
 ///
-/// Body: `{ "url": "shortcuts://run-shortcut?name=Hotspot%20On", "waitSeconds": 10 }`.
+/// Body: `{ "url": "shortcuts://run-shortcut?name=Hotspot%20On", "waitSeconds": 10, "thenHome": true }`.
+/// `thenHome` (build 470+): open it in its x-callback form, so Shortcuts reopens this app when the
+/// shortcut ends and the app goes to the Home Screen by itself (ReturnHomeLink): the PC's Home press
+/// over USB fails after a Hotspot change. The reply then carries `"thenHome": true`.
 /// Only `shortcuts://run-shortcut` links whose shortcut name starts with "Hotspot" are opened: the LAN
 /// login is also used on the Wi‑Fi LAN, and it should not run any other shortcut on the phone.
 /// iOS opens links only from the front app, so the route waits up to `waitSeconds` (default 10,
@@ -46,6 +49,7 @@ extension ExportLANServer {
         ) { result in
             var raw = ""
             var waitSeconds: Double = 10
+            var thenHome = false
             switch result {
             case .failure(.missingContentLength):
                 break
@@ -59,6 +63,7 @@ extension ExportLANServer {
             case .success(let body):
                 if let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
                     raw = (object["url"] as? String) ?? ""
+                    thenHome = (object["thenHome"] as? Bool) ?? false
                     if let n = object["waitSeconds"] as? Double {
                         waitSeconds = n
                     } else if let n = object["waitSeconds"] as? Int {
@@ -66,7 +71,7 @@ extension ExportLANServer {
                     }
                 }
             }
-            guard let url = allowedOpenURL(raw) else {
+            guard let plain = allowedOpenURL(raw) else {
                 sendJSONPayload(
                     [
                         "ok": false,
@@ -78,6 +83,8 @@ extension ExportLANServer {
                 )
                 return
             }
+            let callback = thenHome ? ReturnHomeLink.callbackLink(for: plain) : nil
+            let url = callback ?? plain
             let wait = min(max(waitSeconds, 0), 30)
             Task { @MainActor in
                 let deadline = Date().addingTimeInterval(wait)
@@ -94,11 +101,11 @@ extension ExportLANServer {
                     )
                     return
                 }
-                SearchDebugLog.log("LAN open link: opening shortcuts://run-shortcut")
+                SearchDebugLog.log("LAN open link: opening shortcuts://run-shortcut\(callback != nil ? " (then Home)" : "")")
                 UIApplication.shared.open(url, options: [:]) { opened in
                     SearchDebugLog.log("LAN open link: \(opened ? "opened" : "not opened (Shortcuts missing?)")")
                     sendJSONPayload(
-                        ["ok": opened, "opened": opened],
+                        ["ok": opened, "opened": opened, "thenHome": opened && callback != nil],
                         connection: connection,
                         done: done,
                         status: 200

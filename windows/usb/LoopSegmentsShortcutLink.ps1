@@ -79,19 +79,25 @@ function Invoke-LoopSegmentsShortcutLink {
     #   Code 0 opened (How 'running' = no restart; 'relaunch' = old path, Loop Segments restarted and quit),
     #        1 failed, 2 no USB iPhone, 4 skipped (old path only: an export is running).
     #   Message: why it failed / was skipped ('' on success).
+    #   -ThenHome (build 470+): the app opens the shortcut with an x-callback back to itself and goes
+    #   to the Home Screen when it ends (no USB step; a Hotspot change drops the phone off usbmux).
+    #   AppGoesHome (Code 0 only): $true when the app confirmed it will do that.
     param(
         [Parameter(Mandatory = $true)] $Runtime,
         [Parameter(Mandatory = $true)] [string] $Name,
         [int] $TimeoutSec = 60,
+        [switch] $ThenHome,
         [scriptblock] $Log = { param($m, $c) Write-Host $m }
     )
     $link = 'shortcuts://run-shortcut?name=' + [uri]::EscapeDataString($Name)
     $pick = { param($r) $l = [string]($r.Lines | Where-Object { $_ -match '^[A-Z_]+(\t|$)' } | Select-Object -Last 1); if (-not $l) { $l = [string]($r.Lines | Select-Object -Last 1) }; $l -replace "`t", ': ' }
 
-    $r = Invoke-LoopSegmentsUsbPython -Runtime $Runtime -ArgumentList @($script:LsShortcutRunningPy, $link) -TimeoutSec $TimeoutSec -StdIn (Get-LoopSegmentsShortcutAuthValue)
+    $runArgs = @($script:LsShortcutRunningPy, $link)
+    if ($ThenHome) { $runArgs += '--then-home' }
+    $r = Invoke-LoopSegmentsUsbPython -Runtime $Runtime -ArgumentList $runArgs -TimeoutSec $TimeoutSec -StdIn (Get-LoopSegmentsShortcutAuthValue)
     $line = & $pick $r
     if ($r.Code -eq 0) {
-        return [pscustomobject]@{ Code = 0; How = 'running'; Line = $line; Message = ''; TimedOut = $false }
+        return [pscustomobject]@{ Code = 0; How = 'running'; Line = $line; Message = ''; TimedOut = $false; AppGoesHome = ($line -like 'OPENED: then-home*') }
     }
     if ($r.TimedOut) {
         return [pscustomobject]@{ Code = 1; How = ''; Line = $line; Message = "The shortcut step did not finish within ${TimeoutSec}s and was stopped: the USB link to the phone is stuck."; TimedOut = $true }

@@ -69,7 +69,9 @@
 
 .PARAMETER UsbBackSec
   Turning Hotspot on or off drops the iPhone off USB for a few seconds. Before going Home, wait
-  up to this long for it to be back on USB (default 30); not back = Home skipped. A failed Home
+  up to this long for it to be back on USB (default 30); not back = Home skipped. Build 470+ needs
+  no USB step: the shortcut is opened with an x-callback back to Loop Segments, which then goes Home
+  by itself (the USB Home below is only the fallback for older builds). A failed Home
   press (the drop can start after the shortcut returns) is retried, waiting for USB each time,
   until this runs out.
 
@@ -288,6 +290,11 @@ function Wait-UsbIphoneBack {
 
 function Invoke-GoHome {
     if ($NoGoHome) { return }
+    if ($script:AppGoesHome) {
+        # Build 470+: Shortcuts reopens Loop Segments when the shortcut ends, and the app goes Home itself.
+        Write-Tether 'Home: Loop Segments goes to the Home Screen itself when the shortcut ends (no USB step).' DarkGray
+        return
+    }
     # The drop off USB can start only after the shortcut returns: the iPhone is still listed, then
     # the Home press fails with NoDeviceConnectedError (2026-12-03 23:28: phone left on All
     # Shortcuts). So retry until -UsbBackSec runs out, waiting for USB again before each try.
@@ -328,9 +335,11 @@ function Invoke-ShortcutViaLoopSegments([string] $Name) {
     # { Code; Message }: 0 ok, 1 failed, 2 no USB iPhone, 4 skipped (export running, old build).
     # Build 467+: the running app opens the link, no restart. Older builds: relaunch with the link.
     Write-Tether "Running shortcut '$Name' via Loop Segments..."
-    $r = Invoke-LoopSegmentsShortcutLink -Runtime $script:rt -Name $Name -TimeoutSec $LaunchTimeoutSec -Log { param($m, $c) Write-Tether $m $c }
+    $r = Invoke-LoopSegmentsShortcutLink -Runtime $script:rt -Name $Name -TimeoutSec $LaunchTimeoutSec -ThenHome:(-not $NoGoHome) -Log { param($m, $c) Write-Tether $m $c }
+    $script:AppGoesHome = ($r.Code -eq 0 -and $r.PSObject.Properties['AppGoesHome'] -and [bool]$r.AppGoesHome)
     if ($r.Code -eq 0) {
         $how = if ($r.How -eq 'running') { 'the running app opened it (no restart)' } else { 'Loop Segments relaunched with the link (it quits itself)' }
+        if ($script:AppGoesHome) { $how += '; it goes Home when the shortcut ends' }
         Write-Tether "Shortcut '$Name' opened: $how." DarkGray
         return $r
     }
@@ -386,7 +395,12 @@ function Enable-Tethering {
 
     $usb = Get-UsbIphone
     if ($null -eq $usb) {
-        Write-TetherFailed 'No iPhone on USB (plug in, unlock, Trust this computer).'
+        if (@(Get-UsbIphoneSerials).Count -gt 0) {
+            # Windows has the phone on USB but usbmuxd lists nothing: AMDS is wedged, not unplugged.
+            Write-TetherFailed "Windows sees the iPhone on USB but usbmux lists none. $StuckUsbHint"
+        } else {
+            Write-TetherFailed 'No iPhone on USB (plug in, unlock, Trust this computer).'
+        }
         return 2
     }
     Write-Tether "iPhone on USB: $($usb.DeviceName) (iOS $($usb.ProductVersion))"
@@ -416,6 +430,7 @@ function Enable-Tethering {
 
 # ---------------------------------------------------------------------------
 
+$script:AppGoesHome = $false
 $script:rt = Get-LoopSegmentsPythonRuntime -RequirePymobiledevice3
 if ($null -eq $script:rt) {
     Write-Tether 'No Python with pymobiledevice3.' Red

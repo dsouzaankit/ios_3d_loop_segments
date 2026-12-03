@@ -68,6 +68,16 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .appearanceNightModeDidChange)) { _ in
             nightModeEnabled = AppearanceSettings.isNightModeEnabled
         }
+        .onOpenURL { url in
+            // A Hotspot shortcut opened with "thenHome" ended: back to the Home Screen (ReturnHomeLink).
+            guard ReturnHomeLink.isReturnHome(url) else { return }
+            SearchDebugLog.log("Return home link: shortcut finished")
+            Task { @MainActor in
+                // Let the app finish becoming active first.
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                ReturnHomeLink.goHome()
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 ExportBackgroundKeepAlive.shared.beginAppForegroundSession()

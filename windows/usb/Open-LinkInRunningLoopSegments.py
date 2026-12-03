@@ -9,12 +9,15 @@
 
 Unlike Open-LinkViaLoopSegments.py (relaunch with -openURL), nothing is killed.
 
-Usage: Open-LinkInRunningLoopSegments.py <shortcuts://run-shortcut?name=Hotspot...>
+Usage: Open-LinkInRunningLoopSegments.py <shortcuts://run-shortcut?name=Hotspot...> [--then-home]
+--then-home (build 470+): the app opens the shortcut with an x-callback back to itself and goes to the
+Home Screen when it ends, with no USB step (a Hotspot change drops the phone off usbmux). The reply
+says whether it did: OPENED<TAB>then-home.
 The LAN login's Authorization header value ("Basic ...") is read from stdin (one line), so the
 password is never on a command line.
 
 Prints one result line:
-  OPENED | OPENED_UNCONFIRMED <why> (sent, the USB link dropped before the reply) | NOT_OPENED <why> | NO_ENDPOINT <http status> | UNREACHABLE <why> | AUTH_FAILED
+  OPENED [then-home] | OPENED_UNCONFIRMED <why> (sent, the USB link dropped before the reply) | NOT_OPENED <why> | NO_ENDPOINT <http status> | UNREACHABLE <why> | AUTH_FAILED
   | NOT_IN_FRONT | FOREGROUND_FAILED <why> | NOT_INSTALLED | NO_DEVICE <why>
 Exit codes: 0 opened; 1 failed (phone locked, login wrong, link refused); 2 no USB device;
 3 this route is not available (build older than 467, or :8765 not answering): the caller may fall
@@ -79,11 +82,11 @@ def _http_post(sock: socket.socket, path: str, body: bytes, auth: str, timeout: 
     return status, payload
 
 
-async def _post_over_usb(link: str, auth: str, wait_front: float, reach_sec: float) -> tuple[int, str]:
+async def _post_over_usb(link: str, auth: str, wait_front: float, reach_sec: float, then_home: bool) -> tuple[int, str]:
     from pymobiledevice3.exceptions import ConnectionFailedError
     from pymobiledevice3.usbmux import select_device
 
-    body = json.dumps({"url": link, "waitSeconds": wait_front}).encode("utf-8")
+    body = json.dumps({"url": link, "waitSeconds": wait_front, "thenHome": then_home}).encode("utf-8")
     deadline = time.monotonic() + reach_sec
     last = ""
     while True:
@@ -117,7 +120,7 @@ async def _post_over_usb(link: str, auth: str, wait_front: float, reach_sec: flo
         except ValueError:
             obj = {}
         if status == 200 and obj.get("opened"):
-            return 0, "OPENED"
+            return 0, "OPENED\tthen-home" if obj.get("thenHome") else "OPENED"
         if status == 200:
             return 1, "NOT_OPENED\tiOS did not open the link (Shortcuts app missing?)"
         if status in (404, 405):
@@ -131,7 +134,7 @@ async def _post_over_usb(link: str, auth: str, wait_front: float, reach_sec: flo
         return 1, f"NOT_OPENED\tHTTP {status}: {payload[:160]!r}"
 
 
-async def run(link: str, auth: str, wait_front: float, reach_sec: float) -> int:
+async def run(link: str, auth: str, wait_front: float, reach_sec: float, then_home: bool = False) -> int:
     try:
         bundle = await resolve_bundle_id("com.loopsegments.app", "Loop Segments")
     except Exception as exc:  # noqa: BLE001
@@ -147,20 +150,21 @@ async def run(link: str, auth: str, wait_front: float, reach_sec: float) -> int:
         msg = f"{type(exc).__name__}: {exc}"
         print(("NO_DEVICE\t" if is_no_device(msg) else "FOREGROUND_FAILED\t") + msg)
         return 2 if is_no_device(msg) else 1
-    code, line = await _post_over_usb(link, auth, wait_front, reach_sec)
+    code, line = await _post_over_usb(link, auth, wait_front, reach_sec, then_home)
     print(line)
     return code
 
 
 def main() -> int:
-    args = [a for a in sys.argv[1:]]
+    then_home = "--then-home" in sys.argv[1:]
+    args = [a for a in sys.argv[1:] if a != "--then-home"]
     if not args:
-        print("usage: Open-LinkInRunningLoopSegments.py <shortcuts://run-shortcut?name=Hotspot...>", file=sys.stderr)
+        print("usage: Open-LinkInRunningLoopSegments.py <shortcuts://run-shortcut?name=Hotspot...> [--then-home]", file=sys.stderr)
         return 1
     auth = ""
     if not sys.stdin.isatty():
         auth = (sys.stdin.readline() or "").strip()
-    return asyncio.run(run(args[0], auth, wait_front=10.0, reach_sec=20.0))
+    return asyncio.run(run(args[0], auth, wait_front=10.0, reach_sec=20.0, then_home=then_home))
 
 
 if __name__ == "__main__":
