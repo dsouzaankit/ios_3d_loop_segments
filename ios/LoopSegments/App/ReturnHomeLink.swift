@@ -2,7 +2,7 @@ import UIKit
 
 /// Brings the phone back to the Home Screen after a Hotspot shortcut, with no USB step (build 470+).
 ///
-/// The PC runs the Hotspot On / Off shortcuts through this app (`POST /open_url.json`). Turning
+/// The PC runs the Hotspot shortcuts (Hotspot Screen On / Hotspot Off) through this app (`POST /open_url.json`). Turning
 /// Hotspot on or off makes Windows' Apple Mobile Device Service lose the phone (`usbmux list` = `[]`
 /// until the service is restarted and the phone replugged), so the PC's Home press after the shortcut
 /// fails and Shortcuts stays in front (All Shortcuts; the screen then auto-locks and asks for Face ID).

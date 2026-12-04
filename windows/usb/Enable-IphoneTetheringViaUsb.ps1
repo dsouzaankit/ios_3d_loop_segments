@@ -8,12 +8,13 @@
   pymobiledevice3 / lockdown has no Personal Hotspot switch, so this goes through
   two one-time iPhone shortcuts:
 
-    Shortcuts > + > add action "Set Personal Hotspot" (Turn On)  > name it "Hotspot On"
-    Shortcuts > + > add action "Set Personal Hotspot" (Turn Off) > name it "Hotspot Off"
+    Shortcuts > + > "Set Personal Hotspot" (Turn On), then "Open URLs" prefs:root=INTERNET_TETHERING
+                  > name it "Hotspot Screen On" (also used by usb\Open-IphoneHotspotScreen.ps1)
+    Shortcuts > + > "Set Personal Hotspot" (Turn Off), then "Go to Home Screen" > name it "Hotspot Off"
 
   (Other names: pass -ShortcutName / -OffShortcutName.)
 
-  The script has Loop Segments open shortcuts://run-shortcut?name=Hotspot%20On
+  The script has Loop Segments open shortcuts://run-shortcut?name=Hotspot%20Screen%20On
   (usb\LoopSegmentsShortcutLink.ps1). Build 467+: Loop Segments is brought to the front without a
   restart and the running app opens the link (POST /open_url.json over the USB cable), so a running
   export carries on. Older builds: Loop Segments is relaunched with -openURL (it quits itself after),
@@ -35,11 +36,6 @@
 
   -Watch keeps running and does this each time an iPhone is plugged in.
 
-  -HotspotOnly (the companion start, lan\Select-LoopSegmentsPhoneNetwork.ps1) only runs the
-  "Hotspot On" shortcut and goes Home: no wait for "Apple Mobile Device Ethernet" (that USB link
-  often stays "Disconnected" after the iPhone re-enumerates) and phoneLanHost is not touched. The
-  caller then joins the hotspot over the PC's Wi-Fi (lib\Get-LoopSegmentsWifi.ps1).
-
   -Off does the reverse (the companion runs it on quit): if the PC is on the iPhone hotspot
   ("Apple Mobile Device Ethernet" up, or the PC's Wi-Fi on 172.20.10.0/28), it runs the
   "Hotspot Off" shortcut, waits for both to go down, and goes Home. Not on the hotspot = nothing
@@ -47,11 +43,8 @@
   Wi-Fi to another saved network by itself (auto-connect); this script does not pick one.
 
 .PARAMETER ShortcutName
-  iPhone shortcut that turns Hotspot on: "Set Personal Hotspot" Turn On
-  (default "Hotspot On").
-
-.PARAMETER HotspotOnly
-  Only turn Hotspot on (shortcut -ShortcutName) and go Home; no USB tether wait, phoneLanHost unchanged.
+  iPhone shortcut that turns Hotspot on: "Set Personal Hotspot" Turn On (default "Hotspot Screen On",
+  which then opens the Personal Hotspot screen; the phone is sent Home once the tether is up).
 
 .PARAMETER Off
   Turn Hotspot off instead (only when the PC is on the iPhone hotspot: USB tether or Wi-Fi).
@@ -92,8 +85,7 @@
   finished after this many seconds (default 60): a dead USB link (usbmux list = []) hangs it for good.
 
 .EXITCODES
-  0  Tether adapter up (already, or after the shortcut); -HotspotOnly: shortcut ran;
-     -Off: hotspot down / PC was not on it
+  0  Tether adapter up (already, or after the shortcut); -Off: hotspot down / PC was not on it
   1  Shortcut / launch failed, or adapter did not come up (-Off: go down) in time
   2  No USB iPhone
   4  Skipped: Loop Segments older than build 467 and an export is running (the relaunch would kill it)
@@ -109,8 +101,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string] $ShortcutName = 'Hotspot On',
-    [switch] $HotspotOnly,
+    [string] $ShortcutName = 'Hotspot Screen On',
     [switch] $Off,
     [string] $OffShortcutName = 'Hotspot Off',
     [int] $WaitSec = 40,
@@ -369,28 +360,6 @@ function Disable-Tethering {
     return 1
 }
 
-function Enable-HotspotOnly {
-    # Turn Hotspot on with the shortcut and go Home; the caller joins it over Wi-Fi. Returns 0 / 1 / 2 / 4.
-    $usb = Get-UsbIphone
-    if ($null -eq $usb) {
-        if (@(Get-UsbIphoneSerials).Count -gt 0) {
-            Write-Tether "Windows sees the iPhone on USB but usbmux lists none. $StuckUsbHint" Red
-        } else {
-            Write-Tether 'No iPhone on USB (plug in, unlock, Trust this computer).' Red
-        }
-        return 2
-    }
-    Write-Tether "iPhone on USB: $($usb.DeviceName) (iOS $($usb.ProductVersion))"
-    $sc = Invoke-ShortcutViaLoopSegments $ShortcutName
-    if ($sc.Code -ne 0) {
-        Write-Tether $sc.Message $(if ($sc.Code -eq 4) { 'Yellow' } else { 'Red' })
-        return $(if ($sc.Code -in 2, 4) { $sc.Code } else { 1 })
-    }
-    Invoke-GoHome
-    Write-Tether "Shortcut '$ShortcutName' ran (no USB tether wait; phoneLanHost unchanged)." Green
-    return 0
-}
-
 function Enable-Tethering {
     # One attempt. Returns an exit code (0 / 1 / 2).
     $s = Get-TetherState
@@ -452,12 +421,6 @@ if ($null -eq $script:rt) {
 }
 if (-not (Test-Path -LiteralPath $OpenPy)) {
     throw "Missing $OpenPy"
-}
-
-if ($HotspotOnly) {
-    $code = Enable-HotspotOnly
-    Wait-EnterToClose
-    exit $code
 }
 
 if ($Off) {

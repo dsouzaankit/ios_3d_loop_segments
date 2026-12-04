@@ -18,14 +18,15 @@
      (lib\Get-LoopSegmentsWifi.ps1). Its saved profile is the one named like the USB iPhone
      (usbmux DeviceName; ' and U+2019 count as the same), else one containing pcWifiIphoneHotspot
      ("iPhone"). Already on it: nothing to do. SSID in range (Hotspot already on): netsh connect.
-     Otherwise usb\Enable-IphoneTetheringViaUsb.ps1 -HotspotOnly runs the "Hotspot On" shortcut,
-     then up to -HotspotInRangeSec for the SSID to show, then netsh connect and up to
-     -ConnectWaitSec for a 172.20.10.x address. The SSID in range is the proof Hotspot is on (a
-     carrier may block it). The USB tether ("Apple Mobile Device Ethernet") is not used: after the
-     iPhone re-enumerates (re-Trust, replug) it often stays "Disconnected" with Hotspot on. On the
-     hotspot, usb\Open-IphoneHotspotScreen.ps1 then shows the iPhone's Personal Hotspot screen so
-     it keeps advertising and the Quest can find it (skipped when the Quest is already on adb over
-     it; hotspotScreenOnTetherStart = false turns it off).
+     Otherwise usb\Open-IphoneHotspotScreen.ps1 runs in the background (hidden; the "Hotspot
+     Screen On" shortcut: Hotspot on, then its Settings screen, which keeps iOS advertising the
+     SSID until a client joins; the phone goes Home as soon as this PC's Wi-Fi joins, and the
+     script then waits up to -HotspotScreenQuestWaitSec for the Quest). Meanwhile this script
+     scans for up to -HotspotInRangeSec for the SSID, then netsh connect and up to -ConnectWaitSec
+     for a 172.20.10.x address. The SSID in range is the proof Hotspot is on (a carrier may block
+     it). The USB tether ("Apple Mobile Device Ethernet") is not used: after the iPhone
+     re-enumerates (re-Trust, replug) it often stays "Disconnected" with Hotspot on.
+     hotspotScreenOnTetherStart = false: no shortcut; only a hotspot that is already on is joined.
    - Anything else (or empty): nothing is done.
 
   loop-segments-windows.json is never changed by this script: if anything rewrote it during the
@@ -45,8 +46,12 @@
   iPhone hotspot (default 25).
 
 .PARAMETER HotspotInRangeSec
-  After the "Hotspot On" shortcut, seconds to wait for the iPhone hotspot's SSID to be in range
-  (default 30).
+  After starting the "Hotspot Screen On" shortcut, seconds to wait for the iPhone hotspot's SSID
+  to be in range (default 60: the shortcut launch over USB alone can take ~20 s).
+
+.PARAMETER HotspotScreenQuestWaitSec
+  The background usb\Open-IphoneHotspotScreen.ps1's wait for the Quest on adb over the hotspot
+  (default 90). The phone goes Home as soon as this PC's Wi-Fi joins, whatever this is.
 
 .PARAMETER NoWaitEnter
   Never wait for Enter before closing.
@@ -55,7 +60,7 @@
   0  phoneLanHost is on the phone LAN Wi-Fi and the PC is on it
   3  phoneLanHost is the iPhone hotspot and the PC's Wi-Fi is on it
   4  phoneLanHost is something else: nothing done
-  1  The Wi-Fi join or Hotspot On failed (phoneLanHost unchanged)
+  1  The Wi-Fi join or the "Hotspot Screen On" shortcut failed (phoneLanHost unchanged)
 
 .EXAMPLE
   .\lan\Select-LoopSegmentsPhoneNetwork.ps1
@@ -66,7 +71,8 @@ param(
     [string] $WifiProfileMatch = '5pmY',
     [string] $WifiProfile = '',
     [int] $ConnectWaitSec = 25,
-    [int] $HotspotInRangeSec = 30,
+    [int] $HotspotInRangeSec = 60,
+    [int] $HotspotScreenQuestWaitSec = 90,
     [switch] $NoWaitEnter
 )
 
@@ -84,28 +90,36 @@ $WindowsDir = Split-Path -Parent $PSScriptRoot
 . (Join-Path $WindowsDir "lib\LoopSegments-Windows.ps1")
 . (Join-Path $WindowsDir "lib\Get-LoopSegmentsWifi.ps1")
 
-$TetherPs1 = Join-Path $WindowsDir "usb\Enable-IphoneTetheringViaUsb.ps1"
 $HotspotScreenPs1 = Join-Path $WindowsDir "usb\Open-IphoneHotspotScreen.ps1"
+$HotspotScreenLog = Join-Path $env:TEMP 'loopsegments-hotspot-screen-start.log'
 
-function Invoke-HotspotScreen {
-    # PC on the hotspot: show the iPhone's Personal Hotspot screen so the Quest can find the hotspot (iOS stops
-    # advertising it soon after Hotspot turns on). Skipped when the Quest is already on adb over it.
-    # No Quest wait and no relaunch: the companion's USB launch opens Loop Segments again just after.
-    # Soft: never changes the exit code. hotspotScreenOnTetherStart = false turns it off.
-    $on = $true
-    try { $on = [bool](Get-LoopSegmentsWindowsSettings).hotspotScreenOnTetherStart } catch {}
-    if (-not $on) { return }
-    if (-not (Test-Path -LiteralPath $HotspotScreenPs1)) { Write-Net "Missing $HotspotScreenPs1" Yellow; return }
-    $prev = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
+function Start-HotspotScreen {
+    # Turn Hotspot on and show its Settings screen ("Hotspot Screen On", usb\Open-IphoneHotspotScreen.ps1),
+    # hidden, in the background: iOS keeps advertising the SSID while that screen is open, so this PC's
+    # scan finds it; the script sends the phone Home as soon as this PC's Wi-Fi joins. No relaunch: the
+    # companion's USB launch opens Loop Segments again just after. Output: $HotspotScreenLog.
+    # Returns the process, or $null.
+    if (-not (Test-Path -LiteralPath $HotspotScreenPs1)) { Write-Net "Missing $HotspotScreenPs1" Red; return $null }
+    $args2 = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$HotspotScreenPs1`"", '-NoWaitEnter',
+        '-QuestWaitSec', "$([Math]::Max(0, $HotspotScreenQuestWaitSec))", '-NoRelaunch')
     try {
-        & (Get-LoopSegmentsPwshExe) -NoProfile -ExecutionPolicy Bypass -File $HotspotScreenPs1 -NoWaitEnter -QuestWaitSec 0 -NoRelaunch
+        $p = Start-Process -FilePath (Get-LoopSegmentsPwshExe) -ArgumentList $args2 -WindowStyle Hidden -PassThru `
+            -RedirectStandardOutput $HotspotScreenLog -RedirectStandardError "$HotspotScreenLog.err"
+        [void]$p.Handle   # keeps ExitCode readable after it exits
+        return $p
     } catch {
-        Write-Net "Hotspot screen: $($_.Exception.Message)" Yellow
-    } finally {
-        $ErrorActionPreference = $prev
-        $global:LASTEXITCODE = 0
+        Write-Net "Hotspot screen: $($_.Exception.Message)" Red
+        return $null
     }
+}
+
+function Write-HotspotScreenLog {
+    # The background script's lines so far (its window is hidden).
+    try {
+        foreach ($l in @(Get-Content -LiteralPath $HotspotScreenLog -ErrorAction Stop)) {
+            if ($l.Trim()) { Write-Net "  $($l.Trim())" DarkGray }
+        }
+    } catch {}
 }
 
 function Write-Net([string] $Message, [string] $Color = 'Gray') {
@@ -240,27 +254,28 @@ if ($phoneHost -and (Test-InSubnet $phoneHost '172.20.10.0' 28)) {
     # Already on it, or Hotspot already on (its SSID in range): no shortcut needed.
     $r = Connect-LoopSegmentsPcWifiToIphone -DeviceNames $names -NameMatch $nameMatch -InRangeWaitSec 0 -WaitSec $ConnectWaitSec -Log $log
     if (-not $r.Ip -and @($r.Profiles).Count -gt 0 -and -not $r.InRange) {
-        if (-not (Test-Path -LiteralPath $TetherPs1)) {
-            Write-Net "Missing $TetherPs1" Red
+        $on = $true
+        try { $on = [bool](Get-LoopSegmentsWindowsSettings).hotspotScreenOnTetherStart } catch {}
+        if (-not $on) {
+            $r.Message += ' hotspotScreenOnTetherStart = false: the shortcut is not run.'
         } else {
-            Write-Net "Hotspot not in range - turning it on (shortcut 'Hotspot On')..." Cyan
-            $code = 1
-            $prev = $ErrorActionPreference
-            $ErrorActionPreference = 'Continue'
-            try {
-                # -HotspotOnly: the shortcut and Home only; no wait for the USB tether, phoneLanHost untouched.
-                & (Get-LoopSegmentsPwshExe) -NoProfile -ExecutionPolicy Bypass -File $TetherPs1 -NoWaitEnter -HotspotOnly
-                if ($null -ne $LASTEXITCODE) { $code = [int]$LASTEXITCODE }
-            } catch {
-                Write-Net "Hotspot On: $($_.Exception.Message)" Red
-            } finally {
-                $ErrorActionPreference = $prev
-                $global:LASTEXITCODE = 0
-            }
-            if ($code -eq 0) {
-                $r = Connect-LoopSegmentsPcWifiToIphone -DeviceNames $names -NameMatch $nameMatch -InRangeWaitSec $HotspotInRangeSec -WaitSec $ConnectWaitSec -Log $log
-            } else {
-                $r.Message = "the 'Hotspot On' shortcut failed (exit $code)."
+            Write-Net "Hotspot not in range - turning it on with its Settings screen (shortcut 'Hotspot Screen On', in the background)..." Cyan
+            $hs = Start-HotspotScreen
+            if ($hs) {
+                # Scan until the SSID shows (or the shortcut fails: no phone, locked, old build busy).
+                $until = (Get-Date).AddSeconds([Math]::Max(10, $HotspotInRangeSec))
+                $failed = $false
+                while ((Get-Date) -lt $until) {
+                    $r = Connect-LoopSegmentsPcWifiToIphone -DeviceNames $names -NameMatch $nameMatch -InRangeWaitSec 0 -WaitSec $ConnectWaitSec -Log $log
+                    if ($r.Ip -or $r.InRange) { break }
+                    if ($hs.HasExited -and $hs.ExitCode -in 1, 2, 4) { $failed = $true; break }
+                    Start-Sleep -Seconds 2
+                }
+                if (-not $r.Ip) {
+                    if ($failed) { $r.Message = "the 'Hotspot Screen On' shortcut failed (exit $($hs.ExitCode))." }
+                    elseif (-not $r.InRange) { $r.Message = "the iPhone hotspot did not come into range within ${HotspotInRangeSec}s (carrier blocks Hotspot, or the shortcut is slow)." }
+                }
+                Write-HotspotScreenLog
             }
         }
     }
@@ -277,7 +292,6 @@ if ($phoneHost -and (Test-InSubnet $phoneHost '172.20.10.0' 28)) {
         $lan = 'not answering yet'
         try { if (Test-LoopSegmentsLanHttpLooksLikeApp -HostName $phoneHost -Port $port) { $lan = 'answering' } } catch {}
         Write-Net "Using the iPhone hotspot. LAN page http://${phoneHost}:$port/ $lan" Green
-        Invoke-HotspotScreen
         Exit-Net 3
     }
     Write-Net "Could not join the iPhone hotspot Wi-Fi: $($r.Message) Continuing with phoneLanHost $phoneHost." Yellow

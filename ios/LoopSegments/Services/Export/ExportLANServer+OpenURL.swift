@@ -10,7 +10,7 @@ import UIKit
 /// `--no-kill-existing`), then posts the link here over the USB cable (usbmux to the phone's own
 /// :8765), so a running export carries on and the app keeps running.
 ///
-/// Body: `{ "url": "shortcuts://run-shortcut?name=Hotspot%20On", "waitSeconds": 10, "thenHome": true }`.
+/// Body: `{ "url": "shortcuts://run-shortcut?name=Hotspot%20Off", "waitSeconds": 10, "thenHome": true }`.
 /// `thenHome` (build 470+): open it in its x-callback form, so Shortcuts reopens this app when the
 /// shortcut ends and the app goes to the Home Screen by itself (ReturnHomeLink): the PC's Home press
 /// over USB fails after a Hotspot change. The reply then carries `"thenHome": true`.
