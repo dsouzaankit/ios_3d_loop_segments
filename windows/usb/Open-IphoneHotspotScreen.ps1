@@ -33,9 +33,11 @@
    4. Old-build fallback only (Loop Segments was restarted and quit): relaunch it over USB
       (Launch-LoopSegmentsViaUsb.ps1) so :8765 is back, unless -NoRelaunch (the companion start does
       that itself a moment later). Build 467+ keeps the app running, so there is nothing to relaunch.
-   5. Quest joined within the wait: send the phone to the Home Screen (leaves Settings > Personal
-      Hotspot; a joined Quest keeps the hotspot advertised), unless -NoGoHome. Not joined, or no
-      wait (-QuestWaitSec 0): the screen stays open.
+   5. Quest joined within the wait, or this PC's Wi-Fi joined the hotspot during it (the playlist
+      workflow's hotspot step joins it): send the phone to the Home Screen (leaves Settings > Personal
+      Hotspot; a joined client keeps the hotspot advertised), unless -NoGoHome. After a PC join the
+      wait for the Quest goes on with the phone at Home. Neither, or no wait (-QuestWaitSec 0): the
+      screen stays open.
 
 .PARAMETER ShortcutName
   iPhone shortcut that turns Personal Hotspot on and opens its screen (default "Hotspot Screen On").
@@ -299,10 +301,22 @@ Write-Hs "Waiting up to ${QuestWaitSec}s for the Quest on adb over the hotspot (
 $deadline = (Get-Date).AddSeconds($QuestWaitSec)
 $quest = $null
 $lastElsewhere = if ($elsewhere) { "$($elsewhere.Serial)|$($elsewhere.Ssid)" } else { '' }
+$wentHome = $false
 while ((Get-Date) -lt $deadline) {
     Start-Sleep -Seconds 3
     $quest = Get-QuestOnHotspot
     if ($quest) { break }
+    # This PC's Wi-Fi joined the hotspot: a joined client keeps it advertised, so the screen is no
+    # longer needed. Home now (not after the Quest, whose Wi-Fi may be off for minutes); keep waiting.
+    if (-not $wentHome) {
+        $pcHs = $null
+        try { $pcHs = Get-LoopSegmentsPcIphoneHotspotState } catch {}
+        if ($pcHs -and $pcHs.WifiIp) {
+            Write-Hs "PC Wi-Fi joined the iPhone hotspot '$($pcHs.WifiProfile)' ($($pcHs.WifiIp)) - it stays advertised; Home Screen now, still waiting for the Quest." Green
+            Invoke-GoHome
+            $wentHome = $true
+        }
+    }
     # Keep the screen open (you may switch in the headset), but say so when the Quest is elsewhere.
     $elsewhere = Get-QuestElsewhere
     $key = if ($elsewhere) { "$($elsewhere.Serial)|$($elsewhere.Ssid)" } else { '' }
@@ -319,5 +333,5 @@ if ($quest) {
 }
 
 Invoke-Relaunch
-if ($quest) { Invoke-GoHome }
+if ($quest -and -not $wentHome) { Invoke-GoHome }
 Exit-Hs $(if ($quest) { 0 } elseif ($elsewhere) { 5 } else { 3 })
