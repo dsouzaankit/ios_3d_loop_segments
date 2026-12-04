@@ -14,6 +14,8 @@
 
 Build **1.0.6+** uses **AVFoundation** stream copy to `op_00.mp4` / `op_01.mp4` (no embedded ffmpeg). Required on **iOS 26.x** (ffmpeg-kit crashes at launch).
 
+**Build 472 (1.3.1):** Quest /xr hand gestures: on the 2D page, double pinch enters AR and triple pinch enters VR; a single pinch plays / pauses after 600 ms.
+
 **Build 471 (1.3.1):** Quest /xr hand gestures: a thumbs down leaves VR / AR; a fist does nothing (fist exit and both-fists toggle removed).
 
 **Build 470 (1.3.1):** Hotspot On / Off from the PC (`"thenHome"`): the shortcut opens through `x-callback-url` with `loopsegments://home` as the callback, and when it ends the app sends itself to the Home Screen, so the phone no longer stays on All Shortcuts when the Hotspot change drops it off USB. Not while Loop Segments is hidden with Face ID: Shortcuts cannot open a hidden app, so end both shortcuts with **Go to Home Screen** instead ([../windows/README.md](../windows/README.md#iphone-usb-tethering-personal-hotspot-over-usb)).
