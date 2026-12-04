@@ -2189,10 +2189,10 @@
 
   // On the 2D page (not in VR / AR): pinch twice = Enter AR, three times = Enter VR. A hand pinch
   // is a click there; the page gets no hand joints outside a session, and a session can only start
-  // from a click, so this counts clicks on the page itself. Each click still reaches the pages'
-  // own handler (play / pause): the count is only known once no pinch follows within
-  // __xrMultiPinchMs (450 ms), and a session may start up to ~5 s after the click. After an odd
-  // count the play state is flipped back with one more click on the page.
+  // from a click, so this counts clicks on the page itself. Each click is held back from the pages
+  // (stopped at window, capture phase) until no other follows within __xrMultiPinchMs (600 ms): one
+  // click is then passed on to the page (play / pause, 600 ms late), 2 or 3 enter AR / VR without
+  // touching play / pause, more do nothing. The session starts well inside the ~5 s a click allows.
   // Not on page controls (buttons, inputs, the picker overlay, transport bar, archive list), in
   // fullscreen, or with window.__xrMultiPinch = false. Logged as multi-pinch {n}.
   (function multiPinchEnter() {
@@ -2201,6 +2201,7 @@
       + " [role=button], [contenteditable]";
     var count = 0;
     var timer = 0;
+    var target = null;
     var replaying = false;
     function scene() { return document.querySelector("a-scene"); }
     function presenting(s) {
@@ -2209,8 +2210,17 @@
     function finish() {
       timer = 0;
       var n = count;
+      var t = target;
       count = 0;
-      if (n < 2) return;
+      target = null;
+      if (n === 1) {
+        // A single pinch: hand it to the pages now (play / pause).
+        replaying = true;
+        try { (t && t.isConnected && t.click ? t : document.body).click(); } catch (eC) {}
+        replaying = false;
+        return;
+      }
+      if (n > 3) { try { xrLog("multi-pinch", { n: n, enter: "" }); } catch (eN) {} return; }
       var s = scene();
       if (!s || presenting(s)) return;
       var ar = n === 2;
@@ -2221,22 +2231,18 @@
       } catch (eEnter) {
         try { xrLog("multi-pinch-failed", { error: String(eEnter) }); } catch (eF2) {}
       }
-      // Odd count: the pages toggled play / pause once too often. One more page click puts it back.
-      if (n % 2 === 1 && document.body) {
-        replaying = true;
-        try { document.body.click(); } catch (eC) {}
-        replaying = false;
-      }
     }
-    document.addEventListener("click", function (e) {
+    window.addEventListener("click", function (e) {
       if (replaying || window.__xrMultiPinch === false || !e.isTrusted) return;
       var t = e.target;
-      if (t && t.closest && t.closest(skip)) { count = 0; return; }
+      if (t && t.closest && t.closest(skip)) return;
       if (document.fullscreenElement) return;
-      if (presenting(scene())) { count = 0; return; }
+      if (presenting(scene())) return;
+      e.stopImmediatePropagation();
       count += 1;
+      target = t;
       if (timer) clearTimeout(timer);
-      var ms = Number(window.__xrMultiPinchMs) > 0 ? Number(window.__xrMultiPinchMs) : 450;
+      var ms = Number(window.__xrMultiPinchMs) > 0 ? Number(window.__xrMultiPinchMs) : 600;
       timer = setTimeout(finish, ms);
     }, true);
   })();
