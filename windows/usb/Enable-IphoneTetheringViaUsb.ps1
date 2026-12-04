@@ -35,17 +35,26 @@
 
   -Watch keeps running and does this each time an iPhone is plugged in.
 
-  -Off does the reverse (the companion runs it on quit): if "Apple Mobile Device Ethernet"
-  is up, it runs the "Hotspot Off" shortcut, waits for the
-  adapter to go down, and goes Home. Not tethered = nothing to do (exit 0). phoneLanHost
-  is left as it is.
+  -HotspotOnly (the companion start, lan\Select-LoopSegmentsPhoneNetwork.ps1) only runs the
+  "Hotspot On" shortcut and goes Home: no wait for "Apple Mobile Device Ethernet" (that USB link
+  often stays "Disconnected" after the iPhone re-enumerates) and phoneLanHost is not touched. The
+  caller then joins the hotspot over the PC's Wi-Fi (lib\Get-LoopSegmentsWifi.ps1).
+
+  -Off does the reverse (the companion runs it on quit): if the PC is on the iPhone hotspot
+  ("Apple Mobile Device Ethernet" up, or the PC's Wi-Fi on 172.20.10.0/28), it runs the
+  "Hotspot Off" shortcut, waits for both to go down, and goes Home. Not on the hotspot = nothing
+  to do (exit 0). phoneLanHost is left as it is. Once the hotspot is gone, Windows moves the PC's
+  Wi-Fi to another saved network by itself (auto-connect); this script does not pick one.
 
 .PARAMETER ShortcutName
   iPhone shortcut that turns Hotspot on: "Set Personal Hotspot" Turn On
   (default "Hotspot On").
 
+.PARAMETER HotspotOnly
+  Only turn Hotspot on (shortcut -ShortcutName) and go Home; no USB tether wait, phoneLanHost unchanged.
+
 .PARAMETER Off
-  Turn tethering off instead (only when the PC is tethered).
+  Turn Hotspot off instead (only when the PC is on the iPhone hotspot: USB tether or Wi-Fi).
 
 .PARAMETER OffShortcutName
   -Off: shortcut that turns Hotspot off: Turn Off (default "Hotspot Off").
@@ -83,7 +92,8 @@
   finished after this many seconds (default 60): a dead USB link (usbmux list = []) hangs it for good.
 
 .EXITCODES
-  0  Tether adapter up (already, or after the shortcut); -Off: tether down / was not up
+  0  Tether adapter up (already, or after the shortcut); -HotspotOnly: shortcut ran;
+     -Off: hotspot down / PC was not on it
   1  Shortcut / launch failed, or adapter did not come up (-Off: go down) in time
   2  No USB iPhone
   4  Skipped: Loop Segments older than build 467 and an export is running (the relaunch would kill it)
@@ -100,6 +110,7 @@
 [CmdletBinding()]
 param(
     [string] $ShortcutName = 'Hotspot On',
+    [switch] $HotspotOnly,
     [switch] $Off,
     [string] $OffShortcutName = 'Hotspot Off',
     [int] $WaitSec = 40,
@@ -135,6 +146,7 @@ if (-not (Test-Path -LiteralPath $WindowsLib)) {
 . $WindowsLib
 
 $OpenPy = Join-Path $PSScriptRoot 'Open-LinkViaLoopSegments.py'
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'lib\Get-LoopSegmentsWifi.ps1')
 . (Join-Path $PSScriptRoot 'LoopSegmentsShortcutLink.ps1')
 $TetherAdapterMatch = 'Apple Mobile Device Ethernet*'
 
@@ -324,15 +336,18 @@ function Invoke-ShortcutViaLoopSegments([string] $Name) {
 }
 
 function Disable-Tethering {
-    # Turn Hotspot off if the PC is tethered. Returns an exit code (0 / 1 / 2).
-    $s = Get-TetherState
-    if ($null -eq $s -or $s.Status -ne 'Up') {
-        Write-Tether 'Not tethered over USB - nothing to turn off.' Green
+    # Turn Hotspot off if the PC is on the iPhone hotspot (USB tether or Wi-Fi). Returns 0 / 1 / 2 / 4.
+    $h = Get-LoopSegmentsPcIphoneHotspotState
+    if (-not $h.Any) {
+        Write-Tether 'Not on the iPhone hotspot (no USB tether, Wi-Fi not on 172.20.10.x) - nothing to turn off.' Green
         return 0
     }
-    Write-Tether "Tethered: '$($s.Name)' $($s.IPv4) - turning Personal Hotspot off..."
+    $on = @()
+    if ($h.WifiIp) { $on += "Wi-Fi '$($h.WifiProfile)' $($h.WifiIp)" }
+    if ($h.UsbUp) { $on += "USB tether $($h.UsbIp)" }
+    Write-Tether "On the iPhone hotspot ($($on -join ', ')) - turning Personal Hotspot off..."
     if ($null -eq (Get-UsbIphone)) {
-        Write-Tether 'Adapter is up but usbmuxd sees no USB iPhone - skipped.' Yellow
+        Write-Tether 'On the hotspot but usbmuxd sees no USB iPhone - skipped.' Yellow
         return 2
     }
     $sc = Invoke-ShortcutViaLoopSegments $OffShortcutName
@@ -343,16 +358,37 @@ function Disable-Tethering {
     $deadline = (Get-Date).AddSeconds([Math]::Max(5, $WaitSec))
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Seconds 1
-        $s = Get-TetherState
-        if ($null -eq $s -or $s.Status -ne 'Up') {
+        if (-not (Get-LoopSegmentsPcIphoneHotspotState).Any) {
             Invoke-GoHome
-            Write-Tether "Personal Hotspot off (shortcut '$OffShortcutName'); USB tether is down." Green
+            Write-Tether "Personal Hotspot off (shortcut '$OffShortcutName'); the PC is off the hotspot (Windows picks the next saved Wi-Fi)." Green
             return 0
         }
     }
-    Write-Tether "Tether still up ${WaitSec}s after '$OffShortcutName'. Check the shortcut: Set Personal Hotspot (Turn Off)." Red
+    Write-Tether "PC still on the iPhone hotspot ${WaitSec}s after '$OffShortcutName'. Check the shortcut: Set Personal Hotspot (Turn Off)." Red
     Invoke-GoHome
     return 1
+}
+
+function Enable-HotspotOnly {
+    # Turn Hotspot on with the shortcut and go Home; the caller joins it over Wi-Fi. Returns 0 / 1 / 2 / 4.
+    $usb = Get-UsbIphone
+    if ($null -eq $usb) {
+        if (@(Get-UsbIphoneSerials).Count -gt 0) {
+            Write-Tether "Windows sees the iPhone on USB but usbmux lists none. $StuckUsbHint" Red
+        } else {
+            Write-Tether 'No iPhone on USB (plug in, unlock, Trust this computer).' Red
+        }
+        return 2
+    }
+    Write-Tether "iPhone on USB: $($usb.DeviceName) (iOS $($usb.ProductVersion))"
+    $sc = Invoke-ShortcutViaLoopSegments $ShortcutName
+    if ($sc.Code -ne 0) {
+        Write-Tether $sc.Message $(if ($sc.Code -eq 4) { 'Yellow' } else { 'Red' })
+        return $(if ($sc.Code -in 2, 4) { $sc.Code } else { 1 })
+    }
+    Invoke-GoHome
+    Write-Tether "Shortcut '$ShortcutName' ran (no USB tether wait; phoneLanHost unchanged)." Green
+    return 0
 }
 
 function Enable-Tethering {
@@ -416,6 +452,12 @@ if ($null -eq $script:rt) {
 }
 if (-not (Test-Path -LiteralPath $OpenPy)) {
     throw "Missing $OpenPy"
+}
+
+if ($HotspotOnly) {
+    $code = Enable-HotspotOnly
+    Wait-EnterToClose
+    exit $code
 }
 
 if ($Off) {

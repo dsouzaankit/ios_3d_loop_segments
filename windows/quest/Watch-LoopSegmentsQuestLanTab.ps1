@@ -23,8 +23,8 @@
   -WaitMinutes N : when opening the page, a headset that is asleep or off adb is not an error: keep polling
                    for up to N minutes and open the page when it wakes (the button uses 7).
                    -StatusFile gets 'queued' / 'opening' so the companion sink can report it.
-  -HotspotScreenFirst : (opening the page; the button passes it) when -Url is on the iPhone USB
-                   tether (172.20.10.0/28), first run usb\Open-IphoneHotspotScreen.ps1: nothing when
+  -HotspotScreenFirst : (opening the page; the button passes it) when -Url is on the iPhone
+                   hotspot (172.20.10.0/28), first run usb\Open-IphoneHotspotScreen.ps1: nothing when
                    the Quest is already on adb over the hotspot; else the "Hotspot Screen On" shortcut,
                    up to 90 s for the Quest to join (an old build's fallback also relaunches Loop Segments).
                    -StatusFile gets 'hotspot' meanwhile. Soft: the page is opened whatever it returns.
@@ -130,7 +130,7 @@ param(
     [int] $WaitMinutes = 0,
     # Opening the page: file that gets 'queued' / 'opening' (read by the companion sink).
     [string] $StatusFile = '',
-    # Opening the page: when -Url is on the iPhone USB tether (172.20.10.0/28), first show the
+    # Opening the page: when -Url is on the iPhone hotspot (172.20.10.0/28), first show the
     # iPhone's Personal Hotspot screen (usb\Open-IphoneHotspotScreen.ps1) so the Quest can join.
     [switch] $HotspotScreenFirst,
 
@@ -795,7 +795,7 @@ function Set-QuestOpenStatus {
     try { Set-Content -LiteralPath $StatusFile -Value $Value -Encoding ascii } catch {}
 }
 
-# -HotspotScreenFirst: -Url on the iPhone USB tether -> show the Personal Hotspot screen first, so
+# -HotspotScreenFirst: -Url on the iPhone hotspot -> show the Personal Hotspot screen first, so
 # a Quest that is not on the hotspot can find it (iOS stops advertising it soon after Hotspot turns
 # on). usb\Open-IphoneHotspotScreen.ps1 does nothing when the Quest is already on adb over the
 # hotspot; otherwise it runs the shortcut (build 467+: in the running app; older builds: Loop Segments
@@ -811,7 +811,7 @@ function Invoke-HotspotScreenBeforeOpen {
     $ps1 = Join-Path (Split-Path -Parent $PSScriptRoot) 'usb\Open-IphoneHotspotScreen.ps1'
     if (-not (Test-Path -LiteralPath $ps1)) { Write-QuestLog "Hotspot screen: missing $ps1"; return }
     Set-QuestOpenStatus 'hotspot'
-    Write-QuestLog 'Hotspot screen: USB tether page - running usb\Open-IphoneHotspotScreen.ps1 first.'
+    Write-QuestLog 'Hotspot screen: iPhone hotspot page - running usb\Open-IphoneHotspotScreen.ps1 first.'
     $t0 = [DateTime]::UtcNow
     $code = -1
     $prev = $ErrorActionPreference

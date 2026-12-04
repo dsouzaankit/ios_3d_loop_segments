@@ -3,7 +3,7 @@
 <#
 .SYNOPSIS
   Bring up the network that the saved phoneLanHost points at: phone LAN Wi-Fi (10.0.100.x) or
-  iPhone USB tethering (172.20.10.1). Any other phoneLanHost is used as it is.
+  the iPhone's Personal Hotspot over the PC's Wi-Fi (172.20.10.1). Any other phoneLanHost is used as it is.
 
 .DESCRIPTION
   Run by the companion at start-up, before lan_config.json is written. It reads phoneLanHost from
@@ -14,16 +14,22 @@
      matching -WifiProfileMatch ("5pmY"; the 5 GHz one first) with netsh, rescanning when netsh
      says "not available", for up to -ConnectWaitSec. If no profile gets an IP there, the PC goes
      back to the Wi-Fi it was on. Whether the AP answers (ping, else tcp/23 or tcp/80) is reported.
-   - 172.20.10.x (USB tether, 172.20.10.0/28): runs usb\Enable-IphoneTetheringViaUsb.ps1
-     -NoWaitEnter -GraceSec 0 (an already-up tether is used as it is; otherwise the "Hotspot On"
-     shortcut runs at once, without the 8 s wait for the tether to come up by itself). With the
-     tether up, usb\Open-IphoneHotspotScreen.ps1 then shows the iPhone's Personal Hotspot screen so
-     the Quest can find the hotspot (skipped when the Quest is already on adb over it;
-     hotspotScreenOnTetherStart = false turns it off).
+   - 172.20.10.x (iPhone Personal Hotspot, 172.20.10.0/28): this PC's Wi-Fi joins the hotspot
+     (lib\Get-LoopSegmentsWifi.ps1). Its saved profile is the one named like the USB iPhone
+     (usbmux DeviceName; ' and U+2019 count as the same), else one containing pcWifiIphoneHotspot
+     ("iPhone"). Already on it: nothing to do. SSID in range (Hotspot already on): netsh connect.
+     Otherwise usb\Enable-IphoneTetheringViaUsb.ps1 -HotspotOnly runs the "Hotspot On" shortcut,
+     then up to -HotspotInRangeSec for the SSID to show, then netsh connect and up to
+     -ConnectWaitSec for a 172.20.10.x address. The SSID in range is the proof Hotspot is on (a
+     carrier may block it). The USB tether ("Apple Mobile Device Ethernet") is not used: after the
+     iPhone re-enumerates (re-Trust, replug) it often stays "Disconnected" with Hotspot on. On the
+     hotspot, usb\Open-IphoneHotspotScreen.ps1 then shows the iPhone's Personal Hotspot screen so
+     it keeps advertising and the Quest can find it (skipped when the Quest is already on adb over
+     it; hotspotScreenOnTetherStart = false turns it off).
    - Anything else (or empty): nothing is done.
 
-  loop-segments-windows.json is never changed by this script: if the tether script rewrote it and
-  then failed, it is put back exactly as it was. A failed switch does not try the other network.
+  loop-segments-windows.json is never changed by this script: if anything rewrote it during the
+  hotspot step, it is put back exactly as it was. A failed switch does not try the other network.
 
 .PARAMETER WifiApHost
   The phone LAN AP (default 10.0.100.2). Its /24 is the phone LAN.
@@ -35,16 +41,21 @@
   Exact saved Wi-Fi profile to connect (default: matches of -WifiProfileMatch, 5 GHz first).
 
 .PARAMETER ConnectWaitSec
-  Seconds to wait for an IPv4 on the AP's /24 after connecting a profile (default 25).
+  Seconds to wait for an IPv4 after connecting a profile: on the AP's /24, or 172.20.10.x on the
+  iPhone hotspot (default 25).
+
+.PARAMETER HotspotInRangeSec
+  After the "Hotspot On" shortcut, seconds to wait for the iPhone hotspot's SSID to be in range
+  (default 30).
 
 .PARAMETER NoWaitEnter
   Never wait for Enter before closing.
 
 .EXITCODES
   0  phoneLanHost is on the phone LAN Wi-Fi and the PC is on it
-  3  phoneLanHost is the USB tether and the tether is up
+  3  phoneLanHost is the iPhone hotspot and the PC's Wi-Fi is on it
   4  phoneLanHost is something else: nothing done
-  1  The Wi-Fi join or the tether failed (phoneLanHost unchanged)
+  1  The Wi-Fi join or Hotspot On failed (phoneLanHost unchanged)
 
 .EXAMPLE
   .\lan\Select-LoopSegmentsPhoneNetwork.ps1
@@ -55,6 +66,7 @@ param(
     [string] $WifiProfileMatch = '5pmY',
     [string] $WifiProfile = '',
     [int] $ConnectWaitSec = 25,
+    [int] $HotspotInRangeSec = 30,
     [switch] $NoWaitEnter
 )
 
@@ -76,7 +88,7 @@ $TetherPs1 = Join-Path $WindowsDir "usb\Enable-IphoneTetheringViaUsb.ps1"
 $HotspotScreenPs1 = Join-Path $WindowsDir "usb\Open-IphoneHotspotScreen.ps1"
 
 function Invoke-HotspotScreen {
-    # Tether up: show the iPhone's Personal Hotspot screen so the Quest can find the hotspot (iOS stops
+    # PC on the hotspot: show the iPhone's Personal Hotspot screen so the Quest can find the hotspot (iOS stops
     # advertising it soon after Hotspot turns on). Skipped when the Quest is already on adb over it.
     # No Quest wait and no relaunch: the companion's USB launch opens Loop Segments again just after.
     # Soft: never changes the exit code. hotspotScreenOnTetherStart = false turns it off.
@@ -213,30 +225,44 @@ if ($phoneHost -and (Test-InSubnet $phoneHost $WifiApHost 24)) {
 }
 
 if ($phoneHost -and (Test-InSubnet $phoneHost '172.20.10.0' 28)) {
-    Write-Net "phoneLanHost $phoneHost is the iPhone USB tether - turning tethering on..." Cyan
-    if (-not (Test-Path -LiteralPath $TetherPs1)) {
-        Write-Net "Missing $TetherPs1" Red
-        Exit-Net 1
-    }
-    # The tether script saves the tether IP as phoneLanHost; on failure the json is put back.
+    # The iPhone is 172.20.10.1 over Wi-Fi as well as over the USB tether, so phoneLanHost stays as it is.
+    Write-Net "phoneLanHost $phoneHost is the iPhone hotspot - joining its Wi-Fi..." Cyan
     $snapshot = if (Test-Path -LiteralPath $ConfigPath) { [System.IO.File]::ReadAllBytes($ConfigPath) } else { $null }
-    $code = 1
-    $prev = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try {
-        # -GraceSec 0: "Hotspot On" is safe to run when Hotspot is already on, and at start-up the phone
-        # has usually been plugged in long enough that an already-on tether is up (checked first).
-        & (Get-LoopSegmentsPwshExe) -NoProfile -ExecutionPolicy Bypass -File $TetherPs1 -NoWaitEnter -GraceSec 0
-        if ($null -ne $LASTEXITCODE) { $code = [int]$LASTEXITCODE }
-    } catch {
-        Write-Net "Tether: $($_.Exception.Message)" Red
-    } finally {
-        $ErrorActionPreference = $prev
-    }
-    if ($code -eq 0) {
-        Write-Net "Using USB tethering (phoneLanHost $(([string](Get-LoopSegmentsWindowsSettings).phoneLanHost)))." Green
-        Invoke-HotspotScreen
-        Exit-Net 3
+    $nameMatch = 'iPhone'
+    try { $nameMatch = [string](Get-LoopSegmentsWindowsSettings).pcWifiIphoneHotspot } catch {}
+    # The hotspot's SSID is the iPhone's name. Read it before the shortcut: turning Hotspot on drops
+    # the phone off USB for a few seconds. A locked / untrusted phone gives none: name match only.
+    $names = @(Get-LoopSegmentsUsbIphoneNames)
+    if ($names.Count -gt 0) { Write-Net "iPhone on USB: $($names -join ', ')" DarkGray }
+    else { Write-Net "usbmux lists no iPhone (locked / not trusted?) - hotspot profile by name match '$nameMatch'." DarkGray }
+    $log = { param($m, $c) Write-Net $m $(if ($c) { $c } else { 'Gray' }) }
+
+    # Already on it, or Hotspot already on (its SSID in range): no shortcut needed.
+    $r = Connect-LoopSegmentsPcWifiToIphone -DeviceNames $names -NameMatch $nameMatch -InRangeWaitSec 0 -WaitSec $ConnectWaitSec -Log $log
+    if (-not $r.Ip -and @($r.Profiles).Count -gt 0 -and -not $r.InRange) {
+        if (-not (Test-Path -LiteralPath $TetherPs1)) {
+            Write-Net "Missing $TetherPs1" Red
+        } else {
+            Write-Net "Hotspot not in range - turning it on (shortcut 'Hotspot On')..." Cyan
+            $code = 1
+            $prev = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                # -HotspotOnly: the shortcut and Home only; no wait for the USB tether, phoneLanHost untouched.
+                & (Get-LoopSegmentsPwshExe) -NoProfile -ExecutionPolicy Bypass -File $TetherPs1 -NoWaitEnter -HotspotOnly
+                if ($null -ne $LASTEXITCODE) { $code = [int]$LASTEXITCODE }
+            } catch {
+                Write-Net "Hotspot On: $($_.Exception.Message)" Red
+            } finally {
+                $ErrorActionPreference = $prev
+                $global:LASTEXITCODE = 0
+            }
+            if ($code -eq 0) {
+                $r = Connect-LoopSegmentsPcWifiToIphone -DeviceNames $names -NameMatch $nameMatch -InRangeWaitSec $HotspotInRangeSec -WaitSec $ConnectWaitSec -Log $log
+            } else {
+                $r.Message = "the 'Hotspot On' shortcut failed (exit $code)."
+            }
+        }
     }
     if ($null -ne $snapshot) {
         $now = if (Test-Path -LiteralPath $ConfigPath) { [System.IO.File]::ReadAllBytes($ConfigPath) } else { $null }
@@ -245,9 +271,18 @@ if ($phoneHost -and (Test-InSubnet $phoneHost '172.20.10.0' 28)) {
             Write-Net "Restored $ConfigPath to how it was." DarkGray
         }
     }
-    Write-Net "USB tethering failed (exit $code) - continuing with phoneLanHost $phoneHost." Yellow
+    if ($r.Ip) {
+        $how = if ($r.Already) { 'already on it' } else { 'joined' }
+        Write-Net "PC Wi-Fi is on the iPhone hotspot '$($r.Profile)' ($($r.Ip), $how); not using the USB tether (Apple Mobile Device Ethernet)." Green
+        $lan = 'not answering yet'
+        try { if (Test-LoopSegmentsLanHttpLooksLikeApp -HostName $phoneHost -Port $port) { $lan = 'answering' } } catch {}
+        Write-Net "Using the iPhone hotspot. LAN page http://${phoneHost}:$port/ $lan" Green
+        Invoke-HotspotScreen
+        Exit-Net 3
+    }
+    Write-Net "Could not join the iPhone hotspot Wi-Fi: $($r.Message) Continuing with phoneLanHost $phoneHost." Yellow
     Exit-Net 1
 }
 
-Write-Net "phoneLanHost $(if ($phoneHost) { $phoneHost } else { '(empty)' }) is neither the phone LAN Wi-Fi nor the USB tether - using it as it is."
+Write-Net "phoneLanHost $(if ($phoneHost) { $phoneHost } else { '(empty)' }) is neither the phone LAN Wi-Fi nor the iPhone hotspot - using it as it is."
 Exit-Net 4

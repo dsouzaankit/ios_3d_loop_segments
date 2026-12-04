@@ -61,10 +61,14 @@ function Get-DefaultLoopSegmentsWindowsSettings {
         # Companion quit: switch the Quest's Wi-Fi off as the last Quest step (sleeping headset does not
         # drain on Wi-Fi or hop networks). You switch it on in the headset before the next session.
         questWifiOffOnExit      = $true
-        # Companion start on the USB tether: show the iPhone's Personal Hotspot screen (shortcut
+        # Companion start on the iPhone hotspot (phoneLanHost 172.20.10.x): the PC's Wi-Fi joins the
+        # hotspot's saved profile. First the profile named like the USB iPhone (usbmux DeviceName),
+        # else one whose name contains this text. Empty = only the usbmux name.
+        pcWifiIphoneHotspot     = 'iPhone'
+        # Companion start on the iPhone hotspot: show the iPhone's Personal Hotspot screen (shortcut
         # "Hotspot Screen On", usb\Open-IphoneHotspotScreen.ps1) so the Quest can find the hotspot.
         hotspotScreenOnTetherStart = $true
-        # LAN page "Open on Quest" on the USB tether (page URL on 172.20.10.0/28): run the same
+        # LAN page "Open on Quest" on the iPhone hotspot (page URL on 172.20.10.0/28): run the same
         # hotspot-screen script first (shortcut, Quest wait), then open the page.
         hotspotScreenOnQuestOpen = $true
         # deploy.ps1 USB install: Windows Wi-Fi profile to move the PC to while SideStore installs (off the

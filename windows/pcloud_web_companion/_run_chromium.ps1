@@ -29,14 +29,16 @@ param(
     [switch]$SkipGoHome,
     # Do not POST wifi_www_probe.json before Home (default: probe Wi-Fi->www; bounce phone AP on fail).
     [switch]$SkipWifiWwwProbeOnQuit,
-    # Turn iPhone USB tethering off at quit (run the "Hotspot Off" shortcut when tethered). Off by
+    # Turn the iPhone hotspot off at quit (run the "Hotspot Off" shortcut when the PC is on it over
+    # Wi-Fi or the USB tether). Off by
     # default: the phone's own unplug automation turns Hotspot off, and doing it here drops the phone
     # off USB, so a hidden Loop Segments is left on All Shortcuts (locked, Face ID / Trust prompts).
     [switch]$TetherOffOnQuit,
-    # Old name for the default (leave tethering on); kept so existing callers still work.
+    # Old name for the default (leave the hotspot on); kept so existing callers still work.
     [switch]$SkipTetherOffOnQuit,
     # Do not bring up the network the saved phoneLanHost points at, at start-up
-    # (lan\Select-LoopSegmentsPhoneNetwork.ps1: 10.0.100.x -> join 5pmY Wi-Fi, 172.20.10.1 -> USB tethering).
+    # (lan\Select-LoopSegmentsPhoneNetwork.ps1: 10.0.100.x -> join 5pmY Wi-Fi, 172.20.10.1 -> join the
+    # iPhone hotspot's Wi-Fi).
     [switch]$SkipNetworkSelect,
     # Do not force Chromium UI dark mode (default: --force-dark-mode only; no WebContentsForceDark -
     # page auto-darkening can hide media seekbars / controls on pCloud and similar players).
@@ -1136,7 +1138,7 @@ function Invoke-EnsureClashMdnsRoute {
 
 function Invoke-PhoneNetworkSelect {
     # Before lan_config.json is written: bring up the network the saved phoneLanHost points at
-    # (10.0.100.x -> join the 5pmY Wi-Fi; 172.20.10.1 -> iPhone USB tethering; else nothing).
+    # (10.0.100.x -> join the 5pmY Wi-Fi; 172.20.10.1 -> join the iPhone hotspot's Wi-Fi; else nothing).
     # Never changes phoneLanHost; soft: never stops start-up.
     if ($SkipNetworkSelect) {
         Write-Host "[net] Skipping phone network select (-SkipNetworkSelect)"
@@ -1156,7 +1158,7 @@ function Invoke-PhoneNetworkSelect {
         $code = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }
         $choice = switch ($code) {
             0 { 'phone LAN Wi-Fi' }
-            3 { 'USB tethering' }
+            3 { 'iPhone hotspot Wi-Fi' }
             4 { 'phoneLanHost as it is' }
             default { "switch failed (exit $code) - phoneLanHost as it is" }
         }
@@ -2463,19 +2465,23 @@ function Invoke-KeepAliveResetOnFinish {
 }
 
 function Invoke-TetherOffOnFinish {
-    # Soft: if the PC is on iPhone USB tethering, turn Personal Hotspot off via the "Hotspot Off"
-    # shortcut (usb\Enable-IphoneTetheringViaUsb.ps1 -Off). Runs after the Keep Alive reset / Wi-Fi
-    # probe (they may reach :8765 over the tether). Build 467+ opens the shortcut in the running app
+    # Soft: if the PC is on the iPhone hotspot (Wi-Fi on 172.20.10.0/28, or the USB tether), turn
+    # Personal Hotspot off via the "Hotspot Off" shortcut (usb\Enable-IphoneTetheringViaUsb.ps1 -Off).
+    # Windows then moves the PC's Wi-Fi to another saved network by itself. Runs after the Keep Alive
+    # reset / Wi-Fi probe (they may reach :8765 over the hotspot). Build 467+ opens the shortcut in the running app
     # (no restart); older builds restart Loop Segments, which then quits itself (skipped mid-export).
     # Default: leave it on (the phone's unplug automation turns Hotspot off). -TetherOffOnQuit to run it.
     if ($SkipTetherOffOnQuit -or -not $TetherOffOnQuit) {
-        Write-Host "[tether] Leaving USB tethering as it is (Hotspot off on unplug; -TetherOffOnQuit to turn it off at quit)"
+        Write-Host "[tether] Leaving the iPhone hotspot as it is (PC Wi-Fi stays on it; Hotspot off on unplug; -TetherOffOnQuit to turn it off at quit)"
         return
     }
-    $tetherUp = $null -ne (Get-NetAdapter -ErrorAction SilentlyContinue |
-        Where-Object { $_.InterfaceDescription -like 'Apple Mobile Device Ethernet*' -and $_.Status -eq 'Up' })
+    # On the hotspot: the USB tether adapter up, or any PC address on 172.20.10.0/28 (the Wi-Fi).
+    $tetherUp = ($null -ne (Get-NetAdapter -ErrorAction SilentlyContinue |
+            Where-Object { $_.InterfaceDescription -like 'Apple Mobile Device Ethernet*' -and $_.Status -eq 'Up' })) -or
+        (@(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+                Where-Object { [string]$_.IPAddress -match '^172\.20\.10\.(\d{1,3})$' -and [int]$Matches[1] -le 15 }).Count -gt 0)
     if (-not $tetherUp) {
-        Write-Host "[tether] Not on iPhone USB tethering - nothing to turn off"
+        Write-Host "[tether] Not on the iPhone hotspot - nothing to turn off"
         return
     }
     $tetherPs1 = Join-Path $UsbDir "Enable-IphoneTetheringViaUsb.ps1"
