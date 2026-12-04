@@ -120,25 +120,8 @@ function Find-Adb {
 }
 
 function Invoke-Timed([string] $Exe, [string[]] $Arguments, [int] $TimeoutSec) {
-    # Runs a process with a time limit (a dead USB link can hang pymobiledevice3 for good).
-    # Returns { Code; Lines; TimedOut }; Code -1 and the process tree killed on timeout.
-    $psi = [System.Diagnostics.ProcessStartInfo]::new()
-    $psi.FileName = $Exe
-    foreach ($a in $Arguments) { [void]$psi.ArgumentList.Add($a) }
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
-    $psi.RedirectStandardOutput = $true
-    $psi.RedirectStandardError = $true
-    $p = [System.Diagnostics.Process]::Start($psi)
-    $out = $p.StandardOutput.ReadToEndAsync()
-    $err = $p.StandardError.ReadToEndAsync()
-    if (-not $p.WaitForExit($TimeoutSec * 1000)) {
-        try { $p.Kill($true) } catch {}
-        return [pscustomobject]@{ Code = -1; Lines = @(); TimedOut = $true }
-    }
-    $p.WaitForExit()
-    $lines = @((([string]$out.Result) + "`n" + ([string]$err.Result)) -split "`r?`n" | Where-Object { $_ -ne '' })
-    return [pscustomobject]@{ Code = $p.ExitCode; Lines = $lines; TimedOut = $false }
+    # Any program with a time limit (LoopSegmentsShortcutLink.ps1): { Code; Lines; TimedOut }.
+    Invoke-LoopSegmentsUsbPython -Runtime @{ Exe = $Exe; Prefix = @() } -ArgumentList $Arguments -TimeoutSec $TimeoutSec
 }
 
 function Invoke-AdbQuick([string[]] $Arguments, [int] $TimeoutSec = 5) {
@@ -281,7 +264,7 @@ $script:Restarted = $false
 $sc = Invoke-LoopSegmentsShortcutLink -Runtime $rt -Name $ShortcutName -TimeoutSec $LaunchTimeoutSec -Log { param($m, $c) Write-Hs $m $c }
 if ($sc.Code -ne 0) {
     $msg = $sc.Message
-    if ($sc.TimedOut) { $msg += " If 'py -3.12 -m pymobiledevice3 usbmux list' shows [], restart 'Apple Mobile Device Service' (admin), then replug the iPhone." }
+    if ($sc.TimedOut) { $msg += " $StuckUsbHint" }
     if ($sc.Code -eq 4) { $msg += ' Or open Settings > Personal Hotspot on the phone.' }
     Write-Hs $msg $(if ($sc.Code -eq 4) { 'Yellow' } else { 'Red' })
     Exit-Hs $sc.Code

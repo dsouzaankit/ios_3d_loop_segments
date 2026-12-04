@@ -10,6 +10,7 @@
 
 $script:LsShortcutRunningPy = Join-Path $PSScriptRoot 'Open-LinkInRunningLoopSegments.py'
 $script:LsShortcutRelaunchPy = Join-Path $PSScriptRoot 'Open-LinkViaLoopSegments.py'
+$StuckUsbHint = "The USB link to the phone is stuck: if 'py -3.12 -m pymobiledevice3 usbmux list' shows [], restart 'Apple Mobile Device Service' (admin), then replug the iPhone."
 
 function Invoke-LoopSegmentsUsbPython {
     # Runs Python (Get-LoopSegmentsPythonRuntime result) with a time limit: a dead USB link (usbmux

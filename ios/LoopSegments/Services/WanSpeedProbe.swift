@@ -354,7 +354,7 @@ enum WanSpeedProbe {
             )
         } else {
             setStep("reading bookmarks")
-        let bookmarks = await MainActor.run { FolderBookmarkStore.shared.bookmarks() }
+            let bookmarks = await MainActor.run { FolderBookmarkStore.shared.bookmarks() }
             if !bookmarks.isEmpty {
                 var seen = Set<String>()
                 for (index, bookmark) in bookmarks.enumerated() {

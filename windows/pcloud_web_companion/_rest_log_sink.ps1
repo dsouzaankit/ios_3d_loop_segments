@@ -1,10 +1,7 @@
 param(
     [string]$LogFile = $(Join-Path $PSScriptRoot "rest.log"),
     [int]$Port = 18765,
-    [int]$CompanionPid = 0,
-    # Companion session start only (not mid-session revives): empty the hybrid
-    # media_files.txt once, so this session's appends start from a blank list.
-    [switch]$ClearMediaList
+    [int]$CompanionPid = 0
 )
 
 $ErrorActionPreference = "Stop"
@@ -325,13 +322,6 @@ function ConvertTo-PCloudExplorerTarget {
         select = $select
         mapped = $folderFull
     }
-}
-
-function Get-ExplorerHwndForPath {
-    param([string]$FolderPath)
-    $win = Get-ExplorerWindowForPath -FolderPath $FolderPath
-    if ($null -eq $win) { return [IntPtr]::Zero }
-    try { return [IntPtr]$win.HWND } catch { return [IntPtr]::Zero }
 }
 
 # Select (and focus) one item in an open Explorer window without opening another
@@ -885,40 +875,6 @@ function Clear-WebCompanionHybridMediaList {
     }
 }
 
-function Write-LanConfigFiles {
-    param(
-        [Parameter(Mandatory = $true)][string] $HostName,
-        [int] $Port = 8765,
-        [string] $User = 'admin',
-        [string] $Password = '',
-        [bool] $PreferUsb = $false,
-        [string] $ConfigPhoneLanHost = ''
-    )
-    $payload = [ordered]@{
-        phoneLanHost          = $HostName.Trim()
-        lanPort               = $Port
-        webdavUser            = $User
-        webdavPassword        = $Password
-        phoneLanHostSource    = $(if ($PreferUsb) { 'usb' } else { 'config' })
-        preferUsbPhoneLanHost = [bool]$PreferUsb
-        configPhoneLanHost    = $(if ($ConfigPhoneLanHost) { $ConfigPhoneLanHost.Trim() } else { '' })
-    }
-    $json = ($payload | ConvertTo-Json -Depth 3) + "`n"
-    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
-    $targets = @(
-        (Join-Path $PSScriptRoot 'lan_config.json')
-        (Join-Path $env:LOCALAPPDATA 'pcloud_web_companion\extension\lan_config.json')
-    )
-    foreach ($path in $targets) {
-        $dir = Split-Path -Parent $path
-        if (-not [string]::IsNullOrWhiteSpace($dir) -and -not (Test-Path -LiteralPath $dir)) {
-            New-Item -ItemType Directory -Path $dir -Force | Out-Null
-        }
-        [System.IO.File]::WriteAllText($path, $json, $utf8NoBom)
-    }
-    return $payload
-}
-
 # --- Open the phone LAN page in Quest Browser (button on the PC LAN page) ---
 # Runs ..\quest\Watch-LoopSegmentsQuestLanTab.ps1 -Once in a hidden child so adb waits
 # (connect / mDNS, up to ~30 s) never block this single-threaded sink.
@@ -1019,27 +975,6 @@ function Start-QuestOpen {
     $script:QuestOpenStartedAt = Get-Date
     Write-LogLine "$(Get-Date -Format o) QUEST_OPEN_START $url (pid $($script:QuestOpenProc.Id))"
     return (Get-QuestOpenStatus)
-}
-
-function Get-CompanionLoopSegmentsLib {
-    $windowsDir = Split-Path -Parent $PSScriptRoot
-    $lib = Join-Path $windowsDir 'lib\LoopSegments-Windows.ps1'
-    if (-not (Test-Path -LiteralPath $lib)) {
-        throw "Missing $lib"
-    }
-    if (-not (Get-Command Get-LoopSegmentsWindowsSettings -ErrorAction SilentlyContinue)) {
-        . $lib
-    }
-    Initialize-LoopSegmentsWindowsConfig
-}
-
-if ($ClearMediaList) {
-    try {
-        [void](Clear-WebCompanionHybridMediaList -Reason 'session start')
-    } catch {
-        # pCloud Drive can briefly lock the file; the sink must still come up.
-        Write-LogLine "$(Get-Date -Format o) CLEAR_HYBRID_MEDIA_LIST_ERROR $_"
-    }
 }
 
 while ($true) {

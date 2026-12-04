@@ -221,7 +221,7 @@ The extension must reach `http://<phoneLanHost>:8765/`. **Clash TUN** often blac
 
 ### REST sink lifetime
 
-- **Start:** `_run_chromium.ps1` starts it hidden and detached from the companion console (`Start-HiddenPowerShell -BreakAwayFromConsoleJob`), so closing the console window does not stop it. No launch empties the hybrid `media_files.txt` (the sink's `-ClearMediaList` switch is no longer passed at session start).
+- **Start:** `_run_chromium.ps1` starts it hidden and detached from the companion console (`Start-HiddenPowerShell -BreakAwayFromConsoleJob`), so closing the console window does not stop it. No launch empties the hybrid `media_files.txt`: it is kept across sessions (clear it with Ctrl+Shift+L or the popup's Clear button).
 - **Health:** while the companion runs, `Ensure-RestLogSink` checks `GET /health` and starts a new one when it is down (warning `[rest-log] Sink on :18765 is down - restarting`). `Sync-Reload-PCloudWebCompanionDev.ps1` restarts it during development.
 - **Stop:** only the companion's normal finish stops it (`Stop-CompanionRestLogSink`, every `_rest_log_sink.ps1` process). The sink does **not** exit when the companion process is gone (`-CompanionPid` is used for console focus only), so a companion that dies without finishing (killed, crashed, PC session ended mid-run) leaves it running on `:18765`. Harmless: the next companion start reuses it when `/health` answers, or replaces it. To clear it by hand, end the `pwsh` process running `_rest_log_sink.ps1`.
 

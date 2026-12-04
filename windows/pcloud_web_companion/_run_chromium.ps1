@@ -665,18 +665,17 @@ function Start-RestLogSink {
         Initialize-CompanionRestLogArchive -RestLogPath $logFile -CompanionRoot $ScriptDir
     }
     Write-Host "[rest-log] Starting sink -> $logFile"
-    $sinkArgs = @(
-        "-ExecutionPolicy", "Bypass",
-        "-File", $sinkScript,
-        "-LogFile", $logFile,
-        "-Port", "18765",
-        "-CompanionPid", "$PID"
-    )
-    # The hybrid media_files.txt is kept across sessions (no -ClearMediaList at start);
-    # clear it by hand with Ctrl+Shift+L or the popup's Clear button.
+    # The hybrid media_files.txt is kept across sessions; clear it by hand with Ctrl+Shift+L
+    # or the popup's Clear button.
     # Break away from the console job - otherwise the sink can vanish mid-session while
     # the companion console stays up, and every Open pCloud Drive folder click fails hard.
-    [void](Start-HiddenPowerShell -BreakAwayFromConsoleJob -ArgumentList $sinkArgs)
+    [void](Start-HiddenPowerShell -BreakAwayFromConsoleJob -ArgumentList @(
+            "-ExecutionPolicy", "Bypass",
+            "-File", $sinkScript,
+            "-LogFile", $logFile,
+            "-Port", "18765",
+            "-CompanionPid", "$PID"
+        ))
 
     # Child powershell cold-start + sink's own "kill previous" sleep. Clash TUN can break
     # WinHTTP to 127.0.0.1 - probe with raw TCP HTTP, not HttpWebRequest.

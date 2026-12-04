@@ -17,8 +17,8 @@
   (usb\LoopSegmentsShortcutLink.ps1). Build 467+: Loop Segments is brought to the front without a
   restart and the running app opens the link (POST /open_url.json over the USB cable), so a running
   export carries on. Older builds: Loop Segments is relaunched with -openURL (it quits itself after),
-  which kills a running export, so that fallback is skipped while one runs (exit 4). With Hotspot on, iOS adds the USB network interface and
-  Windows brings up "Apple Mobile Device Ethernet" (172.20.10.x). The script waits for
+  which kills a running export, so that fallback is skipped while one runs (exit 4).
+  With Hotspot on, iOS adds the USB network interface and Windows brings up "Apple Mobile Device Ethernet" (172.20.10.x). The script waits for
   that adapter to get an IPv4, then sends the phone back to the Home Screen.
 
   A shortcut is only run when it is needed: to turn on, only when no tether is up after
@@ -245,30 +245,6 @@ function Get-UsbIphoneSerials {
         Sort-Object -Unique)
 }
 
-function Invoke-PythonTimed([string[]] $ArgumentList, [int] $TimeoutSec = $LaunchTimeoutSec) {
-    # Like Invoke-LoopSegmentsPythonRuntime, with a time limit: a dead USB link (usbmux list = [])
-    # can hang pymobiledevice3 for good. Returns { ExitCode; Lines; TimedOut }; ExitCode -1 on timeout.
-    $psi = [System.Diagnostics.ProcessStartInfo]::new()
-    $psi.FileName = $script:rt.Exe
-    foreach ($a in (@(@($script:rt.Prefix) | Where-Object { $_ }) + $ArgumentList)) { [void]$psi.ArgumentList.Add([string]$a) }
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
-    $psi.RedirectStandardOutput = $true
-    $psi.RedirectStandardError = $true
-    $p = [System.Diagnostics.Process]::Start($psi)
-    $out = $p.StandardOutput.ReadToEndAsync()
-    $err = $p.StandardError.ReadToEndAsync()
-    if (-not $p.WaitForExit([Math]::Max(1, $TimeoutSec) * 1000)) {
-        try { $p.Kill($true) } catch {}
-        return [pscustomobject]@{ ExitCode = -1; Lines = @("TIMEOUT after ${TimeoutSec}s"); TimedOut = $true }
-    }
-    $p.WaitForExit()
-    $lines = @((([string]$out.Result) + "`n" + ([string]$err.Result)) -split "`r?`n" | Where-Object { $_ -ne '' })
-    return [pscustomobject]@{ ExitCode = $p.ExitCode; Lines = $lines; TimedOut = $false }
-}
-
-$StuckUsbHint = "The USB link to the phone is stuck: if 'py -3.12 -m pymobiledevice3 usbmux list' shows [], restart 'Apple Mobile Device Service' (admin), then replug the iPhone."
-
 function Wait-UsbIphoneBack {
     # Turning Hotspot on/off drops the iPhone off USB for a few seconds (usbmux re-enumerates it).
     # Returns $true once usbmuxd lists a USB iPhone again, $false after -UsbBackSec.
@@ -308,8 +284,8 @@ function Invoke-GoHome {
             return
         }
         $tries++
-        $r = Invoke-PythonTimed @('-c', $code)
-        if ($r.ExitCode -eq 0) {
+        $r = Invoke-LoopSegmentsUsbPython -Runtime $script:rt -ArgumentList @('-c', $code) -TimeoutSec $LaunchTimeoutSec
+        if ($r.Code -eq 0) {
             if ($tries -gt 1) { Write-Tether "Home Screen step OK (try $tries)." DarkGray }
             return
         }
@@ -323,7 +299,7 @@ function Invoke-GoHome {
 
 function Get-UsbIphone {
     # First USB iPhone per usbmuxd, or $null.
-    $list = Invoke-PythonTimed @('-m', 'pymobiledevice3', 'usbmux', 'list')
+    $list = Invoke-LoopSegmentsUsbPython -Runtime $script:rt -ArgumentList @('-m', 'pymobiledevice3', 'usbmux', 'list') -TimeoutSec $LaunchTimeoutSec
     if ($list.TimedOut) { Write-Tether "usbmux list did not answer within ${LaunchTimeoutSec}s. $StuckUsbHint" Red }
     $devices = @()
     try { $devices = @(($list.Lines -join "`n") | ConvertFrom-Json) } catch { $devices = @() }
