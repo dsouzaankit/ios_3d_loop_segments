@@ -2187,6 +2187,60 @@
     });
   })();
 
+  // On the 2D page (not in VR / AR): pinch twice = Enter AR, three times = Enter VR. A hand pinch
+  // is a click there; the page gets no hand joints outside a session, and a session can only start
+  // from a click, so this counts clicks on the page itself. Each click still reaches the pages'
+  // own handler (play / pause): the count is only known once no pinch follows within
+  // __xrMultiPinchMs (450 ms), and a session may start up to ~5 s after the click. After an odd
+  // count the play state is flipped back with one more click on the page.
+  // Not on page controls (buttons, inputs, the picker overlay, transport bar, archive list), in
+  // fullscreen, or with window.__xrMultiPinch = false. Logged as multi-pinch {n}.
+  (function multiPinchEnter() {
+    var skip = "#xr-transport, #xr-reopen, #overlay, #xr-archive-float, #xr-archive-dd,"
+      + " .a-enter-vr, .a-enter-ar, .a-dialog, .a-modal, button, input, select, textarea, a, label,"
+      + " [role=button], [contenteditable]";
+    var count = 0;
+    var timer = 0;
+    var replaying = false;
+    function scene() { return document.querySelector("a-scene"); }
+    function presenting(s) {
+      try { return !!(s && s.renderer && s.renderer.xr && s.renderer.xr.isPresenting); } catch (e) { return false; }
+    }
+    function finish() {
+      timer = 0;
+      var n = count;
+      count = 0;
+      if (n < 2) return;
+      var s = scene();
+      if (!s || presenting(s)) return;
+      var ar = n === 2;
+      try { xrLog("multi-pinch", { n: n, enter: ar ? "ar" : "vr" }); } catch (eL) {}
+      try {
+        var p = ar ? (s.enterAR ? s.enterAR() : s.enterVR(true)) : s.enterVR();
+        if (p && p.catch) p.catch(function (err) { try { xrLog("multi-pinch-failed", { error: String(err) }); } catch (eF) {} });
+      } catch (eEnter) {
+        try { xrLog("multi-pinch-failed", { error: String(eEnter) }); } catch (eF2) {}
+      }
+      // Odd count: the pages toggled play / pause once too often. One more page click puts it back.
+      if (n % 2 === 1 && document.body) {
+        replaying = true;
+        try { document.body.click(); } catch (eC) {}
+        replaying = false;
+      }
+    }
+    document.addEventListener("click", function (e) {
+      if (replaying || window.__xrMultiPinch === false || !e.isTrusted) return;
+      var t = e.target;
+      if (t && t.closest && t.closest(skip)) { count = 0; return; }
+      if (document.fullscreenElement) return;
+      if (presenting(scene())) { count = 0; return; }
+      count += 1;
+      if (timer) clearTimeout(timer);
+      var ms = Number(window.__xrMultiPinchMs) > 0 ? Number(window.__xrMultiPinchMs) : 450;
+      timer = setTimeout(finish, ms);
+    }, true);
+  })();
+
   function attachHandGestures() {
     if (window.__xrHandGestures === false) return;
     var scene = document.querySelector("a-scene");
