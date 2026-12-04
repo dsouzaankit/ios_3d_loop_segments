@@ -1938,19 +1938,16 @@
    * - Requests the optional WebXR "hand-tracking" feature. With it Quest exposes the hands as
    *   tracked-pointer input sources, and a thumb-index pinch fires the session "select" event the
    *   pages already map to play/pause (the same path as the controller trigger).
-   * - Fist held on either hand (window.__xrHandExitHoldMs, default 1000 ms) ends the immersive
-   *   session: Quest Browser's 2D window comes back. A ring in front of the eyes fills while held.
-   *   Other Quest apps: Quest's own system gesture (look at the palm, pinch) opens the universal
-   *   menu, and it works inside WebXR too.
-   * - Both fists held (same hold time) switch these gestures off / on (window.__xrHandGesturesOff):
-   *   the ring fills cyan, then flashes red (off) or green (on). While off, hand pinches are dropped
-   *   before the pages' select handlers and a fist does not exit; controllers are unaffected. Quest's
-   *   own hand tracking (pointing, the system gesture) stays on: a page cannot turn that off.
+   * - Thumbs down held on either hand (window.__xrHandExitHoldMs, default 1000 ms) ends the
+   *   immersive session: Quest Browser's 2D window comes back. A ring in front of the eyes fills
+   *   while held. Other Quest apps: Quest's own system gesture (look at the palm, pinch) opens the
+   *   universal menu, and it works inside WebXR too.
    * - Both thumbs up held (same hold time) switch pinch-only on / off (window.__xrHandPinchOnly):
-   *   pinches keep playing / pausing but a fist no longer exits. The ring fills amber, then flashes
-   *   amber (pinch-only) or green (all gestures). From gestures off it turns pinches back on,
-   *   pinch-only. A thumbs-up (four fingers curled, thumb pointing up, tip well above the index
-   *   knuckle) is never a fist; any other curled hand is.
+   *   pinches keep playing / pausing but a thumbs down no longer exits. The ring fills amber, then
+   *   flashes amber (pinch-only) or green (all gestures).
+   * Thumbs up / down = four fingers curled, the thumb pointing up / down with its tip well above /
+   * below the index knuckle. A fist (thumb across the fingers) does nothing: a fist exit and a
+   * both-fists gestures-off toggle were dropped 2026-12-04.
    * Auto-attached to <a-scene>; window.__xrHandGestures = false before load turns it off.
    */
   AFRAME.registerComponent("xr-hand-gestures", {
@@ -1963,7 +1960,7 @@
           sceneEl.setAttribute("webxr", wx);
         }
       } catch (eFeat) {}
-      this._fist = { left: 0, right: 0 };
+      this._down = { left: 0, right: 0 };
       this._exitFired = false;
       this._ring = null;
       this._onEnter = this.reset.bind(this);
@@ -1977,20 +1974,19 @@
       this.reset();
     },
     reset: function () {
-      this._fist.left = 0;
-      this._fist.right = 0;
-      this._both = 0;
+      this._down.left = 0;
+      this._down.right = 0;
       this._thumbs = 0;
       this._waitOpen = false;
       this._flashUntil = 0;
       this._exitFired = false;
-      // No fist counts until the hand that pinched Enter AR has settled.
+      // No gesture counts until the hand that pinched Enter AR has settled.
       this._armAt = performance.now() + 1500;
       this.showProgress(0);
     },
-    // "fist", "thumbs" (thumbs up) or "": the four fingertips near the wrist compared with the
-    // hand's own size (wrist → middle-finger knuckle), so it works for small and large hands; the
-    // thumb tells them apart (pointing up, tip well above the index knuckle = thumbs up).
+    // "up" (thumbs up), "down" (thumbs down) or "": the four fingertips near the wrist compared
+    // with the hand's own size (wrist → middle-finger knuckle), so it works for small and large
+    // hands; the thumb's direction and its tip's height against the index knuckle tell them apart.
     handPose: function (frame, refSpace, hand) {
       function pos(name) {
         var joint = hand.get ? hand.get(name) : null;
@@ -2004,37 +2000,53 @@
       }
       var wrist = pos("wrist");
       var knuckle = pos("middle-finger-phalanx-proximal");
-      if (!wrist || !knuckle) return false;
+      if (!wrist || !knuckle) return "";
       var size = dist(wrist, knuckle);
       // Untracked hands report every joint at one point (size 0).
-      if (size < 0.05 || size > 0.16) return false;
-      // A pinch is never a fist. Pinching Enter AR with the other fingers curled
-      // measured 1.31 (and thumb-index 8 mm); real fists keep the thumb 22-55 mm away.
+      if (size < 0.05 || size > 0.16) return "";
+      // A pinch is never a thumbs up / down. Pinching Enter AR with the other fingers curled
+      // measured 1.31 (and thumb-index 8 mm).
       var thumb = pos("thumb-tip");
       var indexTip = pos("index-finger-tip");
-      if (!thumb || !indexTip || dist(thumb, indexTip) < 0.015) return false;
+      if (!thumb || !indexTip || dist(thumb, indexTip) < 0.015) return "";
       // Fingertip-to-wrist / hand size, measured on a Quest 3 (2026-11-26): fist 0.85-1.07,
       // relaxed or open 1.5-2.0, pinch with the other fingers out ≈ 1.7 for those fingers.
-      var limit = Number(window.__xrHandFistRatio) > 0 ? Number(window.__xrHandFistRatio) : 1.15;
+      // 1.25, not 1.15: a right-hand thumbs down kept the little finger at 1.15-1.21, and the
+      // hold kept restarting (2026-12-04). The thumb reach below keeps fists out either way.
+      var limit = Number(window.__xrHandCurlRatio) > 0 ? Number(window.__xrHandCurlRatio) : 1.25;
       var tips = ["index-finger-tip", "middle-finger-tip", "ring-finger-tip", "pinky-finger-tip"];
       for (var i = 0; i < tips.length; i++) {
         var tip = pos(tips[i]);
         if (!tip || dist(tip, wrist) > size * limit) return "";
       }
-      // Thumbs up = the thumb tip well above the index knuckle and the thumb pointing up.
-      // Everything else curled is a fist: a fist lays the thumb across the fingers (sideways),
-      // and build 464 treated a sideways thumb as neither, so a single fist stopped exiting.
-      // Height = (thumb tip y - index knuckle y) / hand size; not yet measured on a Quest:
-      // window.__xrHandThumbRatio tunes it; hand-exit and hand-pinch-only log it as thumb.
+      // The thumb must stick out: its tip far from the middle finger's middle joint. A fist lays
+      // it against the fingers, and with the palm turned down it points down too, so direction and
+      // height alone took two fists for a thumbs down (2026-12-04). Tip to
+      // middle-finger-phalanx-intermediate / hand size, measured on a Quest 3 (2026-12-04): fists
+      // 0.33-0.49 (palms down or facing), thumbs down 0.65-0.79, thumbs up 0.97-0.99.
+      // window.__xrHandThumbReach tunes it (0.6).
+      var midJoint = pos("middle-finger-phalanx-intermediate");
       var indexKnuckle = pos("index-finger-phalanx-proximal");
       var thumbBase = pos("thumb-phalanx-proximal");
-      if (!indexKnuckle || !thumbBase) return "fist";
+      if (!midJoint || !indexKnuckle || !thumbBase) return "";
+      var reach = dist(thumb, midJoint) / size;
+      this._lastReach = Math.round(reach * 100) / 100;
+      var reachLimit = Number(window.__xrHandThumbReach) > 0 ? Number(window.__xrHandThumbReach) : 0.6;
+      if (reach < reachLimit) return "";
+      // Height = (thumb tip y - index knuckle y) / hand size, + above / - below; the thumb's
+      // direction (proximal joint → tip) must point the same way. Same session: thumbs down
+      // -0.57 to -0.64 (direction -0.55 to -0.78), thumbs up +0.65 (direction +0.75).
+      // window.__xrHandThumbRatio tunes the height (0.3); hand-exit and hand-pinch-only log it
+      // as thumb, and the reach as reach.
       var height = (thumb.y - indexKnuckle.y) / size;
       this._lastThumb = Math.round(height * 100) / 100;
-      var thumbLimit = Number(window.__xrHandThumbRatio) > 0 ? Number(window.__xrHandThumbRatio) : 0.35;
+      var thumbLimit = Number(window.__xrHandThumbRatio) > 0 ? Number(window.__xrHandThumbRatio) : 0.3;
       var len = dist(thumb, thumbBase);
-      var up = len > 0.01 && (thumb.y - thumbBase.y) / len > 0.6;
-      return up && height >= thumbLimit ? "thumbs" : "fist";
+      if (!(len > 0.01)) return "";
+      var dirY = (thumb.y - thumbBase.y) / len;
+      if (dirY > 0.5 && height >= thumbLimit) return "up";
+      if (dirY < -0.5 && height <= -thumbLimit) return "down";
+      return "";
     },
     showProgress: function (p, color) {
       var cam = this.el.camera;
@@ -2079,11 +2091,11 @@
       var holdMs = Number(window.__xrHandExitHoldMs) > 0 ? Number(window.__xrHandExitHoldMs) : 1000;
       var now = performance.now();
       if (this._armAt && now < this._armAt) {
-        this._fist.left = 0;
-        this._fist.right = 0;
+        this._down.left = 0;
+        this._down.right = 0;
         return;
       }
-      var seen = { left: false, right: false };
+      var down = { left: false, right: false };
       var thumbs = { left: false, right: false };
       var best = 0;
       var sources = session.inputSources || [];
@@ -2092,29 +2104,27 @@
         if (!src || !src.hand || (src.handedness !== "left" && src.handedness !== "right")) continue;
         var pose = "";
         try { pose = this.handPose(frame, refSpace, src.hand); } catch (eJ) {}
-        var fist = pose === "fist";
-        seen[src.handedness] = fist;
-        thumbs[src.handedness] = pose === "thumbs";
-        if (!fist) continue;
-        if (!this._fist[src.handedness]) this._fist[src.handedness] = now;
-        best = Math.max(best, (now - this._fist[src.handedness]) / holdMs);
+        down[src.handedness] = pose === "down";
+        thumbs[src.handedness] = pose === "up";
+        if (pose !== "down") continue;
+        if (!this._down[src.handedness]) this._down[src.handedness] = now;
+        best = Math.max(best, (now - this._down[src.handedness]) / holdMs);
       }
-      if (!seen.left) this._fist.left = 0;
-      if (!seen.right) this._fist.right = 0;
+      if (!down.left) this._down.left = 0;
+      if (!down.right) this._down.right = 0;
       if (this._exitFired) return;
-      // Green / red flash after a toggle, then the ring hides.
+      // Amber / green flash after a toggle, then the ring hides.
       if (this._flashUntil) {
         if (now < this._flashUntil) return;
         this._flashUntil = 0;
         this.showProgress(0);
       }
-      // After a toggle, nothing counts until both hands open (else the hand that opens
-      // second would start the exit).
+      // After a toggle, nothing counts until both thumbs are down from the thumbs up.
       if (this._waitOpen) {
-        if (seen.left || seen.right || thumbs.left || thumbs.right) return;
+        if (down.left || down.right || thumbs.left || thumbs.right) return;
         this._waitOpen = false;
       }
-      // Both thumbs up = pinch-only on / off (pinches play / pause, a fist does not exit).
+      // Both thumbs up = pinch-only on / off (pinches play / pause, a thumbs down does not exit).
       if (thumbs.left && thumbs.right) {
         if (!this._thumbs) this._thumbs = now;
         var pThumbs = (now - this._thumbs) / holdMs;
@@ -2124,36 +2134,14 @@
         }
         this._thumbs = 0;
         this._waitOpen = true;
-        if (window.__xrHandGesturesOff) {
-          window.__xrHandGesturesOff = false;
-          window.__xrHandPinchOnly = true;
-        } else {
-          window.__xrHandPinchOnly = !window.__xrHandPinchOnly;
-        }
+        window.__xrHandPinchOnly = !window.__xrHandPinchOnly;
         this._flashUntil = now + 700;
         this.showProgress(1, window.__xrHandPinchOnly ? 0xffb000 : 0x40ff60);
-        try { xrLog("hand-pinch-only", { on: !!window.__xrHandPinchOnly, thumb: this._lastThumb }); } catch (eP) {}
+        try { xrLog("hand-pinch-only", { on: !!window.__xrHandPinchOnly, thumb: this._lastThumb, reach: this._lastReach }); } catch (eP) {}
         return;
       }
       this._thumbs = 0;
-      // Both fists = hand gestures off / on. The second fist takes over the first one's exit timer.
-      if (seen.left && seen.right) {
-        if (!this._both) this._both = now;
-        var pBoth = (now - this._both) / holdMs;
-        if (pBoth < 1) {
-          this.showProgress(pBoth, 0x40c8ff);
-          return;
-        }
-        this._both = 0;
-        this._waitOpen = true;
-        window.__xrHandGesturesOff = !window.__xrHandGesturesOff;
-        this._flashUntil = now + 700;
-        this.showProgress(1, window.__xrHandGesturesOff ? 0xff4040 : 0x40ff60);
-        try { xrLog("hand-gestures", { off: !!window.__xrHandGesturesOff }); } catch (eT) {}
-        return;
-      }
-      this._both = 0;
-      if (window.__xrHandGesturesOff || window.__xrHandPinchOnly) {
+      if (window.__xrHandPinchOnly) {
         this.showProgress(0);
         return;
       }
@@ -2161,7 +2149,7 @@
       if (best >= 1) {
         this._exitFired = true;
         this.showProgress(0);
-        try { xrLog("hand-exit", { ar: !!(sceneEl.is && sceneEl.is("ar-mode")), thumb: this._lastThumb }); } catch (eL) {}
+        try { xrLog("hand-exit", { ar: !!(sceneEl.is && sceneEl.is("ar-mode")), thumb: this._lastThumb, reach: this._lastReach }); } catch (eL) {}
         try {
           if (sceneEl.exitVR) sceneEl.exitVR();
           else session.end();
@@ -2197,40 +2185,6 @@
         return orig.call(xr, mode, opts);
       };
     });
-  })();
-
-  // While hand gestures are off (both fists), hand pinches never reach the pages' select
-  // handlers (play / pause). Controller triggers still do. Pages add their listeners with
-  // addEventListener, so wrap it once on XRSession; removeEventListener gets the same wrapper.
-  (function filterHandSelectWhileOff() {
-    var XRS = window.XRSession;
-    if (!XRS || !XRS.prototype || XRS.prototype.__xrHandFilter || typeof WeakMap !== "function") return;
-    var add = XRS.prototype.addEventListener;
-    var rem = XRS.prototype.removeEventListener;
-    if (!add || !rem) return;
-    var wrapped = new WeakMap();
-    var types = { select: 1, selectstart: 1, selectend: 1 };
-    XRS.prototype.__xrHandFilter = true;
-    XRS.prototype.addEventListener = function (type, fn, opts) {
-      if (types[type] && typeof fn === "function") {
-        var w = wrapped.get(fn);
-        if (!w) {
-          w = function (ev) {
-            if (window.__xrHandGesturesOff && ev && ev.inputSource && ev.inputSource.hand) return;
-            return fn.apply(this, arguments);
-          };
-          wrapped.set(fn, w);
-        }
-        return add.call(this, type, w, opts);
-      }
-      return add.apply(this, arguments);
-    };
-    XRS.prototype.removeEventListener = function (type, fn, opts) {
-      if (types[type] && typeof fn === "function" && wrapped.has(fn)) {
-        return rem.call(this, type, wrapped.get(fn), opts);
-      }
-      return rem.apply(this, arguments);
-    };
   })();
 
   function attachHandGestures() {
