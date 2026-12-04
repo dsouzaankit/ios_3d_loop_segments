@@ -211,6 +211,14 @@ pymobiledevice3 has no Personal Hotspot switch, and over USB the PC can bring an
 
 The app only opens `shortcuts://run-shortcut` links whose shortcut name starts with `Hotspot` this way: custom names (`-ShortcutName`) must start with `Hotspot` too.
 
+**Why not a built-in iOS app instead of Loop Segments.** Over USB the PC can only start an app (DVT launch, with launch arguments); it cannot make iOS open a URL. Loop Segments is the piece that turns that into a link: it reads `-openURL <link>` at launch, and build 467+ also takes the link from the PC over `POST /open_url.json`. Shortcuts, Safari and the other built-in apps ignore launch arguments and have no such route, so none of them can be told to run a shortcut. What does work without Loop Segments, if it is ever needed:
+
+| Way | How | Catch |
+|---|---|---|
+| "App is Opened" automation | iPhone Shortcuts > Automation > App: an app you never use (Tips, Measure) > Is Opened > Run Immediately > Set Personal Hotspot On (+ Open URLs `prefs:root=INTERNET_TETHERING` for the screen). The PC then starts that app over USB (`launch('com.apple.tips')`) | Fires whenever you open that app yourself too; one trigger app per shortcut (On, Screen On, Off); the phone must still be unlocked. Not wired into these scripts |
+| "Charger is Connected" automation | Automation > Charger > Is Connected > Run Immediately > Set Personal Hotspot On | No PC step at all, but it also fires on any wall charger, and the PC does not decide when |
+| Leave Personal Hotspot on | "Allow Others to Join" stays on; iOS brings the USB tether up by itself on plug-in | The companion's quit runs `Hotspot Off`, and the Wi-Fi name still stops being advertised with no client joined (the Hotspot screen is still needed for the Quest) |
+
 **Once, on the iPhone: create the `Hotspot On` and `Hotspot Off` shortcuts**
 
 1. Open **Shortcuts** > **Shortcuts** tab > **+** (new shortcut).
