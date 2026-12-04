@@ -260,7 +260,7 @@ Other names: pass `-ShortcutName` / `-OffShortcutName`. A `Hotspot On` shortcut 
 
 Loop Segments cannot open the `prefs:` link itself (iOS does not let apps open Settings pages), so it goes through Shortcuts.
 
-**Hotspot off on unplug (recommended).** Shortcuts > **Automation** > **+** > **Charger** > **Is Disconnected** > **Run Immediately** > action **Run Shortcut** `Hotspot Off` (or **Set Personal Hotspot** Off directly). This turns Hotspot off when the USB cable comes out; the PC's Wi-Fi then drops off the hotspot and Windows joins another saved network by itself. The companion leaves Hotspot on at quit by default and relies on this (below).
+**Hotspot off on unplug (recommended).** Shortcuts > **Automation** > **+** > **Charger** > **Is Disconnected** > **Run Immediately**, and turn off **Notify When Run** so no "Running your automation" banner shows > action **Run Shortcut** `Hotspot Off` (or **Set Personal Hotspot** Off directly). This turns Hotspot off when the USB cable comes out; the PC's Wi-Fi then drops off the hotspot and Windows joins another saved network by itself. The companion leaves Hotspot on at quit by default and relies on this (below).
 
 `usb\Enable-IphoneTetheringViaUsb.ps1` runs the shortcuts. Its plain run (and `-Watch`) still waits for the USB tether, for a PC that uses it by hand (shortcut `Hotspot Screen On`); the companion uses only `-Off`.
 
