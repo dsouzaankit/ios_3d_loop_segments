@@ -8,7 +8,8 @@
   With no Wi-Fi client joined, iOS stops advertising the hotspot's Wi-Fi name a short while after
   Hotspot turns on, even while this PC is tethered over USB: the Quest's Wi-Fi scan then does not
   list it. While Settings > Personal Hotspot is on screen, iOS advertises it again (the USB tether
-  is not touched).
+  is not touched). A joined Wi-Fi client keeps it advertised too, so with this PC's Wi-Fi on the
+  hotspot (the companion start joins it) the screen is not needed.
 
   Over USB the PC cannot open a Settings page, so this runs the iPhone shortcut -ShortcutName
   ("Hotspot Screen On": "Set Personal Hotspot" Turn On, then "Open URLs" prefs:root=INTERNET_TETHERING) through Loop Segments
@@ -19,7 +20,9 @@
   export, so that fallback is skipped while one runs (exit 4).
 
   Steps:
-   1. Quest already on adb over the hotspot (172.20.10.x): nothing to do (-Force runs anyway).
+   1. Quest already on adb over the hotspot (172.20.10.x), or this PC's Wi-Fi on the hotspot
+      (172.20.10.0/28; a joined client keeps it advertised): nothing to do (-Force runs anyway).
+      The USB tether does not count: it does not keep the Wi-Fi name advertised.
    2. Run the shortcut (phone must be unlocked).
    3. Wait up to -QuestWaitSec for the Quest to show on adb over the hotspot: adb devices, adb connect
       to its last address (%TEMP%\loopsegments-quest-last-adb.txt), then adb connect to every hotspot
@@ -44,7 +47,7 @@
   Do not relaunch Loop Segments afterwards.
 
 .PARAMETER Force
-  Run the shortcut even when the Quest is already on adb over the hotspot.
+  Run the shortcut even when the Quest is already on adb over the hotspot, or this PC's Wi-Fi is on it.
 
 .PARAMETER NoWaitEnter
   Never wait for Enter before closing.
@@ -53,12 +56,13 @@
   Leave the Personal Hotspot screen open after the Quest joins (default: go to the Home Screen).
 
 .EXITCODES
-  0  Quest on the hotspot (already, or joined within -QuestWaitSec), or the screen opened with no wait
+  0  Quest on the hotspot (already, or joined within -QuestWaitSec), this PC's Wi-Fi already on it
+     (screen not needed), or the screen opened with no wait
   1  The shortcut could not be run
   2  No iPhone on USB
   1  Also: the shortcut launch hung past -LaunchTimeoutSec (stuck USB link) and was stopped
   3  Screen opened, but the Quest was not seen on adb over the hotspot within -QuestWaitSec
-  5  Screen opened, but the Quest stayed on adb over another network (e.g. a saved Wi-Fi): it does not
+  5  Screen opened (or not needed: PC Wi-Fi on the hotspot), but the Quest stayed on adb over another network (e.g. a saved Wi-Fi): it does not
      move to the hotspot by itself, so pick the iPhone in the headset's Wi-Fi list
   4  Skipped: Loop Segments older than build 467 and an export is running (status.json manualRefresh);
      the fallback relaunch would kill it
@@ -89,6 +93,7 @@ $LibDir = Join-Path (Split-Path -Parent $PSScriptRoot) "lib"
 Ensure-LoopSegmentsPwshHost -ScriptPath $PSCommandPath -BoundParameters $PSBoundParameters
 . (Join-Path $LibDir "Get-LoopSegmentsPython.ps1")
 . (Join-Path $LibDir "LoopSegments-Windows.ps1")
+. (Join-Path $LibDir "Get-LoopSegmentsWifi.ps1")
 
 . (Join-Path $PSScriptRoot 'LoopSegmentsShortcutLink.ps1')
 $LaunchPs1 = Join-Path $PSScriptRoot 'Launch-LoopSegmentsViaUsb.ps1'
@@ -249,6 +254,18 @@ $quest = Get-QuestOnHotspot
 if ($quest -and -not $Force) {
     Write-Hs "Quest already on the hotspot ($quest) - Hotspot screen not needed." Green
     Exit-Hs 0
+}
+if (-not $Force) {
+    # This PC's Wi-Fi on the hotspot: a joined client keeps iOS advertising it, so the Quest can find
+    # it without the Settings screen. (The USB tether does not do that, so it does not count.)
+    $pcHs = $null
+    try { $pcHs = Get-LoopSegmentsPcIphoneHotspotState } catch {}
+    if ($pcHs -and $pcHs.WifiIp) {
+        Write-Hs "PC Wi-Fi is on the iPhone hotspot '$($pcHs.WifiProfile)' ($($pcHs.WifiIp)) - it stays advertised, Hotspot screen not needed." Green
+        # A Quest on another network does not move by itself: name it (exit 5, as after the screen).
+        if ($elsewhere) { Write-QuestElsewhere $elsewhere; Exit-Hs 5 }
+        Exit-Hs 0
+    }
 }
 if ($elsewhere) { Write-QuestElsewhere $elsewhere }
 
