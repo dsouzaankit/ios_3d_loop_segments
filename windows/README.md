@@ -235,6 +235,8 @@ The app only opens `shortcuts://run-shortcut` links whose shortcut name starts w
 6. Run each once by hand, and allow anything iOS asks for, so the USB runs don't stop on a prompt.
 7. Make sure **Settings > Personal Hotspot** works on your carrier plan.
 
+**Or import `Hotspot Screen On`** instead of steps 1–4: signed export and iCloud link in [env_setup/ios_3d_loop_segments](../../env_setup/ios_3d_loop_segments/README.md) (keep the name; still do steps 5–7). Re-exports go there too.
+
 Other names: pass `-ShortcutName` / `-OffShortcutName`. A `Hotspot On` shortcut (Set Personal Hotspot On, no screen) from an older setup is no longer run by anything: delete it if you like.
 
 **Why `Hotspot Screen On` opens the screen: so a Wi-Fi client (the PC, the Quest) can find the hotspot.** With no Wi-Fi client joined, iOS stops advertising the hotspot's Wi-Fi name a short while after Hotspot turns on, so the Quest's Wi-Fi scan (and the PC's) does not list it. The Personal Hotspot screen in Settings makes iOS advertise it again; once a client (the PC's Wi-Fi, the Quest) has joined, it stays advertised. Turning Hotspot on first means it also works when Hotspot is off, so it is the one shortcut that turns Hotspot on: the companion start, the playlist workflows, **Open on Quest** and the plain tether run all use it. `Hotspot Off` stays (`-Off`, companion quit). Then, when the Quest cannot find the hotspot (phone unlocked; switch the Quest's Wi-Fi on while it waits):
