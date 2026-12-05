@@ -30,9 +30,9 @@ param(
     # Do not POST wifi_www_probe.json before Home (default: probe Wi-Fi->www; bounce phone AP on fail).
     [switch]$SkipWifiWwwProbeOnQuit,
     # Turn the iPhone hotspot off at quit (run the "Hotspot Off" shortcut when the PC is on it over
-    # Wi-Fi or the USB tether). Off by
-    # default: the phone's own unplug automation turns Hotspot off, and doing it here drops the phone
-    # off USB, so a hidden Loop Segments is left on All Shortcuts (locked, Face ID / Trust prompts).
+    # Wi-Fi or the USB tether). Off by default: the phone's own unplug automation turns Hotspot off,
+    # and doing it here drops the phone off USB, so a hidden Loop Segments is left on All Shortcuts
+    # (locked, Face ID / Trust prompts).
     [switch]$TetherOffOnQuit,
     # Old name for the default (leave the hotspot on); kept so existing callers still work.
     [switch]$SkipTetherOffOnQuit,
@@ -2468,8 +2468,8 @@ function Invoke-TetherOffOnFinish {
     # Soft: if the PC is on the iPhone hotspot (Wi-Fi on 172.20.10.0/28, or the USB tether), turn
     # Personal Hotspot off via the "Hotspot Off" shortcut (usb\Enable-IphoneTetheringViaUsb.ps1 -Off).
     # Windows then moves the PC's Wi-Fi to another saved network by itself. Runs after the Keep Alive
-    # reset / Wi-Fi probe (they may reach :8765 over the hotspot). Build 467+ opens the shortcut in the running app
-    # (no restart); older builds restart Loop Segments, which then quits itself (skipped mid-export).
+    # reset / Wi-Fi probe (they may reach :8765 over the hotspot). Build 467+ opens the shortcut in
+    # the running app (no restart); older builds restart Loop Segments, which then quits itself (skipped mid-export).
     # Default: leave it on (the phone's unplug automation turns Hotspot off). -TetherOffOnQuit to run it.
     if ($SkipTetherOffOnQuit -or -not $TetherOffOnQuit) {
         Write-Host "[tether] Leaving the iPhone hotspot as it is (PC Wi-Fi stays on it; Hotspot off on unplug; -TetherOffOnQuit to turn it off at quit)"

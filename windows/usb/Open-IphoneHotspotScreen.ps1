@@ -60,14 +60,15 @@
 .EXITCODES
   0  Quest on the hotspot (already, or joined within -QuestWaitSec), this PC's Wi-Fi already on it
      (screen not needed), or the screen opened with no wait
-  1  The shortcut could not be run
+  1  The shortcut could not be run, or its launch hung past -LaunchTimeoutSec (stuck USB link)
+     and was stopped
   2  No iPhone on USB
-  1  Also: the shortcut launch hung past -LaunchTimeoutSec (stuck USB link) and was stopped
   3  Screen opened, but the Quest was not seen on adb over the hotspot within -QuestWaitSec
-  5  Screen opened (or not needed: PC Wi-Fi on the hotspot), but the Quest stayed on adb over another network (e.g. a saved Wi-Fi): it does not
-     move to the hotspot by itself, so pick the iPhone in the headset's Wi-Fi list
   4  Skipped: Loop Segments older than build 467 and an export is running (status.json manualRefresh);
      the fallback relaunch would kill it
+  5  Screen opened (or not needed: PC Wi-Fi on the hotspot), but the Quest stayed on adb over another
+     network (e.g. a saved Wi-Fi): it does not move to the hotspot by itself, so pick the iPhone in
+     the headset's Wi-Fi list
 
 .EXAMPLE
   .\usb\Open-IphoneHotspotScreen.ps1
@@ -207,6 +208,16 @@ function Write-QuestElsewhere($Q) {
     Write-Hs "Quest is $where ($($Q.Serial)), not the hotspot: it will not move by itself. In the headset: Wi-Fi > pick the iPhone." Yellow
 }
 
+function Get-PcHotspotWifi {
+    # This PC's Wi-Fi state on the iPhone hotspot (Get-LoopSegmentsPcIphoneHotspotState) when its
+    # Wi-Fi is on it, else $null. The USB tether does not count: it does not keep the SSID advertised.
+    try {
+        $s = Get-LoopSegmentsPcIphoneHotspotState
+        if ($s.WifiIp) { return $s }
+    } catch {}
+    return $null
+}
+
 function Invoke-GoHome {
     # Quest joined: the Personal Hotspot screen is no longer needed (a joined client keeps the hotspot
     # advertised), so leave Settings for the Home Screen (DVT launch of SpringBoard, no kill).
@@ -260,9 +271,8 @@ if ($quest -and -not $Force) {
 if (-not $Force) {
     # This PC's Wi-Fi on the hotspot: a joined client keeps iOS advertising it, so the Quest can find
     # it without the Settings screen. (The USB tether does not do that, so it does not count.)
-    $pcHs = $null
-    try { $pcHs = Get-LoopSegmentsPcIphoneHotspotState } catch {}
-    if ($pcHs -and $pcHs.WifiIp) {
+    $pcHs = Get-PcHotspotWifi
+    if ($pcHs) {
         Write-Hs "PC Wi-Fi is on the iPhone hotspot '$($pcHs.WifiProfile)' ($($pcHs.WifiIp)) - it stays advertised, Hotspot screen not needed." Green
         # A Quest on another network does not move by itself: name it (exit 5, as after the screen).
         if ($elsewhere) { Write-QuestElsewhere $elsewhere; Exit-Hs 5 }
@@ -309,9 +319,8 @@ while ((Get-Date) -lt $deadline) {
     # This PC's Wi-Fi joined the hotspot: a joined client keeps it advertised, so the screen is no
     # longer needed. Home now (not after the Quest, whose Wi-Fi may be off for minutes); keep waiting.
     if (-not $wentHome) {
-        $pcHs = $null
-        try { $pcHs = Get-LoopSegmentsPcIphoneHotspotState } catch {}
-        if ($pcHs -and $pcHs.WifiIp) {
+        $pcHs = Get-PcHotspotWifi
+        if ($pcHs) {
             Write-Hs "PC Wi-Fi joined the iPhone hotspot '$($pcHs.WifiProfile)' ($($pcHs.WifiIp)) - it stays advertised; Home Screen now, still waiting for the Quest." Green
             Invoke-GoHome
             $wentHome = $true

@@ -114,12 +114,14 @@ function Start-HotspotScreen {
 }
 
 function Write-HotspotScreenLog {
-    # The background script's lines so far (its window is hidden).
-    try {
-        foreach ($l in @(Get-Content -LiteralPath $HotspotScreenLog -ErrorAction Stop)) {
-            if ($l.Trim()) { Write-Net "  $($l.Trim())" DarkGray }
-        }
-    } catch {}
+    # The background script's lines so far, stdout then stderr (its window is hidden).
+    foreach ($f in @($HotspotScreenLog, "$HotspotScreenLog.err")) {
+        try {
+            foreach ($l in @(Get-Content -LiteralPath $f -ErrorAction Stop)) {
+                if ($l.Trim()) { Write-Net "  $($l.Trim())" DarkGray }
+            }
+        } catch {}
+    }
 }
 
 function Write-Net([string] $Message, [string] $Color = 'Gray') {
