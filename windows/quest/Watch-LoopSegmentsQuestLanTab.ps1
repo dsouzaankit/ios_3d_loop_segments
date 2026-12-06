@@ -631,6 +631,22 @@ function Open-QuestControlTab {
     if (-not $origin) { Write-QuestLog 'Control page: no PC address on the route to the headset - not opened.'; return }
     $plain = "$origin/"
     $loginUrl = '{0}/s?t={1}' -f $origin, (Get-QuestControlToken)
+    # Already open on another of this PC's addresses (e.g. a 3d_playlist_local workflow opened it over
+    # the USB tether 172.20.10.4, this route is the Wi-Fi 172.20.10.11): keep that tab instead of a
+    # second control page. The saved origins plus every control page origin in quest_tools' shared list.
+    $known = @(@(Get-QuestControlOrigins -DeviceSerial $DeviceSerial) + @(Get-QuestRegisteredOrigins -Owner 'quest-control') |
+        Where-Object { $_ -and $_ -ne $origin } | Select-Object -Unique)
+    $open = @()
+    if ($known.Count) {
+        $open = @(Get-QuestLanTabs -Origins $known | Where-Object {
+                $t = $_; try { [void](Invoke-QuestEval -Tab $t -Expression '1' -TimeoutSec 5); $true } catch { $false } })
+    }
+    if ($open.Count) {
+        Show-QuestBrowserTab -DeviceSerial $DeviceSerial -Id $open[0].id
+        $script:ControlTabOpened = $true
+        Write-QuestLog "Control page: already open at $(ConvertTo-QuestOrigin -Url $open[0].url) - kept that tab."
+        return
+    }
     try {
         # Keep-awake may have the notifications list open (proximity OFF toast); bring the browser
         # forward so the VIEW intent is not dropped behind that UI.
