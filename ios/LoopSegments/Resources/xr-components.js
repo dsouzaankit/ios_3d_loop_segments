@@ -33,7 +33,6 @@
   // Shared DOM canvas. A-Frame material src (not a raw CanvasTexture) — Quest 3 AR
   // drops MeshBasicMaterial maps, which blanked both clips after the 1536 downscale.
   window.__xrZoom = 1;
-  window.__xrZoomSteps = [0.5, 0.6, 0.7, 0.8, 0.9, 1];
   // Skybox-style: meters to push the dome along world -Z (session forward). 0 = centered.
   window.__xrDist = 0;
   var __xrDs = { canvas: null, ctx: null, codecSrc: "", av1: false, suspendBlit: false, exiting: false, sawAv1Tex: false };
@@ -1218,7 +1217,6 @@
         this.el.object3D.scale.set(-1, 1, 1);
         try { this.el.setAttribute("scale", "-1 1 1"); } catch (eAttr) {}
         this._domeGeoReady = true;
-        this._domeZoom = zoom;
         this._domeGeoKey = geoKey;
         mesh.traverse(function (node) {
           if (node.geometry && node.geometry.userData) {
@@ -1928,8 +1926,6 @@
         });
       }
       syncHudVisible();
-      window.__xrSetPassthrough = applyPassthrough;
-      window.__xrSyncPassthroughHud = syncHudVisible;
     }
   });
 
