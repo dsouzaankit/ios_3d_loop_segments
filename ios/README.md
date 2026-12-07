@@ -14,6 +14,8 @@
 
 Build **1.0.6+** uses **AVFoundation** stream copy to `op_00.mp4` / `op_01.mp4` (no embedded ffmpeg). Required on **iOS 26.x** (ffmpeg-kit crashes at launch).
 
+**Build 473 (1.3.1):** Quest /xr launch screen scrolls when it is taller than the window. It was centred with no scrolling, so in the Quest browser its top was cut off (title and intro gone, the page seemed to start mid-line) and could not be scrolled back into view. It now starts at the title and scrolls; it is still centred when it fits.
+
 **Build 472 (1.3.1):** Quest /xr hand gestures: on the 2D page, double pinch enters AR and triple pinch enters VR; a single pinch plays / pauses after 600 ms.
 
 **Build 471 (1.3.1):** Quest /xr hand gestures: a thumbs down leaves VR / AR; a fist does nothing (fist exit and both-fists toggle removed).
