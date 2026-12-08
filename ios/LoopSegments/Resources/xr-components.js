@@ -1941,6 +1941,13 @@
    * - Both thumbs up held (same hold time) switch pinch-only on / off (window.__xrHandPinchOnly):
    *   pinches keep playing / pausing but a thumbs down no longer exits. The ring fills amber, then
    *   flashes amber (pinch-only) or green (all gestures).
+   * - Double pinch = Enter AR, triple pinch = Enter VR, as on the 2D page: the session ends and the
+   *   other mode starts (the mode you are in does nothing). Hand pinches are held back from the
+   *   pages until none follows within window.__xrMultiPinchMs (600 ms), so a single pinch's play /
+   *   pause comes 600 ms late; 2+ pinches never reach them. A pinch's session "select" is a user
+   *   gesture, which the new session needs (a hand pose is not). Controller triggers, pinch-only
+   *   and window.__xrHandSwitch = false pass pinches straight through. If the browser refuses the
+   *   new session, the 2D page is left, where a double / triple pinch enters AR / VR.
    * Thumbs up / down = four fingers curled, the thumb pointing up / down with its tip well above /
    * below the index knuckle. A fist (thumb across the fingers) does nothing: a fist exit and a
    * both-fists gestures-off toggle were dropped 2026-12-04.
@@ -1963,16 +1970,23 @@
       this._onExit = this.reset.bind(this);
       sceneEl.addEventListener("enter-vr", this._onEnter);
       sceneEl.addEventListener("exit-vr", this._onExit);
+      var self = this;
+      this._switching = false;
+      // Called first for every session selectstart / select / selectend (see guardSessionSelect).
+      this._guard = function (e) { return self.onSelectGuard(e); };
+      window.__xrHandSwitchGuard = this._guard;
     },
     remove: function () {
       this.el.removeEventListener("enter-vr", this._onEnter);
       this.el.removeEventListener("exit-vr", this._onExit);
+      if (window.__xrHandSwitchGuard === this._guard) window.__xrHandSwitchGuard = null;
       this.reset();
     },
     reset: function () {
       this._down.left = 0;
       this._down.right = 0;
       this._thumbs = 0;
+      this.clearPinches();
       this._waitOpen = false;
       this._flashUntil = 0;
       this._exitFired = false;
@@ -2075,6 +2089,111 @@
         this._ring.fg.material.color.setHex(color || 0xffffff);
       }
     },
+    // true = keep this select event from the pages. Hand pinches only (a controller trigger goes
+    // straight through), and not in pinch-only or with window.__xrHandSwitch = false. Every event
+    // of a hand pinch (selectstart, select, selectend) is held; selects are counted until none
+    // follows within window.__xrMultiPinchMs (600 ms), then finishPinches decides.
+    onSelectGuard: function (e) {
+      if (!e || this._replaying) return false;
+      if (this._switching) return true;
+      if (window.__xrHandSwitch === false || window.__xrHandPinchOnly) return false;
+      var src = e.inputSource;
+      if (!src || !src.hand) return false;
+      var session = (e.frame && e.frame.session) || e.target || null;
+      if (this._pinchSession && this._pinchSession !== session) this.clearPinches();
+      this._pinchSession = session;
+      this._pinchSrc = src;
+      if (e.type !== "select") return true;
+      this._pinchCount = (this._pinchCount || 0) + 1;
+      if (this._pinchTimer) clearTimeout(this._pinchTimer);
+      var ms = Number(window.__xrMultiPinchMs) > 0 ? Number(window.__xrMultiPinchMs) : 600;
+      this._pinchTimer = setTimeout(this.finishPinches.bind(this), ms);
+      return true;
+    },
+    clearPinches: function () {
+      if (this._pinchTimer) clearTimeout(this._pinchTimer);
+      this._pinchTimer = 0;
+      this._pinchCount = 0;
+      this._pinchSession = null;
+      this._pinchSrc = null;
+    },
+    // 1 pinch = handed to the pages now (play / pause, 600 ms late), 2 = Enter AR, 3 = Enter VR
+    // (the mode you are already in does nothing), 4 or more = nothing. Same as on the 2D page.
+    finishPinches: function () {
+      var n = this._pinchCount;
+      var session = this._pinchSession;
+      var src = this._pinchSrc;
+      this.clearPinches();
+      if (!session || !xrIsPresenting()) return;
+      if (n === 1) {
+        // Synthetic copies: the original frame is no longer active, so they carry no frame.
+        this._replaying = true;
+        try {
+          ["selectstart", "select", "selectend"].forEach(function (type) {
+            var ev = new Event(type);
+            try { ev.inputSource = src; ev.frame = null; } catch (eP) {}
+            session.dispatchEvent(ev);
+          });
+        } catch (eR) {}
+        this._replaying = false;
+        return;
+      }
+      var inAr = !!(this.el.is && this.el.is("ar-mode"));
+      var toAr = n === 2;
+      if (n > 3 || toAr === inAr) {
+        try { xrLog("hand-multi-pinch", { n: n, enter: "", ar: inAr }); } catch (eN) {}
+        return;
+      }
+      try { xrLog("hand-multi-pinch", { n: n, enter: toAr ? "ar" : "vr", ar: inAr }); } catch (eL) {}
+      this.switchMode(session, toAr);
+    },
+    // Ends the session and enters the other mode once A-Frame has left it. The last pinch's
+    // select is the user activation the new session needs (Chromium keeps it ~5 s); the wait
+    // (window.__xrHandSwitchDelayMs, 1000 ms) lets the old session's teardown (exit-vr settles
+    // after 900 ms) finish first.
+    switchMode: function (session, toAr) {
+      if (this._switching) return;
+      var sceneEl = this.el;
+      var self = this;
+      this._switching = true;
+      this.showProgress(0);
+      try { xrLog("hand-switch", { to: toAr ? "ar" : "vr" }); } catch (eL) {}
+      var d = Number(window.__xrHandSwitchDelayMs);
+      var delay = window.__xrHandSwitchDelayMs != null && isFinite(d) && d >= 0 ? d : 1000;
+      var done = false;
+      function fail(err) {
+        try { xrLog("hand-switch-failed", { to: toAr ? "ar" : "vr", error: String(err) }); } catch (eF) {}
+      }
+      function enter() {
+        self._switching = false;
+        if (xrIsPresenting()) return;
+        try {
+          var p = toAr ? (sceneEl.enterAR ? sceneEl.enterAR() : sceneEl.enterVR(true)) : sceneEl.enterVR();
+          if (p && p.catch) p.catch(fail);
+        } catch (eEnter) { fail(eEnter); }
+      }
+      function onExit() {
+        if (done) return;
+        done = true;
+        clearTimeout(giveUp);
+        sceneEl.removeEventListener("exit-vr", onExit);
+        setTimeout(enter, delay);
+      }
+      var giveUp = setTimeout(function () {
+        if (done) return;
+        done = true;
+        sceneEl.removeEventListener("exit-vr", onExit);
+        self._switching = false;
+        fail("exit-vr never came");
+      }, 4000);
+      sceneEl.addEventListener("exit-vr", onExit);
+      try {
+        if (sceneEl.exitVR) sceneEl.exitVR();
+        else if (session) session.end();
+      } catch (eEnd) {
+        try { if (session) session.end(); } catch (eEnd2) {}
+      }
+    },
     tick: function () {
       var sceneEl = this.el;
       if (window.__xrHandGestures === false) return;
@@ -2108,7 +2227,7 @@
       }
       if (!down.left) this._down.left = 0;
       if (!down.right) this._down.right = 0;
-      if (this._exitFired) return;
+      if (this._exitFired || this._switching) return;
       // Amber / green flash after a toggle, then the ring hides.
       if (this._flashUntil) {
         if (now < this._flashUntil) return;
@@ -2161,6 +2280,21 @@
   // xr-hand-gestures can add the feature, and offers again only after a VR session, not after AR:
   // VR entered after AR used that page-load offer and got no hands (seen 2026-11-26). This script
   // runs from <head>, before the scene, so the wrapper is in place for the first offer.
+  // The same wrapper puts the hand-switch guard on each new session before A-Frame or the pages
+  // see it, so its listeners run first and can keep the switch pinch from them.
+  function guardSessionSelect(session) {
+    if (!session || session.__xrSwitchGuard || !session.addEventListener) return session;
+    session.__xrSwitchGuard = true;
+    ["selectstart", "select", "selectend"].forEach(function (type) {
+      session.addEventListener(type, function (e) {
+        var g = window.__xrHandSwitchGuard;
+        var keep = false;
+        try { keep = !!(g && g(e)); } catch (eG) {}
+        if (keep) e.stopImmediatePropagation();
+      });
+    });
+    return session;
+  }
   (function requestHandTrackingAlways() {
     var xr = navigator.xr;
     if (!xr || xr.__xrHandFeature) return;
@@ -2178,7 +2312,11 @@
           o.optionalFeatures = opt;
           opts = o;
         }
-        return orig.call(xr, mode, opts);
+        var p = orig.call(xr, mode, opts);
+        if (typeof mode === "string" && mode.indexOf("immersive-") === 0 && p && typeof p.then === "function") {
+          p = p.then(guardSessionSelect);
+        }
+        return p;
       };
     });
   })();
