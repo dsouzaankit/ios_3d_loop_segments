@@ -29,11 +29,17 @@
       padding: 0.45rem 0.75rem; font-size: 0.95rem; border-radius: 6px; border: 1px solid #444;
       background: #222; color: #eee;
     }
-    #xr-label { font-size: 0.9rem; color: #9ca3af; word-break: break-all; max-width: 40rem; }
+    #xr-label { font-size: 0.9rem; color: #9ca3af; word-break: break-all; max-width: 40rem; margin: 0; }
+    .xr-launch-row { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; justify-content: center; margin: 0.25rem 0 0.5rem; }
+    .xr-help { max-width: 36rem; color: #aaa; font-size: 0.85rem; line-height: 1.4; text-align: left; }
+    .xr-help summary { cursor: pointer; text-align: center; color: #9ca3af; }
+    .xr-help p { margin: 0.4rem 0; }
+    .xr-help .warn { margin: 0.4rem 0; font-size: inherit; }
+    .xr-links { margin: 0.5rem 0 0; }
     a.back { color: #93c5fd; margin-top: 0.75rem; }
     .toolbar button.active { background: #166534; border-color: #22c55e; }
     .xr-file-panel {
-      width: min(40rem, 100%); max-height: min(42vh, 22rem); overflow: auto;
+      width: min(40rem, 100%); max-height: min(34vh, 20rem); overflow: auto;
       text-align: left; border: 1px solid #333; border-radius: 8px; background: #1a1a1a;
       margin: 0.25rem 0 0.75rem;
     }
@@ -272,8 +278,10 @@
   </div>
   <div id="overlay" class="play-overlay">
     <h1>3D Chroma Key 180° Player</h1>
-    <p class="muted">Three playlists: <strong>Loop</strong> = <code>{{XR_MEDIA_ROOT_HTML}}loop/op_*.mp4</code> · <strong>Working</strong> = any playable file in the media root next to <code>_working.mp4</code> · <strong>Archive</strong> = <code>{{XR_MEDIA_ROOT_HTML}}archive/</code> folder</p>
-    <p class="warn">Quest WebXR needs a <strong>secure context</strong>: prefer Quest <code>chrome://flags</code> insecure-origin + LAN <code>http://</code> (see LAN page). Cloudflare tunnel is optional (slow). Passthrough = <strong>Enter AR</strong> (not Enter VR). A-Frame CDN needs internet on the headset once.</p>
+    <div class="xr-launch-row">
+      <button type="button" class="play-btn" id="xr-launch">Launch Engine</button>
+      <p id="xr-label" role="status">Loading playlists…</p>
+    </div>
     <p id="xr-webxr-status" class="muted" style="font-size:0.85rem;max-width:36rem" role="status">Checking WebXR…</p>
     <div class="toolbar" role="group" aria-label="Playlist">
       <button type="button" id="xr-mode-loop" class="active">Loop</button>
@@ -306,17 +314,13 @@
       </label>
       <label><input type="checkbox" id="xr-sbs-toggle" checked> SBS 3D (VR180)</label>
     </div>
-    <p class="muted" style="font-size:0.85rem;max-width:36rem">After Launch: <strong>180° hemisphere</strong> + SBS eye-split (left/right halves). PC: mouse look / WASD. Prefer <strong>Loop</strong> for tests — <code>_working.mp4</code> is often huge/sparse/6K HEVC. Enable <strong>Chroma</strong> for green-screen over passthrough.</p>
-    <p id="xr-label" role="status">Loading playlists…</p>
-    <p style="margin: 1rem 0 0">
-      <button type="button" class="play-btn" id="xr-launch">Launch Engine</button>
-    </p>
-    <p class="muted" style="margin-top:1rem;font-size:0.85rem">
-      Chroma key color is the picker next to <strong>Chroma</strong>. Similarity 0.3, smoothness 0.08.
-    </p>
-    <a class="back" href="/">← LAN monitor</a>
-    ·
-    <a class="back" href="/browse">LAN browse</a>
+    <details class="xr-help">
+      <summary>Help</summary>
+      <p><strong>Loop</strong> = <code>{{XR_MEDIA_ROOT_HTML}}loop/op_*.mp4</code> · <strong>Working</strong> = playable files next to <code>_working.mp4</code> · <strong>Archive</strong> = <code>{{XR_MEDIA_ROOT_HTML}}archive/</code></p>
+      <p class="warn">Quest needs a secure context: <code>chrome://flags</code> insecure-origin + LAN <code>http://</code> (see LAN page); Cloudflare tunnel is optional (slow). Passthrough = <strong>Enter AR</strong>. A-Frame CDN needs internet on the headset once.</p>
+      <p>180° hemisphere + SBS eye-split. PC: mouse look / WASD. Test with <strong>Loop</strong>: <code>_working.mp4</code> is often huge 6K HEVC. Chroma: key from the picker, similarity 0.3, smoothness 0.08.</p>
+    </details>
+    <p class="xr-links"><a class="back" href="/">← LAN monitor</a> · <a class="back" href="/browse">LAN browse</a></p>
   </div>
 
   <!-- Outside a-assets; tiny opacity — feeds VideoTexture (avoid display:none / opacity:0). -->
