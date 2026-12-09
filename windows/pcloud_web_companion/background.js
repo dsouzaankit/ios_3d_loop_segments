@@ -216,16 +216,7 @@ async function loadLanConfig() {
     lanPort: Number(cfg.lanPort) > 0 ? Number(cfg.lanPort) : 8765,
     webdavUser: String(cfg.webdavUser || "admin"),
     webdavPassword: String(cfg.webdavPassword || ""),
-    // Quest control page on this PC (quest_tools QuestControlHost.ps1); older lan_config.json
-    // files have none of these.
-    questControlPage: cfg.questControlPage !== false,
-    questControlPort: Number(cfg.questControlPort) > 0 ? Number(cfg.questControlPort) : 18766,
-    questControlPassword: String(cfg.questControlPassword ?? cfg.webdavPassword ?? ""),
   };
-}
-
-function questControlUrl(cfg) {
-  return `http://127.0.0.1:${cfg.questControlPort}/`;
 }
 
 function lanBaseUrl(cfg) {
@@ -246,10 +237,7 @@ chrome.webRequest.onAuthRequired.addListener(
     loadLanConfig()
       .then((cfg) => {
         const asked = new URL(details.url);
-        let password = "";
-        if (asked.host === new URL(lanBaseUrl(cfg)).host) password = cfg.webdavPassword;
-        // The Quest control page on this PC, opened alongside Open on Quest.
-        else if (asked.host === new URL(questControlUrl(cfg)).host) password = cfg.questControlPassword;
+        const password = asked.host === new URL(lanBaseUrl(cfg)).host ? cfg.webdavPassword : "";
         if (!password) {
           callback({});
           return;
@@ -260,12 +248,11 @@ chrome.webRequest.onAuthRequired.addListener(
       })
       .catch(() => callback({}));
   },
-  // 127.0.0.1 without a port matches every port; the handler only answers questControlPort.
-  { urls: ["http://*:8765/*", "http://127.0.0.1/*"] },
+  { urls: ["http://*:8765/*"] },
   ["asyncBlocking"]
 );
 for (const ev of [chrome.webRequest.onCompleted, chrome.webRequest.onErrorOccurred]) {
-  ev.addListener((details) => lanAuthAnswered.delete(details.requestId), { urls: ["http://*:8765/*", "http://127.0.0.1/*"] });
+  ev.addListener((details) => lanAuthAnswered.delete(details.requestId), { urls: ["http://*:8765/*"] });
 }
 
 // Startup race: the companion opens the phone LAN page from Chromium's command line, and that
