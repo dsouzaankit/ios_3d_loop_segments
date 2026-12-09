@@ -30,7 +30,9 @@
       background: #222; color: #eee;
     }
     #xr-label { font-size: 0.9rem; color: #9ca3af; word-break: break-all; max-width: 40rem; margin: 0; }
-    .xr-launch-row { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; justify-content: center; margin: 0.25rem 0 0.5rem; }
+    /* Button on its own centred line, label under it: a short label (op_001.mp4) would otherwise sit
+       beside the button and push it off centre. */
+    .xr-launch-row { display: flex; flex-direction: column; gap: 0.5rem; align-items: center; justify-content: center; margin: 0.25rem 0 0.5rem; }
     .xr-help { max-width: 36rem; color: #aaa; font-size: 0.85rem; line-height: 1.4; text-align: left; }
     .xr-help summary { cursor: pointer; text-align: center; color: #9ca3af; }
     .xr-help p { margin: 0.4rem 0; }

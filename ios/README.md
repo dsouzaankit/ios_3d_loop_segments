@@ -14,6 +14,8 @@
 
 Build **1.0.6+** uses **AVFoundation** stream copy to `op_00.mp4` / `op_01.mp4` (no embedded ffmpeg). Required on **iOS 26.x** (ffmpeg-kit crashes at launch).
 
+**Build 476 (1.3.1):** Quest /xr launch screen: **Launch Engine** is always centred, on its own line with the playlist status under it (a short status such as `[Loop] 1/12: op_001.mp4` used to sit beside the button and push it off centre).
+
 **Build 475 (1.3.1):** Quest /xr launch screen fits without scrolling: **Launch Engine** and the playlist status sit right under the title, the long intro, secure-context and chroma notes are folded into a collapsed **Help** section, and the file list is a little shorter.
 
 **Build 474 (1.3.1):** Quest /xr hand gestures: double pinch = Enter AR and triple pinch = Enter VR **inside VR / AR too**, so a double pinch in VR switches to AR and a triple pinch in AR switches to VR (the mode you are in does nothing). Hand pinches in VR / AR now play / pause 600 ms late, as on the 2D page; controller triggers and pinch-only are unchanged (instant). Engine change in `quest_tools/xr` (a3a8e39).
