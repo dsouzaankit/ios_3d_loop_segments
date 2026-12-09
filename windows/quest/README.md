@@ -237,7 +237,7 @@ Log: `%TEMP%\loopsegments-quest-lantab.log`.
 | `questCloseLanTabsOnExit` | `true` | Companion close: close Quest Browser tabs on the phone LAN page (before the history clear), then Quest Browser itself if Open on Quest started it and no other tabs are left |
 | `questControlPage` | `true` | Companion session: this repo's tiles on the Quest control page (quest_tools hosts it) |
 | `questControlPort` | `18766` | Its TCP port, read by quest_tools when its own `controlPort` is not set (Windows Firewall must allow it inbound on the Private network) |
-| `questControlPageOnQuest` | `true` | **Open on Quest** also opens the control page in its own tab on the headset (the PC Chromium tab opens whenever `questControlPage` is on) |
+| `questControlPageOnQuest` | `true` | **Open on Quest** also opens the control page in its own tab on the headset (it never opens in a PC browser tab, as in 3d_playlist_local) |
 | `questSkyboxWebDav` | `true` | Control page SKYBOX **Push / Update / Clear** buttons, and removal of the Loop Segments entries (phone WebDAV servers, rclone DLNA entry) at companion close |
 | `questKeepAwakeDuringSession` | `true` | Hold the proximity sensor off while the companion runs (headset stays awake for the close-time history clear); turned back on at cleanup |
 | `questLockPcOnXrEnter` | `true` | While the companion runs, lock this PC when the xr page enters VR / AR ([Lock the PC when the xr page enters VR / AR](#lock-the-pc-when-the-xr-page-enters-vr--ar)). quest_tools' `lockPcOnXrEnter` wins when set; it also covers 3d_playlist_local workflows |

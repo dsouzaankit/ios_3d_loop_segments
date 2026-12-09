@@ -1,6 +1,5 @@
 // Adds "Open on Quest" next to Night mode on the phone LAN page (PC Chromium only).
-// Open on Quest: background opens the Quest control page in a tab here (alongside), then
-// 127.0.0.1:18765 companion sink -> adb opens this LAN page in Quest Browser.
+// Open on Quest: background -> 127.0.0.1:18765 companion sink -> adb opens this LAN page in Quest Browser.
 (() => {
   const BTN_ID = "lan-open-on-quest";
   const CONTROL_ID = "lan-quest-control";
@@ -48,7 +47,7 @@
     btn.id = BTN_ID;
     btn.textContent = "Open on Quest";
     btn.title =
-      "Open this LAN page in Quest Browser over adb, and the Quest control page in a tab here (PC companion)";
+      "Open this LAN page in Quest Browser over adb (PC companion)";
     btn.style.marginLeft = "0.5rem";
     btn.addEventListener("click", onClick);
     const status = document.createElement("span");

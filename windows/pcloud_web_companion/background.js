@@ -3366,12 +3366,11 @@ async function questOpenFetch(method, body) {
 }
 
 /** Ask the companion sink to run adb once, then wait for it to finish.
- *  Also opens the Quest control page in this Chromium next to the LAN tab (LAN stays in front). */
+ *  The Quest control page is not opened in this Chromium (as in 3d_playlist_local): the sink opens
+ *  it on the headset (questControlPageOnQuest). */
 async function openLanPageOnQuest(sender) {
   const url = questOpenUrlFromSender(sender);
   if (!url) return { ok: false, message: "Not a private-LAN http:// page." };
-  // Open the control page alongside first so it is there while adb may still be waiting.
-  const control = await openQuestControlPage(sender, { activate: false });
   try {
     let st = await questOpenFetch("POST", { url });
     const deadline = Date.now() + QUEST_OPEN_TIMEOUT_MS;
@@ -3380,13 +3379,8 @@ async function openLanPageOnQuest(sender) {
       await new Promise((r) => setTimeout(r, QUEST_OPEN_POLL_MS));
       st = await questOpenFetch("GET");
     }
-    if (st?.state === "queued") {
-      // Headset asleep / off adb: the companion keeps trying and opens it when the headset wakes.
-      if (!control?.ok && control?.message) {
-        return { ...st, message: `${st.message || "Queued."} (Quest control: ${control.message})` };
-      }
-      return st;
-    }
+    // Headset asleep / off adb: the companion keeps trying and opens it when the headset wakes.
+    if (st?.state === "queued") return st;
     if (st?.state === "running") {
       return { ok: false, message: "Still waiting on adb - see loopsegments-quest-lantab.log in %TEMP%." };
     }
@@ -3398,62 +3392,10 @@ async function openLanPageOnQuest(sender) {
       message: st?.message || st?.detail || "",
       silent: true,
     });
-    if (st?.ok && !control?.ok && control?.message) {
-      return {
-        ...st,
-        message: `${st.message || "Opened on Quest."} (Quest control: ${control.message})`,
-      };
-    }
     return st;
   } catch (err) {
     return { ok: false, message: openExplorerFetchErrorMessage(err) };
   }
-}
-
-/** Open (or bring forward) the Quest control page in this Chromium, next to the LAN tab.
- *  @param {{ activate?: boolean }} [opts] activate=false keeps the LAN tab in front (Open on Quest). */
-async function openQuestControlPage(sender, opts = {}) {
-  const activate = opts.activate !== false;
-  let cfg;
-  try {
-    cfg = await loadLanConfig();
-  } catch (err) {
-    return { ok: false, message: `lan_config.json: ${err?.message || err}` };
-  }
-  if (!cfg.questControlPage) return { ok: false, message: "Quest control page is off (questControlPage=false)." };
-  const url = questControlUrl(cfg);
-  // Is it up? (the companion starts it; it stops at companion close)
-  try {
-    const ctl = new AbortController();
-    const t = setTimeout(() => ctl.abort(), 3000);
-    const res = await fetch(`${url}status.json`, {
-      cache: "no-store",
-      signal: ctl.signal,
-      headers: { Authorization: basicAuthHeader(cfg.webdavUser, cfg.questControlPassword) },
-    });
-    clearTimeout(t);
-    if (res.status === 401) return { ok: false, message: "Quest control page refused the login (check webdavPassword / phoneLanHosts)." };
-    if (!res.ok) return { ok: false, message: `Quest control page answered HTTP ${res.status}.` };
-  } catch {
-    return { ok: false, message: `Quest control page not running on ${url} (restart the companion).` };
-  }
-  const open = await chrome.tabs.query({ url: `${url}*` });
-  if (open.length) {
-    if (activate) {
-      await chrome.tabs.update(open[0].id, { active: true });
-      if (open[0].windowId !== undefined) await chrome.windows.update(open[0].windowId, { focused: true });
-      return { ok: true, message: "Quest control page is open (switched to its tab)." };
-    }
-    return { ok: true, message: "Quest control page is already open." };
-  }
-  const props = { url, active: activate };
-  if (sender?.tab) {
-    props.index = sender.tab.index + 1;
-    props.windowId = sender.tab.windowId;
-    props.openerTabId = sender.tab.id;
-  }
-  await chrome.tabs.create(props);
-  return { ok: true, message: "Opened the Quest control page." };
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
