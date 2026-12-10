@@ -37,6 +37,10 @@
     .xr-help summary { cursor: pointer; text-align: center; color: #9ca3af; }
     .xr-help p { margin: 0.4rem 0; }
     .xr-help .warn { margin: 0.4rem 0; font-size: inherit; }
+    .xr-help.xr-gestures table { border-collapse: collapse; width: 100%; margin: 0.3rem 0; }
+    .xr-help.xr-gestures th { text-align: left; color: #d1d5db; padding: 0.35rem 0 0.15rem; font-weight: 600; }
+    .xr-help.xr-gestures td { padding: 0.15rem 0.5rem 0.15rem 0; vertical-align: top; border-top: 1px solid #333; }
+    .xr-help.xr-gestures td:first-child { white-space: nowrap; color: #e5e7eb; }
     .xr-links { margin: 0.5rem 0 0; }
     a.back { color: #93c5fd; margin-top: 0.75rem; }
     .toolbar button.active { background: #166534; border-color: #22c55e; }
@@ -321,6 +325,27 @@
       <p><strong>Loop</strong> = <code>{{XR_MEDIA_ROOT_HTML}}loop/op_*.mp4</code> · <strong>Working</strong> = playable files next to <code>_working.mp4</code> · <strong>Archive</strong> = <code>{{XR_MEDIA_ROOT_HTML}}archive/</code></p>
       <p class="warn">Quest needs a secure context: <code>chrome://flags</code> insecure-origin + LAN <code>http://</code> (see LAN page); Cloudflare tunnel is optional (slow). Passthrough = <strong>Enter AR</strong>. A-Frame CDN needs internet on the headset once.</p>
       <p>180° hemisphere + SBS eye-split. PC: mouse look / WASD. Test with <strong>Loop</strong>: <code>_working.mp4</code> is often huge 6K HEVC. Chroma: key from the picker, similarity 0.3, smoothness 0.08.</p>
+    </details>
+    <details class="xr-help xr-gestures">
+      <summary>Gestures</summary>
+      <p>Quest hands, no controllers needed.</p>
+      <table>
+        <tr><th colspan="2">This page (2D, before Enter AR / VR)</th></tr>
+        <tr><td>Pinch once</td><td>Play / pause (comes ~0.6 s late, while it waits for a 2nd pinch)</td></tr>
+        <tr><td>Pinch twice</td><td>Enter AR (passthrough)</td></tr>
+        <tr><td>Pinch 3 times</td><td>Enter VR</td></tr>
+        <tr><th colspan="2">In AR / VR</th></tr>
+        <tr><td>Pinch once</td><td>Play / pause (~0.6 s late). Controller trigger: play / pause at once</td></tr>
+        <tr><td>Pinch twice</td><td>Switch to AR (from VR)</td></tr>
+        <tr><td>Pinch 3 times</td><td>Switch to VR (from AR)</td></tr>
+        <tr><td>Index finger up, hold</td><td>Volume up 10%, again every 0.4 s while held</td></tr>
+        <tr><td>Index finger down, hold</td><td>Volume down 10% (to mute), again every 0.4 s while held</td></tr>
+        <tr><td>Thumbs down, hold 1 s</td><td>Exit to this page (either hand)</td></tr>
+        <tr><td>Both thumbs up, hold 1 s</td><td>Pinch-only on / off: only pinches work (no exit, no volume)</td></tr>
+        <tr><td>Palm up, pinch</td><td>Quest menu (system gesture, always works)</td></tr>
+      </table>
+      <p>How to hold them: <strong>index up / down</strong> = index straight, middle, ring and little finger curled, thumb away from the index. <strong>Thumbs up / down</strong> = all four fingers curled, thumb sticking well out (a fist with the thumb across does nothing). Gestures wait ~1.5 s after entering AR / VR.</p>
+      <p>The ring in front of your eyes: <span style="color:#fff">white</span> fills while a thumbs down holds (exit), <span style="color:#ffb000">amber</span> fills for both thumbs up, then flashes amber (pinch-only on) or <span style="color:#40ff60">green</span> (all gestures). <span style="color:#40c8ff">Cyan</span> = volume level; full <span style="color:#ff4040">red</span> = muted.</p>
     </details>
     <p class="xr-links"><a class="back" href="/">← LAN monitor</a> · <a class="back" href="/browse">LAN browse</a></p>
   </div>

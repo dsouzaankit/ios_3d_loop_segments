@@ -1948,6 +1948,12 @@
    *   gesture, which the new session needs (a hand pose is not). Controller triggers, pinch-only
    *   and window.__xrHandSwitch = false pass pinches straight through. If the browser refuses the
    *   new session, the 2D page is left, where a double / triple pinch enters AR / VR.
+   * - Index finger pointing up / down (middle, ring and little finger curled), either hand = volume
+   *   up / down by 0.1. The first step comes after window.__xrHandVolumeHoldMs (400 ms), then one
+   *   every window.__xrHandVolumeRepeatMs (400 ms) while held. The ring shows the level in cyan
+   *   (red, full = muted) and stays ~0.8 s after the last step. Goes through the page's
+   *   window.__xrStepVolume, else its #xr-volume slider (input event, so it is saved), else the
+   *   <video>. Off in pinch-only, or with window.__xrHandVolume = false. Logged as hand-volume.
    * Thumbs up / down = four fingers curled, the thumb pointing up / down with its tip well above /
    * below the index knuckle. A fist (thumb across the fingers) does nothing: a fist exit and a
    * both-fists gestures-off toggle were dropped 2026-12-04.
@@ -1990,6 +1996,10 @@
       this._waitOpen = false;
       this._flashUntil = 0;
       this._exitFired = false;
+      this._volDir = 0;
+      this._volSince = 0;
+      this._volNext = 0;
+      this._volShowUntil = 0;
       // No gesture counts until the hand that pinched Enter AR has settled.
       this._armAt = performance.now() + 1500;
       this.showProgress(0);
@@ -2057,6 +2067,108 @@
       if (dirY > 0.5 && height >= thumbLimit) return "up";
       if (dirY < -0.5 && height <= -thumbLimit) return "down";
       return "";
+    },
+    // +1 (index pointing up), -1 (pointing down) or 0. The index fingertip far from the wrist, the
+    // other three curled (same ratio as handPose), the index knuckle → tip direction near vertical,
+    // and not a pinch. A thumbs up / down curls the index, so the two never overlap.
+    // window.__xrHandPointRatio tunes how far the index must reach (1.45 × hand size).
+    pointPose: function (frame, refSpace, hand) {
+      function pos(name) {
+        var joint = hand.get ? hand.get(name) : null;
+        if (!joint) return null;
+        var pose = frame.getJointPose(joint, refSpace);
+        return pose ? pose.transform.position : null;
+      }
+      function dist(a, b) {
+        var dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+        return Math.sqrt(dx * dx + dy * dy + dz * dz);
+      }
+      var wrist = pos("wrist");
+      var knuckle = pos("middle-finger-phalanx-proximal");
+      if (!wrist || !knuckle) return 0;
+      var size = dist(wrist, knuckle);
+      if (size < 0.05 || size > 0.16) return 0;
+      var thumb = pos("thumb-tip");
+      var indexTip = pos("index-finger-tip");
+      var indexBase = pos("index-finger-phalanx-proximal");
+      if (!thumb || !indexTip || !indexBase || dist(thumb, indexTip) < 0.03) return 0;
+      var reach = Number(window.__xrHandPointRatio) > 0 ? Number(window.__xrHandPointRatio) : 1.45;
+      if (dist(indexTip, wrist) < size * reach) return 0;
+      var limit = Number(window.__xrHandCurlRatio) > 0 ? Number(window.__xrHandCurlRatio) : 1.25;
+      var tips = ["middle-finger-tip", "ring-finger-tip", "pinky-finger-tip"];
+      for (var i = 0; i < tips.length; i++) {
+        var tip = pos(tips[i]);
+        if (!tip || dist(tip, wrist) > size * limit) return 0;
+      }
+      var len = dist(indexTip, indexBase);
+      if (!(len > 0.02)) return 0;
+      var dirY = (indexTip.y - indexBase.y) / len;
+      if (dirY > 0.7) return 1;
+      if (dirY < -0.7) return -1;
+      return 0;
+    },
+    // Current volume 0-1 (0 when muted), from the page's slider, else the <video>.
+    readVolume: function () {
+      var v = typeof window.__xrVolume === "number" ? window.__xrVolume : NaN;
+      if (!isFinite(v)) {
+        var slider = document.getElementById("xr-volume");
+        v = slider ? parseFloat(slider.value) : NaN;
+      }
+      if (!isFinite(v)) {
+        var video = document.getElementById("chroma-stream");
+        if (video) v = video.muted ? 0 : video.volume;
+      }
+      return isFinite(v) ? Math.max(0, Math.min(1, v)) : 1;
+    },
+    // Steps the volume by delta through the page, so it saves and shows the new level.
+    stepVolume: function (delta) {
+      var before = this.readVolume();
+      if (typeof window.__xrStepVolume === "function") {
+        try { window.__xrStepVolume(delta); } catch (eS) {}
+      } else {
+        var next = Math.max(0, Math.min(1, Math.round((before + delta) * 10) / 10));
+        var slider = document.getElementById("xr-volume");
+        if (slider) {
+          slider.value = String(next);
+          try { slider.dispatchEvent(new Event("input", { bubbles: true })); } catch (eI) {}
+        } else {
+          var video = document.getElementById("chroma-stream");
+          if (video) {
+            try { video.volume = next; video.muted = next <= 0; } catch (eV) {}
+          }
+        }
+      }
+      var after = this.readVolume();
+      try { xrLog("hand-volume", { dir: delta > 0 ? "up" : "down", from: before, to: after }); } catch (eL) {}
+      return after;
+    },
+    showVolume: function (v) {
+      if (v <= 0) this.showProgress(1, 0xff4040);
+      else this.showProgress(v, 0x40c8ff);
+    },
+    // Index up / down held = volume steps. true while the gesture (or its level display) owns the ring.
+    volumeTick: function (dir, now) {
+      if (window.__xrHandVolume === false || !dir) {
+        this._volDir = 0;
+        if (this._volShowUntil && now < this._volShowUntil) return true;
+        this._volShowUntil = 0;
+        return false;
+      }
+      var holdMs = Number(window.__xrHandVolumeHoldMs) > 0 ? Number(window.__xrHandVolumeHoldMs) : 400;
+      var repeatMs = Number(window.__xrHandVolumeRepeatMs) > 0 ? Number(window.__xrHandVolumeRepeatMs) : 400;
+      if (dir !== this._volDir) {
+        this._volDir = dir;
+        this._volSince = now;
+        this._volNext = now + holdMs;
+      }
+      var v = this.readVolume();
+      if (now >= this._volNext) {
+        v = this.stepVolume(dir * 0.1);
+        this._volNext = now + repeatMs;
+      }
+      this._volShowUntil = now + 800;
+      this.showVolume(v);
+      return true;
     },
     showProgress: function (p, color) {
       var cam = this.el.camera;
@@ -2213,6 +2325,7 @@
       var down = { left: false, right: false };
       var thumbs = { left: false, right: false };
       var best = 0;
+      var point = 0;
       var sources = session.inputSources || [];
       for (var i = 0; i < sources.length; i++) {
         var src = sources[i];
@@ -2221,6 +2334,12 @@
         try { pose = this.handPose(frame, refSpace, src.hand); } catch (eJ) {}
         down[src.handedness] = pose === "down";
         thumbs[src.handedness] = pose === "up";
+        if (!pose) {
+          var pt = 0;
+          try { pt = this.pointPose(frame, refSpace, src.hand); } catch (eP) {}
+          // Both hands pointing opposite ways = no volume change.
+          if (pt) point = point && point !== pt ? 2 : pt;
+        }
         if (pose !== "down") continue;
         if (!this._down[src.handedness]) this._down[src.handedness] = now;
         best = Math.max(best, (now - this._down[src.handedness]) / holdMs);
@@ -2257,7 +2376,16 @@
       }
       this._thumbs = 0;
       if (window.__xrHandPinchOnly) {
+        this._volDir = 0;
+        this._volShowUntil = 0;
         this.showProgress(0);
+        return;
+      }
+      // Index up / down = volume, unless a thumbs down is filling the exit ring.
+      if (best > 0) {
+        this._volDir = 0;
+        this._volShowUntil = 0;
+      } else if (this.volumeTick(point === 2 ? 0 : point, now)) {
         return;
       }
       this.showProgress(best);
