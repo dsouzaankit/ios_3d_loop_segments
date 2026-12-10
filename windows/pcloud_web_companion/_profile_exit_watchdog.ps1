@@ -129,8 +129,8 @@ if (Get-Command Start-QuestCleanupOnExit -ErrorAction SilentlyContinue) {
     try { Start-QuestCleanupOnExit -LanUrl (Get-QuestCompanionLanUrl -ExtensionDir $PSScriptRoot) } catch {}
 }
 Stop-ProfileChrome -Dir $ProfileDir
-# RGB webcam: release the dead companion's hold (windows_tools Set-RgbWebcam.ps1). Back on only if
-# no 3d_playlist_local workflow still holds it and a hold turned it off. Never throws.
+# RGB webcam: release the dead companion's hold (windows_tools Set-RgbWebcam.ps1). Back on 30 min
+# later, only if no 3d_playlist_local workflow still holds it and a hold turned it off. Never throws.
 try {
     . (Join-Path $WindowsLib "WindowsToolsPath.ps1")
     $r = Invoke-WindowsToolsRgbWebcam -HolderPid $ParentPid
