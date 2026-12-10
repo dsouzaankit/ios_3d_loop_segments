@@ -1123,6 +1123,11 @@ function Stop-LoopSegmentsPhoneRcloneMount {
     $stoppedPs = 0
     $selfPid = $PID
 
+    # Close Explorer tabs on the mount before it disappears (else "Location is not available").
+    foreach ($letter in @($letters)) {
+        try { [void](Close-LoopSegmentsExplorerWindowsOnDrive -DriveRoot "${letter}:\") } catch {}
+    }
+
     Get-LoopSegmentsWin32Processes -Name 'rclone.exe' | ForEach-Object {
         $cmd = [string]$_.CommandLine
         if (-not (Test-LoopSegmentsRcloneCommandLineIsOurMount -CommandLine $cmd)) { return }
@@ -2055,6 +2060,38 @@ function Wait-LoopSegmentsDriveReady {
     return $false
 }
 
+function Close-LoopSegmentsExplorerWindowsOnDrive {
+    <#
+    .SYNOPSIS
+      Silently close Explorer windows/tabs showing a folder on DriveRoot (e.g. L:\).
+
+    .DESCRIPTION
+      When the phone mount goes away, an Explorer tab still on L:\... shows a
+      "Location is not available" dialog on its next refresh. Closing the tab first
+      avoids that. Matches on LocationURL only (file:///L:/...) so a dead WinFsp
+      drive is never touched. Returns how many were closed.
+    #>
+    param([Parameter(Mandatory = $true)][string] $DriveRoot)
+    $letter = $DriveRoot.Trim()
+    if ($letter.Length -lt 1) { return 0 }
+    $letter = $letter.Substring(0, 1)
+    $urlRx = '(?i)^file:///{0}:(/|$)' -f [regex]::Escape($letter)
+    $closed = 0
+    try {
+        $app = New-Object -ComObject Shell.Application
+        foreach ($win in @($app.Windows())) {
+            try {
+                if ([string]$win.FullName -notmatch '(?i)\\explorer\.exe$') { continue }
+                if ([string]$win.LocationURL -match $urlRx) {
+                    $win.Quit()
+                    $closed++
+                }
+            } catch {}
+        }
+    } catch {}
+    return $closed
+}
+
 function Update-ExplorerForMappedDrive {
     param(
         [Parameter(Mandatory = $true)][string] $DriveRoot,
@@ -2062,6 +2099,10 @@ function Update-ExplorerForMappedDrive {
     )
     $root = $DriveRoot.Trim()
     if ($root -notmatch '\\$') { $root = "$root\" }
+    if ($Removed) {
+        # Before any refresh: a refresh of a tab still on the dead drive is what pops the error.
+        [void](Close-LoopSegmentsExplorerWindowsOnDrive -DriveRoot $root)
+    }
     if (-not $Removed) {
         if (-not (Wait-LoopSegmentsDriveReady -DriveRoot $root)) {
             Write-Verbose ('[explorer] {0} not answering volume queries yet; notifying anyway' -f $root)
@@ -2106,8 +2147,8 @@ function Update-ExplorerForMappedDrive {
                 $title = [string]$win.LocationName
                 $isThisPc = ($url -match '20D04FE0-3AEA-1069-A2D8-08002B30309D') -or
                     ($title -match '^(This PC|Computer)$')
-                $isDrive = ($url -match $driveToken) -or
-                    ($title -match ('^{0}' -f [regex]::Escape($root.TrimEnd('\'))))
+                $isDrive = (-not $Removed) -and (($url -match $driveToken) -or
+                    ($title -match ('^{0}' -f [regex]::Escape($root.TrimEnd('\')))))
                 if ($isThisPc -or $isDrive) {
                     $win.Refresh()
                 }

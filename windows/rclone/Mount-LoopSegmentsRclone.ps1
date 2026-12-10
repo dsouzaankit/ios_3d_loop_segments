@@ -632,6 +632,10 @@ function Watch-LoopSegmentsRcloneMount {
             if ($downFor -ge $DownSeconds) {
                 Write-Warning ('[lan-watch] Phone LAN unreachable for {0}s - killing rclone and exiting (avoids Explorer hang on dead L:).' -f $DownSeconds)
                 try {
+                    $n = Close-LoopSegmentsExplorerWindowsOnDrive -DriveRoot $DriveRoot
+                    if ($n -gt 0) { Write-Host ('[lan-watch] Closed {0} Explorer tab(s) on {1}' -f $n, $DriveRoot) }
+                } catch {}
+                try {
                     if (-not $RcloneProcess.HasExited) {
                         Stop-Process -Id $RcloneProcess.Id -Force -ErrorAction SilentlyContinue
                     }
