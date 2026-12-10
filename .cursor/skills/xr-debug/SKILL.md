@@ -49,6 +49,9 @@ An empty ring after a Quest session can mean the `/xr` debug POST was refused (4
 | `playback-waiting` / `playback-stalled` / `playback-resumed` | The `<video>` ran out of data / got no network data for ~3 s / played again (`ms` = how long). Each carries `t`, `dur`, `ahead` (seconds buffered past the playhead), `readyState`, `networkState`, `name` |
 | `playback-nudge` / `playback-nudge-ok` | Stall watchdog: no progress for 3 s → `how: pause-play`, 6 s → `how: seek` (same spot, fresh Range request); `-ok` = it moved again (`nudges`, `ms`) |
 | `stall-advance` | Still stuck: 6 s within 8 s of the end, or 20 s anywhere, skipped to the next clip (never on the sparse `_working` file or a one-clip playlist) |
+| `lists-ok` | `status_lists.json` refresh answered (build 477+): `loop` = loop segments with a size, `files`, `ms` |
+| `lists-failed` / `lists-recovered` | Refresh got no answer (`reason`: `timeout 8 s`, `HTTP 401`, …; `from: media-error` = a load error found it). The page kept the last list and retried every 5 s. `-recovered` arrives once the phone answers: `failedMs`, `tries`. The `-failed` lines are usually lost, because the POST cannot reach the phone either |
+| `media-error` | `<video>` load error: `code`, `msg`, `wantPlay`. With the phone unreachable the page stays in VR / AR and resumes the clip on recovery |
 
 ## Classify
 
@@ -60,6 +63,7 @@ An empty ring after a Quest session can mean the `/xr` debug POST was refused (4
 | First VR after AR black, second fine | Expect `xr-enabled-fixed` at `ticks:1`. Still black with it = a new cause; `xr-probe` (build 407 to 416, git history) logged session, dome and blit state to compare sessions |
 | Black preview or white dome on a plain clip after Chroma | `post-av1-canvas` size jump; expect `canvas-tex-reset` right after it |
 | Wrong codec path | `codec av1:true` on an HEVC file → sniff false positive |
+| Silence in the ring for minutes, then `lists-recovered` | Quest could not reach the phone for `failedMs` (Quest off the hotspot, phone busy). Before build 477 this looked like an `exit-vr` without a hand gesture, then nothing until a reload, and op_00 / op_01 listed without sizes |
 | Clip freezes mid-play until Pause / Play | `playback-waiting` with `ahead: 0` then `playback-nudge-ok` = the buffer ran dry (Wi-Fi headroom vs. the clip's bitrate). `ahead` well above 0 while stuck = not the network: decoder or render path |
 
 ## Fix rules

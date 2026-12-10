@@ -711,14 +711,113 @@
       renderFileList();
     }
   }
-  function refreshPlaylists() {
-    setLabel("Refreshing file list…");
-    return fetch("status_lists.json", { cache: "no-store" })
-      .then(function (r) { return r.json(); })
-      .then(function (j) { applyFiles(j && j.files); })
-      .catch(function () {
-        applyFiles([]);
-        setLabel("Could not refresh status_lists.json");
+  // A failed status_lists.json (phone busy / Quest briefly off the hotspot) is not an empty folder.
+  // Keep the last good list instead of falling back to size-less op_00/op_01 placeholders (which
+  // look like "both segments missing"), retry every LISTS_RETRY_MS, and log the outage once the
+  // phone answers again (xr_debug posts made while it is unreachable are lost).
+  var LISTS_RETRY_MS = 5000;
+  var LISTS_RETRY_MAX_MS = 10 * 60 * 1000;
+  var LISTS_TIMEOUT_MS = 8000;
+  var haveGoodLists = false;
+  var listsOutage = null; // { since, tries, reason }
+  var listsRetryTimer = 0;
+  function loopCount(files) {
+    var n = 0;
+    (Array.isArray(files) ? files : []).forEach(function (f) {
+      if (f && isLoopSegmentName(f.name) && Number(f.bytes) > 0) n++;
+    });
+    return n;
+  }
+  function fetchListsJSON() {
+    var ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, LISTS_TIMEOUT_MS) : 0;
+    return fetch("status_lists.json", { cache: "no-store", signal: ctrl ? ctrl.signal : undefined })
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
+      .then(function (j) {
+        if (!j || !Array.isArray(j.files)) throw new Error("no files array");
+        return j.files;
+      })
+      .catch(function (e) {
+        var why = e && e.name === "AbortError" ? "timeout " + LISTS_TIMEOUT_MS / 1000 + " s" : String((e && e.message) || e);
+        throw new Error(why);
+      })
+      .finally(function () { if (timer) clearTimeout(timer); });
+  }
+  // Recovery after an outage: update the lists without restarting a clip that still plays;
+  // reload the current one (by name) only if the video errored or stalled out while we waited.
+  function applyFilesKeepingPlayback(files) {
+    var current = activePlaylist()[index];
+    var curName = current && current.name;
+    loopPlaylist = buildLoopPlaylist(files);
+    workingPlaylist = buildWorkingPlaylist(files);
+    archivePlaylist = buildArchivePlaylist(files);
+    var list = activePlaylist();
+    if (!list.length) {
+      setLabel(emptyLabel());
+      renderFileList();
+      return;
+    }
+    var at = -1;
+    list.forEach(function (it, i) { if (at < 0 && it.name === curName) at = i; });
+    var broken = !!(video && (video.error || !video.src || (wantPlay && video.readyState < 2)));
+    if (at < 0 || broken) {
+      loadIndex(at < 0 ? Math.min(index, list.length - 1) : at, wantPlay);
+      return;
+    }
+    index = at;
+    setLabel("[" + modeTag() + "] " + (index + 1) + "/" + list.length + ": " + list[index].name);
+    renderFileList();
+  }
+  function scheduleListsRetry() {
+    if (listsRetryTimer || !listsOutage) return;
+    if (Date.now() - listsOutage.since > LISTS_RETRY_MAX_MS) {
+      setLabel("Phone still not answering after " + Math.round(LISTS_RETRY_MAX_MS / 60000)
+        + " min (" + listsOutage.reason + ") — tap Refresh list to try again");
+      return;
+    }
+    listsRetryTimer = setTimeout(function () {
+      listsRetryTimer = 0;
+      refreshPlaylists(true);
+    }, LISTS_RETRY_MS);
+  }
+  function refreshPlaylists(auto) {
+    if (listsRetryTimer) { clearTimeout(listsRetryTimer); listsRetryTimer = 0; }
+    if (!auto) setLabel("Refreshing file list…");
+    var started = Date.now();
+    return fetchListsJSON()
+      .then(function (files) {
+        var outage = listsOutage;
+        listsOutage = null;
+        if (outage) {
+          try {
+            xrLog("lists-recovered", {
+              failedMs: Date.now() - outage.since, tries: outage.tries, reason: outage.reason,
+              loop: loopCount(files), auto: !!auto
+            });
+          } catch (eL) {}
+        } else {
+          try { xrLog("lists-ok", { loop: loopCount(files), files: files.length, ms: Date.now() - started }); } catch (eL) {}
+        }
+        if (outage && haveGoodLists) applyFilesKeepingPlayback(files);
+        else applyFiles(files);
+        haveGoodLists = true;
+      })
+      .catch(function (e) {
+        var reason = String((e && e.message) || e);
+        if (!listsOutage) listsOutage = { since: Date.now(), tries: 0, reason: reason };
+        listsOutage.tries++;
+        listsOutage.reason = reason;
+        try { xrLog("lists-failed", { reason: reason, tries: listsOutage.tries, auto: !!auto }); } catch (eL) {}
+        if (!haveGoodLists) applyFiles([]);
+        var secs = Math.round((Date.now() - listsOutage.since) / 1000);
+        setLabel("Phone not answering (" + reason + ")"
+          + (haveGoodLists ? " — kept the last file list" : " — no file list yet")
+          + "; retrying every " + LISTS_RETRY_MS / 1000 + " s"
+          + (secs >= 5 ? " (" + secs + " s so far)" : ""));
+        scheduleListsRetry();
       });
   }
   function initializePlayer() {
@@ -1014,7 +1113,8 @@
     setInterval(function () {
       var now = Date.now();
       var cur = Number(video.currentTime) || 0;
-      if (!wantPlay || video.paused || video.ended || !video.src || seekDragging) {
+      // listsOutage: the phone is not answering — the list retry resumes the clip, do not skip ahead.
+      if (!wantPlay || video.paused || video.ended || !video.src || seekDragging || listsOutage) {
         lastT = cur;
         lastMoveMs = now;
         nudges = 0;
@@ -1060,11 +1160,29 @@
   video.addEventListener("error", function () {
     var playlist = activePlaylist();
     var item = playlist[index];
-    setLabel("Could not load " + (item && item.name ? item.name : "media")
-      + (playlist.length > 1 ? " — pick another from the list" : " (export on phone first)"));
-    wantPlay = false;
-    showOverlay(true);
-    renderFileList();
+    var hadWant = wantPlay;
+    var err = video.error;
+    try { xrLog("media-error", { name: item && item.name, code: err && err.code, msg: err && err.message, wantPlay: hadWant }); } catch (eL) {}
+    function giveUp() {
+      setLabel("Could not load " + (item && item.name ? item.name : "media")
+        + (playlist.length > 1 ? " — pick another from the list" : " (export on phone first)"));
+      wantPlay = false;
+      showOverlay(true); // exits VR / AR
+      renderFileList();
+    }
+    if (!hadWant) { giveUp(); return; }
+    // The phone not answering lands here too (it used to drop you out of VR / AR mid-clip). Ask the
+    // phone first: if it does not answer, stay in the session and resume this clip once it does.
+    setLabel("Playback error — checking the phone…");
+    fetchListsJSON().then(giveUp, function (e) {
+      if (!listsOutage) {
+        listsOutage = { since: Date.now(), tries: 1, reason: String((e && e.message) || e) };
+        try { xrLog("lists-failed", { reason: listsOutage.reason, tries: 1, from: "media-error" }); } catch (eL) {}
+      }
+      setLabel("Phone not answering (" + listsOutage.reason + ") — will resume "
+        + (item && item.name ? item.name : "playback") + " when it does");
+      scheduleListsRetry();
+    });
   });
   mode = readMode();
   syncModeButtons();
