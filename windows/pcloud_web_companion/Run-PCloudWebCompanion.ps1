@@ -95,6 +95,7 @@ param(
     [switch] $KeepLocalProfile,
     [switch] $SkipGoHome,
     [switch] $SkipWifiWwwProbeOnQuit,
+    [switch] $KeepExportRunningOnQuit,
     [switch] $TetherOffOnQuit,
     [switch] $SkipTetherOffOnQuit,
     [switch] $SkipNetworkSelect,
@@ -154,6 +155,7 @@ try {
         KeepLocalProfile                = $KeepLocalProfile
         SkipGoHome                       = $SkipGoHome
         SkipWifiWwwProbeOnQuit           = $SkipWifiWwwProbeOnQuit
+        KeepExportRunningOnQuit          = $KeepExportRunningOnQuit
         TetherOffOnQuit                  = $TetherOffOnQuit
         SkipTetherOffOnQuit              = $SkipTetherOffOnQuit
         SkipNetworkSelect                = $SkipNetworkSelect

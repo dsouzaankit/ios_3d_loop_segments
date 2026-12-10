@@ -29,6 +29,8 @@ param(
     [switch]$SkipGoHome,
     # Do not POST wifi_www_probe.json before Home (default: probe Wi-Fi->www; bounce phone AP on fail).
     [switch]$SkipWifiWwwProbeOnQuit,
+    # Leave a running phone export going at quit (default: pause it first - clip goes to Paused, queue holds).
+    [switch]$KeepExportRunningOnQuit,
     # Turn the iPhone hotspot off at quit (run the "Hotspot Off" shortcut when the PC is on it over
     # Wi-Fi or the USB tether). Off by default: the phone's own unplug automation turns Hotspot off,
     # and doing it here drops the phone off USB, so a hidden Loop Segments is left on All Shortcuts
@@ -2482,6 +2484,27 @@ function Invoke-TetherOffOnFinish {
     }
 }
 
+function Invoke-PauseRunningExportOnFinish {
+    # First finish step: pause a running phone export (same as tapping Pause) while :8765 is still up.
+    if ($KeepExportRunningOnQuit) {
+        Write-Host "[export-pause] Leaving any running export going (-KeepExportRunningOnQuit)"
+        return
+    }
+    if (-not (Get-Command Suspend-LoopSegmentsPhoneExport -ErrorAction SilentlyContinue)) {
+        Write-Warning "[export-pause] Helper missing (windows\lib\LoopSegments-Windows.ps1) - skip"
+        return
+    }
+    $hostName = Get-LanConfigPhoneHost
+    $port = 0
+    try {
+        $lan = Get-Content -LiteralPath (Join-Path $ExtensionDir "lan_config.json") -Raw | ConvertFrom-Json
+        if ($null -ne $lan.lanPort -and [int]$lan.lanPort -gt 0) { $port = [int]$lan.lanPort }
+    } catch {}
+    try { [void](Suspend-LoopSegmentsPhoneExport -HostName $hostName -Port $port) } catch {
+        Write-Warning "[export-pause] $($_.Exception.Message)"
+    }
+}
+
 function Invoke-GoIphoneHome {
     # Finish-time Home; shared implementation also used after brief startup USB foreground.
     Invoke-BackgroundLoopSegmentsViaUsb -Label 'home' -FailNeedsEnter
@@ -2494,9 +2517,11 @@ function Invoke-CompanionGracefulFinish {
     $script:CompanionFinished = $true
 
     Write-Host ""
-    Write-Host "[run] Finishing companion ($Reason): Quest cleanup in the background (LAN tabs, history, SKYBOX WebDAV server, proximity sensor), close Chromium, unmap Skybox AirScreen, quit Skybox if we started it, stop rclone mount+DLNA, sync profile, clear local, Keep Alive reset, Wi-Fi->www probe, USB tethering off, Home on phone..." -ForegroundColor Cyan
+    Write-Host "[run] Finishing companion ($Reason): pause running phone export, Quest cleanup in the background (LAN tabs, history, SKYBOX WebDAV server, proximity sensor), close Chromium, unmap Skybox AirScreen, quit Skybox if we started it, stop rclone mount+DLNA, sync profile, clear local, Keep Alive reset, Wi-Fi->www probe, USB tethering off, Home on phone..." -ForegroundColor Cyan
 
     try {
+        # Pause a running export before anything can drop the phone LAN (router reboot, AP bounce, Home).
+        Invoke-PauseRunningExportOnFinish
         # Quest cleanup (LAN tabs, history, proximity sensor) runs in the background while Chromium
         # closes and the profile syncs; it needs the Wi-Fi, so it is waited for before the probe below.
         if (Get-Command Start-QuestCleanupOnExit -ErrorAction SilentlyContinue) {
@@ -2607,6 +2632,7 @@ function Start-CompanionExitWatchdog {
     if ($SkipProfileSync) { [void]$watchArgs.Add("-SkipProfileSync") }
     if ($KeepLocalProfile) { [void]$watchArgs.Add("-KeepLocalProfile") }
     if ($SkipGoHome) { [void]$watchArgs.Add("-SkipGoHome") }
+    if ($KeepExportRunningOnQuit) { [void]$watchArgs.Add("-KeepExportRunningOnQuit") }
 
     try {
         $started = Start-HiddenPowerShell -BreakAwayFromConsoleJob -ArgumentList $watchArgs.ToArray()

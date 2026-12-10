@@ -1766,6 +1766,161 @@ function Invoke-LoopSegmentsPhoneWebDavPutFile {
     Invoke-WebRequest -Method PUT -Uri $Uri -Headers $Headers -Body $bytes -ContentType $contentType -UseBasicParsing | Out-Null
 }
 
+function Invoke-LoopSegmentsPhoneDirectHttp {
+    # Phone :8765 only: bypasses the Clash/system proxy (PS 5.1-safe; no -NoProxy) with the WebDAV login.
+    # Returns @{ StatusCode; Body }. Throws only when the phone cannot be reached at all.
+    param(
+        [Parameter(Mandatory = $true)][string] $Uri,
+        [string] $Method = 'GET',
+        [string] $Body = '',
+        [string] $ContentType = 'application/json; charset=utf-8',
+        [int] $TimeoutSec = 5
+    )
+    $req = [System.Net.HttpWebRequest]::Create($Uri)
+    $req.Method = $Method
+    $req.Timeout = [Math]::Max(1, $TimeoutSec) * 1000
+    $req.ReadWriteTimeout = $req.Timeout
+    $req.Proxy = [System.Net.GlobalProxySelection]::GetEmptyWebProxy()
+    $auth = Get-LoopSegmentsPhoneWebDavAuthHeader
+    foreach ($key in $auth.Keys) { $req.Headers[$key] = [string]$auth[$key] }
+    $resp = $null
+    try {
+        # [string] params coerce $null to '': send a body only when there is one.
+        if (-not [string]::IsNullOrEmpty($Body)) {
+            $payload = [Text.Encoding]::UTF8.GetBytes($Body)
+            $req.ContentType = $ContentType
+            $req.ContentLength = $payload.Length
+            $stream = $req.GetRequestStream()
+            try { $stream.Write($payload, 0, $payload.Length) } finally { $stream.Close() }
+        }
+        try {
+            $resp = $req.GetResponse()
+        } catch [System.Net.WebException] {
+            if ($null -eq $_.Exception.Response) { throw }
+            $resp = $_.Exception.Response
+        }
+        $reader = New-Object System.IO.StreamReader($resp.GetResponseStream())
+        $text = $reader.ReadToEnd()
+        $reader.Close()
+        return @{ StatusCode = [int]$resp.StatusCode; Body = $text }
+    } finally {
+        if ($null -ne $resp) { try { $resp.Close() } catch {} }
+    }
+}
+
+function Suspend-LoopSegmentsPhoneExport {
+    <#
+      Companion quit / session cleanup: if the phone has an export running with more than
+      MinRemainingBytes (default 4 GB) of its source still to download (status.json
+      lanLive.remainingBytes, app build 477+), PUT a `pause_export` trigger (same as the LAN page /
+      app Pause: the clip goes to Paused with a resume point and the Queued FIFO holds). A smaller
+      remainder, or a phone that does not report it, keeps running. Waits for the phone's ack.
+      Soft: never throws.
+      Returns 'paused', 'not-running', 'below-threshold', 'remaining-unknown', 'unreachable',
+      'rejected' or 'no-ack'.
+    #>
+    param(
+        [string] $HostName = '',
+        [int] $Port = 0,
+        [long] $MinRemainingBytes = 4GB,
+        [int] $AckTimeoutSec = 12,
+        [string] $LogPrefix = '[export-pause]'
+    )
+    try {
+        if ([string]::IsNullOrWhiteSpace($HostName)) { $HostName = Get-LoopSegmentsLANHost }
+        if ($Port -le 0) { $Port = Get-LoopSegmentsLanPort }
+    } catch {
+        Write-Warning "$LogPrefix No phone LAN host - skip export pause"
+        return 'unreachable'
+    }
+    $base = "http://${HostName}:${Port}"
+
+    $status = $null
+    try {
+        $resp = Invoke-LoopSegmentsPhoneDirectHttp -Uri "$base/status.json" -TimeoutSec 5
+        if ($resp.StatusCode -ge 200 -and $resp.StatusCode -lt 300 -and -not [string]::IsNullOrWhiteSpace($resp.Body)) {
+            $status = $resp.Body | ConvertFrom-Json
+        }
+    } catch {}
+    if ($null -eq $status) {
+        Write-Host "$LogPrefix Phone LAN ($base) not reachable - cannot pause a running export"
+        return 'unreachable'
+    }
+    $phase = ''
+    $name = ''
+    $exportProp = $status.PSObject.Properties['exportSource']
+    if ($null -ne $exportProp -and $null -ne $exportProp.Value) {
+        $p = $exportProp.Value.PSObject.Properties['phase']
+        if ($null -ne $p) { $phase = [string]$p.Value }
+        $n = $exportProp.Value.PSObject.Properties['displayName']
+        if ($null -ne $n) { $name = [string]$n.Value }
+    }
+    if ($phase -ne 'running') {
+        Write-Host "$LogPrefix No export running on the phone - nothing to pause"
+        return 'not-running'
+    }
+
+    $label = if ([string]::IsNullOrWhiteSpace($name)) { 'export' } else { $name }
+    $remaining = $null
+    $liveProp = $status.PSObject.Properties['lanLive']
+    if ($null -ne $liveProp -and $null -ne $liveProp.Value) {
+        $r = $liveProp.Value.PSObject.Properties['remainingBytes']
+        if ($null -ne $r -and $null -ne $r.Value) {
+            try { $remaining = [long]$r.Value } catch { $remaining = $null }
+        }
+    }
+    $limitGb = '{0:N1} GB' -f ($MinRemainingBytes / 1GB)
+    if ($null -eq $remaining) {
+        Write-Host "$LogPrefix $label is running, but the phone does not report bytes left (needs app build 477+; not for a pCloud transcoded file) - leaving it running"
+        return 'remaining-unknown'
+    }
+    $leftGb = '{0:N2} GB' -f ($remaining / 1GB)
+    if ($remaining -le $MinRemainingBytes) {
+        Write-Host "$LogPrefix $label has $leftGb left to download (not over $limitGb) - leaving it running"
+        return 'below-threshold'
+    }
+    Write-Host "$LogPrefix $label has $leftGb left to download (over $limitGb)"
+    $triggerId = "companion-quit-pause-$([guid]::NewGuid().ToString('N'))"
+    $trigger = @{ version = 1; command = 'pause_export'; id = $triggerId } | ConvertTo-Json -Compress
+    Write-Host "$LogPrefix Pausing running export ($label)..."
+    try {
+        $put = Invoke-LoopSegmentsPhoneDirectHttp -Uri "$base/pcld_ios_media/scripts/export_trigger.json" `
+            -Method PUT -Body $trigger -TimeoutSec 10
+        if ($put.StatusCode -lt 200 -or $put.StatusCode -ge 300) {
+            Write-Warning "$LogPrefix Pause trigger PUT failed: HTTP $($put.StatusCode)"
+            return 'unreachable'
+        }
+    } catch {
+        Write-Warning "$LogPrefix Pause trigger PUT failed: $($_.Exception.Message)"
+        return 'unreachable'
+    }
+
+    $deadline = (Get-Date).AddSeconds([Math]::Max(1, $AckTimeoutSec))
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 700
+        try {
+            $ackResp = Invoke-LoopSegmentsPhoneDirectHttp -Uri "$base/pcld_ios_media/scripts/export_trigger.ack.json" -TimeoutSec 4
+            if ($ackResp.StatusCode -lt 200 -or $ackResp.StatusCode -ge 300) { continue }
+            $ack = $ackResp.Body | ConvertFrom-Json
+        } catch { continue }
+        if ($null -eq $ack) { continue }
+        $idProp = $ack.PSObject.Properties['triggerId']
+        if ($null -eq $idProp -or [string]$idProp.Value -ne $triggerId) { continue }
+        $ackStatus = [string]$ack.status
+        $ackMsg = [string]$ack.message
+        if ($ackStatus -eq 'accepted') {
+            Write-Host "$LogPrefix Paused $label (resume it from Paused on the phone or the LAN page)" -ForegroundColor Green
+            return 'paused'
+        }
+        if ($ackStatus -eq 'rejected' -or $ackStatus -eq 'error') {
+            Write-Host "$LogPrefix Phone did not pause: $ackMsg"
+            return 'rejected'
+        }
+    }
+    Write-Warning "$LogPrefix No ack within ${AckTimeoutSec}s - the phone picks the pause up when Loop Segments next polls (foreground / exporting / Keep Alive)"
+    return 'no-ack'
+}
+
 function Test-LoopSegmentsWinFspInstalled {
     $settings = Get-LoopSegmentsWindowsSettings
     if ($settings.skipWinFspCheck) { return $true }

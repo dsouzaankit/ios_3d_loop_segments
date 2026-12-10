@@ -319,11 +319,32 @@ final class ExportPlaybackState: @unchecked Sendable {
         } else {
             mode = "sparse"
         }
-        return [
+        var payload: [String: Any] = [
             "exportMode": mode,
             "dashboardLines": lanDashboardLines(),
             "playableStatusLine": Self.lanPlayableStatusLine(snap: snap),
         ]
+        // PC companion quit pauses the export only when a lot is still to download.
+        if snap.totalFileBytes > 0 {
+            payload["totalBytes"] = snap.totalFileBytes
+        }
+        if let remaining = Self.remainingSourceBytes(snap: snap) {
+            payload["remainingBytes"] = remaining
+        }
+        return payload
+    }
+
+    /// Source bytes not yet on the phone: vanilla = past the sequential download, sparse = outside the
+    /// filled spans. nil when unknown (no size yet, or pCloud transcoded working file).
+    private static func remainingSourceBytes(snap: Snapshot) -> Int64? {
+        let total = snap.totalFileBytes
+        guard total > 0, !snap.pcloudTranscodedWorkingActive else { return nil }
+        if snap.vanillaDownloadActive {
+            return max(0, total - max(0, snap.vanillaDownloadedBytes))
+        }
+        var dense: Int64 = 0
+        for span in snap.filledSpans { dense += span.upperBound - span.lowerBound + 1 }
+        return max(0, total - dense)
     }
 
     /// LAN poll during active export — refresh file size + head/tail probes only (keep in-memory spans).

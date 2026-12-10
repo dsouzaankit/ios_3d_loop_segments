@@ -19,7 +19,8 @@ param(
     [switch] $SkipProfileSync,
     [switch] $KeepLocalProfile,
     [Parameter(Mandatory = $false)]
-    [switch] $SkipGoHome
+    [switch] $SkipGoHome,
+    [switch] $KeepExportRunningOnQuit
 )
 
 $ErrorActionPreference = "Continue"
@@ -118,6 +119,17 @@ if (Test-Path -LiteralPath $GracefulMarkerPath) {
 
 # Ungraceful close (console X, kill, crash): finish the companion session.
 Write-Host "[watchdog] Parent gone without graceful marker - clearing Quest Browser history, turning the Quest proximity sensor back on, closing Chromium, dropping Skybox shares, quitting Skybox if we started it, syncing profile"
+if (-not $KeepExportRunningOnQuit -and (Get-Command Suspend-LoopSegmentsPhoneExport -ErrorAction SilentlyContinue)) {
+    # Same as a graceful finish: pause a running phone export first (clip -> Paused, queue holds).
+    $wdHost = ''
+    $wdPort = 0
+    try {
+        $wdLan = Get-Content -LiteralPath (Join-Path $PSScriptRoot "lan_config.json") -Raw | ConvertFrom-Json
+        $wdHost = [string]$wdLan.phoneLanHost
+        if ($null -ne $wdLan.lanPort -and [int]$wdLan.lanPort -gt 0) { $wdPort = [int]$wdLan.lanPort }
+    } catch {}
+    try { [void](Suspend-LoopSegmentsPhoneExport -HostName $wdHost -Port $wdPort -LogPrefix '[watchdog]') } catch {}
+}
 if (Get-Command Start-QuestCleanupOnExit -ErrorAction SilentlyContinue) {
     try { Start-QuestCleanupOnExit -LanUrl (Get-QuestCompanionLanUrl -ExtensionDir $PSScriptRoot) } catch {}
 }

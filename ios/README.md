@@ -14,6 +14,8 @@
 
 Build **1.0.6+** uses **AVFoundation** stream copy to `op_00.mp4` / `op_01.mp4` (no embedded ffmpeg). Required on **iOS 26.x** (ffmpeg-kit crashes at launch).
 
+**Build 477 (1.3.1):** `status.json` `lanLive` (during an export) adds `totalBytes` and `remainingBytes` (source bytes not yet on the phone; left out for a pCloud transcoded working file). The PC companion pauses a running export at quit only when `remainingBytes` is over 4 GB.
+
 **Build 476 (1.3.1):** Quest /xr launch screen: **Launch Engine** is always centred, on its own line with the playlist status under it (a short status such as `[Loop] 1/12: op_001.mp4` used to sit beside the button and push it off centre).
 
 **Build 475 (1.3.1):** Quest /xr launch screen fits without scrolling: **Launch Engine** and the playlist status sit right under the title, the long intro, secure-context and chroma notes are folded into a collapsed **Help** section, and the file list is a little shorter.
