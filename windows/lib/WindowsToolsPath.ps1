@@ -32,3 +32,24 @@ function Get-WindowsToolsScript {
     if (Test-Path -LiteralPath $p -PathType Leaf) { return $p }
     return $null
 }
+
+# Set-RgbWebcam.ps1 for one holder: -Hold turns the RGB webcam off under HolderPid, else releases that
+# hold (back on only if no other holder is left and a hold turned it off). Returns the script's result
+# (Ok, Message) or $null; throws only when the script is missing.
+function Invoke-WindowsToolsRgbWebcam {
+    param(
+        [switch] $Hold,
+        [Parameter(Mandatory = $true)][int] $HolderPid,
+        [string] $HolderName = ''
+    )
+    $path = Get-WindowsToolsScript -Name 'Set-RgbWebcam.ps1'
+    if (-not $path) { throw 'windows_tools\Set-RgbWebcam.ps1 not found (set WINDOWS_TOOLS_REPO)' }
+    $a = @{ NoPrompt = $true; PassThru = $true; Quiet = $true; HolderPid = $HolderPid }
+    if ($Hold) {
+        $a.Hold = $true
+        if ($HolderName) { $a.HolderName = $HolderName }
+    } else {
+        $a.Release = $true
+    }
+    @(& $path @a 3>$null 6>$null | Where-Object { $_ -and $_.PSObject.Properties['Ok'] }) | Select-Object -Last 1
+}

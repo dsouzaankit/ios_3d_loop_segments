@@ -2257,11 +2257,8 @@ function Update-ExplorerForMappedDrive {
     if ($Removed) {
         # Before any refresh: a refresh of a tab still on the dead drive is what pops the error.
         [void](Close-LoopSegmentsExplorerWindowsOnDrive -DriveRoot $root)
-    }
-    if (-not $Removed) {
-        if (-not (Wait-LoopSegmentsDriveReady -DriveRoot $root)) {
-            Write-Verbose ('[explorer] {0} not answering volume queries yet; notifying anyway' -f $root)
-        }
+    } elseif (-not (Wait-LoopSegmentsDriveReady -DriveRoot $root)) {
+        Write-Verbose ('[explorer] {0} not answering volume queries yet; notifying anyway' -f $root)
     }
     try {
         # Open Explorer tabs (nav pane / This PC) update on WM_DEVICECHANGE, not on SHChangeNotify.
