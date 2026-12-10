@@ -105,6 +105,7 @@ param(
     [switch] $SkipClashMdnsRoute,
     [switch] $EnsureAltServer,
     [switch] $SkipOpenLanTabOnStart,
+    [switch] $KeepRgbWebcam,
     [switch] $NoTranscript,
     [string] $StartUrl = "https://my.pcloud.com"
 )
@@ -165,6 +166,7 @@ try {
         SkipClashMdnsRoute              = $SkipClashMdnsRoute
         EnsureAltServer                 = $EnsureAltServer
         SkipOpenLanTabOnStart           = $SkipOpenLanTabOnStart
+        KeepRgbWebcam                   = $KeepRgbWebcam
         NoTranscript                    = $NoTranscript
         NoWaitEnterOnFatal              = $true
         StartUrl                        = $StartUrl

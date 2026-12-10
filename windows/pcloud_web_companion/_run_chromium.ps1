@@ -57,6 +57,10 @@ param(
     [switch]$EnsureAltServer,
     # Do not open http://phoneLanHost:lanPort/ as a 2nd Chromium tab on launch (default: open, leave focus on pCloud).
     [switch]$SkipOpenLanTabOnStart,
+    # Do not turn the laptop's RGB webcam off for the session (default: off at start so Windows Hello
+    # face unlock uses the IR webcam alone and works in low light; back on at quit if we turned it off).
+    # Needs P:\all_scripts\windows_tools\Set-RgbWebcam.ps1 -Register once (elevated tasks, no UAC per run).
+    [switch]$KeepRgbWebcam,
     # Do not Start-Transcript companion console to logs\companion-console-*.log.
     [switch]$NoTranscript,
     [string]$StartUrl = "https://my.pcloud.com"
@@ -2505,6 +2509,40 @@ function Invoke-PauseRunningExportOnFinish {
     }
 }
 
+# RGB webcam off for the session (Windows Hello IR face unlock in low light). A hold in the shared
+# windows_tools\Set-RgbWebcam.ps1 (this companion's PID), so a 3d_playlist_local workflow holding it
+# too keeps it off until the last of them ends; back on only if a hold turned it off. A crashed or
+# X-closed companion's hold is dropped by the watchdog's release, or by the next hold / release.
+. (Join-Path (Split-Path -Parent $PSScriptRoot) "lib\WindowsToolsPath.ps1")
+$RgbWebcamScript = Get-WindowsToolsScript -Name "Set-RgbWebcam.ps1"
+
+# Runs the script (never throws: no webcam = "nothing to do") and prints its message.
+function Invoke-CompanionRgbWebcam {
+    param([switch] $Hold)
+    if (-not $RgbWebcamScript) {
+        Write-Warning "[webcam] windows_tools\Set-RgbWebcam.ps1 not found (set WINDOWS_TOOLS_REPO) - RGB webcam left as it is"
+        return
+    }
+    $a = @{ NoPrompt = $true; PassThru = $true; Quiet = $true; HolderPid = $PID }
+    if ($Hold) { $a.Hold = $true; $a.HolderName = 'Loop Segments companion' } else { $a.Release = $true }
+    $r = @(& $RgbWebcamScript @a 3>$null 6>$null | Where-Object { $_ -and $_.PSObject.Properties['Ok'] }) | Select-Object -Last 1
+    if (-not $r) { Write-Warning "[webcam] no result from $RgbWebcamScript"; return }
+    if ($r.Ok) { Write-Host "[webcam] $($r.Message)" } else { Write-Warning "[webcam] $($r.Message)" }
+}
+
+function Invoke-RgbWebcamOffOnStart {
+    if ($KeepRgbWebcam) {
+        Write-Host "[webcam] Leaving the RGB webcam as it is (-KeepRgbWebcam)"
+        return
+    }
+    Invoke-CompanionRgbWebcam -Hold
+}
+
+function Invoke-RgbWebcamOnAtFinish {
+    # Always release (a no-op without a hold): on only if no workflow still holds it.
+    Invoke-CompanionRgbWebcam
+}
+
 function Invoke-GoIphoneHome {
     # Finish-time Home; shared implementation also used after brief startup USB foreground.
     Invoke-BackgroundLoopSegmentsViaUsb -Label 'home' -FailNeedsEnter
@@ -2569,6 +2607,8 @@ function Invoke-CompanionGracefulFinish {
     } finally {
         # If finish failed before the probe, still let the Quest cleanup finish (no-op if already waited).
         if (Get-Command Wait-QuestCleanupOnExit -ErrorAction SilentlyContinue) { try { Wait-QuestCleanupOnExit } catch {} }
+        # Here (not in the try) so a failed finish still turns the RGB webcam back on.
+        try { Invoke-RgbWebcamOnAtFinish } catch { Write-Warning "[webcam] $($_.Exception.Message)" }
         try { Stop-CompanionConsoleTranscript } catch {}
         # Marker only after finish attempt so a killed-mid-sync console X still lets the watchdog upload.
         try {
@@ -2883,6 +2923,13 @@ if (-not $DetachChromium) {
     }
 }
 
+if (-not $script:CompanionShutdownRequested) {
+    try {
+        Invoke-RgbWebcamOffOnStart
+    } catch {
+        Write-Warning "[webcam] $($_.Exception.Message)"
+    }
+}
 if (-not $script:CompanionShutdownRequested) {
     try {
         Invoke-EnsureSkyboxDesktop

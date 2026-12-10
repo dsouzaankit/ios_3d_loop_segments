@@ -134,6 +134,22 @@ if (Get-Command Start-QuestCleanupOnExit -ErrorAction SilentlyContinue) {
     try { Start-QuestCleanupOnExit -LanUrl (Get-QuestCompanionLanUrl -ExtensionDir $PSScriptRoot) } catch {}
 }
 Stop-ProfileChrome -Dir $ProfileDir
+# RGB webcam: release the dead companion's hold (windows_tools Set-RgbWebcam.ps1). Back on only if
+# no 3d_playlist_local workflow still holds it and a hold turned it off. Never throws.
+$rgbScript = $null
+try {
+    . (Join-Path $WindowsLib "WindowsToolsPath.ps1")
+    $rgbScript = Get-WindowsToolsScript -Name "Set-RgbWebcam.ps1"
+} catch {}
+if ($rgbScript) {
+    try {
+        $r = @(& $rgbScript -Release -HolderPid $ParentPid -NoPrompt -PassThru -Quiet 3>$null 6>$null |
+            Where-Object { $_ -and $_.PSObject.Properties['Ok'] }) | Select-Object -Last 1
+        if ($r) { Write-Host "[watchdog] RGB webcam: $($r.Message)" }
+    } catch {
+        Write-Host "[watchdog] RGB webcam: $($_.Exception.Message)"
+    }
+}
 if (Get-Command Remove-LoopSegmentsSkyboxRcloneFolderMapping -ErrorAction SilentlyContinue) {
     try { Remove-LoopSegmentsSkyboxRcloneFolderMapping } catch {}
 }
