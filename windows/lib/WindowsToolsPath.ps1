@@ -34,8 +34,8 @@ function Get-WindowsToolsScript {
 }
 
 # Set-RgbWebcam.ps1 for one holder: -Hold turns the RGB webcam off under HolderPid, else releases that
-# hold (back on 30 min later, only if no other holder is left and a hold turned it off). Returns the script's result
-# (Ok, Message) or $null; throws only when the script is missing.
+# hold (back on 30 min later, only if no other holder is left and a hold turned it off). Returns the
+# script's result (Ok, Message) or $null; throws only when the script is missing.
 function Invoke-WindowsToolsRgbWebcam {
     param(
         [switch] $Hold,

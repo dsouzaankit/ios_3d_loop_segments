@@ -58,7 +58,8 @@ param(
     # Do not open http://phoneLanHost:lanPort/ as a 2nd Chromium tab on launch (default: open, leave focus on pCloud).
     [switch]$SkipOpenLanTabOnStart,
     # Do not turn the laptop's RGB webcam off for the session (default: off at start so Windows Hello
-    # face unlock uses the IR webcam alone and works in low light; back on 30 min after quit if we turned it off).
+    # face unlock uses the IR webcam alone and works in low light; back on 30 min after quit if we
+    # turned it off).
     # Needs P:\all_scripts\windows_tools\Set-RgbWebcam.ps1 -Register once (elevated tasks, no UAC per run).
     [switch]$KeepRgbWebcam,
     # Do not Start-Transcript companion console to logs\companion-console-*.log.
@@ -2506,8 +2507,9 @@ function Invoke-PauseRunningExportOnFinish {
 
 # RGB webcam off for the session (Windows Hello IR face unlock in low light). A hold in the shared
 # windows_tools\Set-RgbWebcam.ps1 (this companion's PID), so a 3d_playlist_local workflow holding it
-# too keeps it off until the last of them ends; back on 30 min later, only if a hold turned it off. A crashed or
-# X-closed companion's hold is dropped by the watchdog's release, or by the next hold / release.
+# too keeps it off until the last of them ends; back on 30 min later, only if a hold turned it off.
+# A crashed or X-closed companion's hold is dropped by the watchdog's release, or by the next hold /
+# release.
 . (Join-Path (Split-Path -Parent $PSScriptRoot) "lib\WindowsToolsPath.ps1")
 
 # Hold (start) or release (finish, a no-op without a hold) and print the message. Never throws.
@@ -2595,7 +2597,7 @@ function Invoke-CompanionGracefulFinish {
     } finally {
         # If finish failed before the probe, still let the Quest cleanup finish (no-op if already waited).
         if (Get-Command Wait-QuestCleanupOnExit -ErrorAction SilentlyContinue) { try { Wait-QuestCleanupOnExit } catch {} }
-        # Here (not in the try) so a failed finish still turns the RGB webcam back on.
+        # Here (not in the try) so a failed finish still releases the RGB webcam hold.
         Invoke-CompanionRgbWebcam
         try { Stop-CompanionConsoleTranscript } catch {}
         # Marker only after finish attempt so a killed-mid-sync console X still lets the watchdog upload.
