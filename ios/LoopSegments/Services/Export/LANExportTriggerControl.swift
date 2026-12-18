@@ -402,6 +402,20 @@ enum LANExportTriggerControl {
                     resolveNote = "folder list"
                 } catch {
                     let folderError = error.localizedDescription
+                    if WebDAVMediaSession.isPCloudUnreachable(error) {
+                        let kept = PendingExportQueue.shared.holdForPCloudOutage(triggerId: trigger.id)
+                        let next = kept ? "kept in the queue, next try in 2 min" : "try again later"
+                        let message = "pCloud WebDAV is not responding (\(folderError)) — \(next)"
+                        SearchDebugLog.log("start_export \"\(fileName)\": \(message)")
+                        ExportRuntimeLog.mirror("Export not started: \(message)")
+                        writeAck(
+                            command: trigger.command.rawValue,
+                            status: "rejected",
+                            message: message,
+                            triggerId: trigger.id
+                        )
+                        return "Trigger rejected — \(message)"
+                    }
                     SearchDebugLog.log(
                         "start_export folder resolve failed (\(folderError)) — not walking; source unavailable for \"\(fileName)\""
                     )

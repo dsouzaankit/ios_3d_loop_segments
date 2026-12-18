@@ -152,6 +152,10 @@ struct PausedExportDestinationView: View {
             SearchDebugLog.log("resume resolve UI: cancelled")
         } catch {
             SearchDebugLog.log("resume resolve UI: folder miss — \(error.localizedDescription)")
+            if WebDAVMediaSession.isPCloudUnreachable(error) {
+                resolveError = "pCloud WebDAV is not responding — try again later."
+                return
+            }
             resumeStore.markPCloudSourceUnavailable(
                 displayName: liveEntry.resolvedDisplayName,
                 href: liveEntry.href,

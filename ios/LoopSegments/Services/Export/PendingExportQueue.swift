@@ -33,6 +33,11 @@ final class PendingExportQueue: ObservableObject {
     @Published private(set) var revision: Int = 0
     /// Set when paused checkpoints are moved onto the FIFO — next `drainIfIdle` clears user Pause hold.
     private var pauseHoldReleaseRequested = false
+    /// Last item handed to the trigger file, so a pCloud outage can put it back.
+    private var lastPopped: PendingExportItem?
+    /// No automatic starts before this (pCloud was unreachable); a direct start is not held.
+    private var drainHoldUntil: Date?
+    static let outageHoldSeconds: TimeInterval = 120
 
     private init() {
         loadFromDisk()
@@ -94,8 +99,21 @@ final class PendingExportQueue: ObservableObject {
     func popFront() -> PendingExportItem? {
         guard !items.isEmpty else { return nil }
         let first = items.removeFirst()
+        lastPopped = first
         persist()
         return first
+    }
+
+    /// pCloud was unreachable while resolving `triggerId`: pause the FIFO, and put the item back if it
+    /// came from here. Returns false for a direct click, which must not start by itself later.
+    func holdForPCloudOutage(triggerId: String?) -> Bool {
+        drainHoldUntil = Date().addingTimeInterval(Self.outageHoldSeconds)
+        guard var item = lastPopped, item.id == triggerId else { return false }
+        lastPopped = nil
+        // New id: the app ignores a trigger id it has already handled.
+        item.id = UUID().uuidString
+        enqueue([item], mode: .prepend)
+        return true
     }
 
     func remove(id: String) {
@@ -182,6 +200,10 @@ final class PendingExportQueue: ObservableObject {
         if LANExportTriggerControl.hasPendingTriggerFile { return }
         // Folder resolve / startExport handoff still idle — do not pop the rest of a companion batch.
         if LANExportResolveState.shared.blocksPendingDrain { return }
+        if let hold = drainHoldUntil {
+            if Date() < hold { return }
+            drainHoldUntil = nil
+        }
         guard let next = popFront() else { return }
         let folder = next.folderPath ?? ""
         let queued = LANExportTriggerControl.queueStartExportFromFolder(

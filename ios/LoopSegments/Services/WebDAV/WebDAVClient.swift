@@ -78,7 +78,8 @@ final class WebDAVClient {
         request.setValue(credentials.authorizationHeaderValue, forHTTPHeaderField: "Authorization")
         applySignInTimeoutIfNeeded(&request, context: context)
 
-        let profile = mediaProfile(for: context)
+        let profile = listingProfile(for: context)
+        if profile == .listing { request.timeoutInterval = WebDAVMediaSession.listingRequestTimeout }
         let (data, response) = try await WebDAVMediaSession.data(for: request, profile: profile)
         guard let http = response as? HTTPURLResponse else {
             throw WebDAVError.invalidResponse
@@ -124,6 +125,13 @@ final class WebDAVClient {
 
     private func mediaProfile(for context: WebDAVHTTPContext) -> WebDAVMediaSession.Profile {
         context == .wanProbe ? .probe : .export
+    }
+
+    private func listingProfile(for context: WebDAVHTTPContext) -> WebDAVMediaSession.Profile {
+        switch context {
+        case .generic, .pausedFolderResolve: return .listing
+        default: return mediaProfile(for: context)
+        }
     }
 
     private func effectiveMaxAttempts(_ maxAttempts: Int, context: WebDAVHTTPContext) -> Int {

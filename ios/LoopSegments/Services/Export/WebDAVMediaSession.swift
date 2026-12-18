@@ -33,11 +33,17 @@ enum WebDAVMediaSession {
         /// WAN speed probe: never queues behind export connections, never waits for connectivity,
         /// a few quick retries (the probe's own 60 s cap bounds the total).
         case probe
+        /// Folder listings: must fail when pCloud is down. The export session's `waitsForConnectivity`
+        /// can hold one attempt for its whole resource timeout (1 h), leaving the app on "Starting…".
+        case listing
     }
 
     static let probeRequestTimeout: TimeInterval = 15
     /// pCloud's WebDAV hosts can drop TLS handshakes for a while; ride through a couple without hanging.
     static let probeMaxAttempts = 3
+    /// 3 tries of 20 s plus pauses = about 63 s, inside the companion's 90 s ack wait.
+    static let listingRequestTimeout: TimeInterval = 20
+    static let listingMaxAttempts = 3
 
     static let shared: URLSession = {
         let config = URLSessionConfiguration.default
@@ -76,11 +82,23 @@ enum WebDAVMediaSession {
         return URLSession(configuration: config, delegate: sessionDelegate, delegateQueue: nil)
     }()
 
+    private static let listing: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = listingRequestTimeout
+        config.timeoutIntervalForResource = 60
+        config.waitsForConnectivity = false
+        config.allowsCellularAccess = true
+        config.allowsExpensiveNetworkAccess = true
+        config.allowsConstrainedNetworkAccess = true
+        return URLSession(configuration: config, delegate: sessionDelegate, delegateQueue: nil)
+    }()
+
     private static func session(for profile: Profile) -> URLSession {
         switch profile {
         case .export: return shared
         case .signIn: return signIn
         case .probe: return probe
+        case .listing: return listing
         }
     }
 
@@ -101,6 +119,7 @@ enum WebDAVMediaSession {
         case .export: attempts = max(1, maxAttempts)
         case .signIn: attempts = 1
         case .probe: attempts = probeMaxAttempts
+        case .listing: attempts = listingMaxAttempts
         }
         var lastError: Error?
         for attempt in 1 ... attempts {
@@ -109,15 +128,23 @@ enum WebDAVMediaSession {
             } catch {
                 lastError = error
                 guard isRetriable(error), attempt < attempts, !Task.isCancelled else { throw error }
-                // Probe: 1 s, 2 s (fits its 60 s cap); export: 3 s, 6 s, … up to 30 s.
-                let delaySec = profile == .probe ? attempt : min(30, attempt * 3)
+                // Probe / listing: 1 s, 2 s; export: 3 s, 6 s, … up to 30 s.
+                let delaySec = (profile == .probe || profile == .listing) ? attempt : min(30, attempt * 3)
                 let line = "pCloud retry \(attempt + 1)/\(attempts) in \(delaySec)s: \(error.localizedDescription)"
                 log?(line)
                 if profile == .probe { ExportRuntimeLog.mirror("WAN probe: \(line)") }
+                if profile == .listing { SearchDebugLog.log("Folder listing: \(line)") }
                 try await Task.sleep(nanoseconds: UInt64(delaySec) * 1_000_000_000)
             }
         }
         throw lastError ?? URLError(.unknown)
+    }
+
+    /// pCloud could not be reached or is failing (network error, HTTP 5xx): says nothing about whether the file exists.
+    static func isPCloudUnreachable(_ error: Error) -> Bool {
+        if case WebDAVError.httpStatus(let code, _) = error { return code >= 500 }
+        let ns = error as NSError
+        return ns.domain == NSURLErrorDomain && ns.code != NSURLErrorCancelled
     }
 
     static func isRetriable(_ error: Error) -> Bool {
