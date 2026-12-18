@@ -47,7 +47,7 @@ param(
     [switch]$NoDarkMode,
     # Skip local Enter on fatal errors (Run-PCloudWebCompanion prompts once instead).
     [switch]$NoWaitEnterOnFatal,
-    # Do not check/start SKYBOX VR desktop (default: start if installed but idle).
+    # Ignored (kept for old shortcuts): the companion no longer uses the SKYBOX PC client.
     [switch]$SkipSkybox,
     # Do not check/start Virtual Desktop Streamer (default: start if idle, hide to tray).
     [switch]$SkipVirtualDesktop,
@@ -98,12 +98,6 @@ function Wait-EnterOnFatal {
 trap {
     Write-Host ""
     Write-Host ("[run] {0}" -f $_.Exception.Message) -ForegroundColor Red
-    if (Get-Command Remove-LoopSegmentsSkyboxRcloneFolderMapping -ErrorAction SilentlyContinue) {
-        try { Remove-LoopSegmentsSkyboxRcloneFolderMapping } catch {}
-    }
-    if (Get-Command Stop-LoopSegmentsSkybox -ErrorAction SilentlyContinue) {
-        try { Stop-LoopSegmentsSkybox -OnlyIfCompanionStarted } catch {}
-    }
     if (Get-Command Stop-CompanionConsoleTranscript -ErrorAction SilentlyContinue) {
         try { Stop-CompanionConsoleTranscript } catch {}
     }
@@ -149,11 +143,6 @@ if (-not (Test-Path -LiteralPath $AltServerHelper)) {
 }
 . $AltServerHelper
 
-$SkyboxHelper = Join-Path $LibDir "Get-LoopSegmentsSkybox.ps1"
-if (-not (Test-Path -LiteralPath $SkyboxHelper)) {
-    throw "Missing shared Skybox helper: $SkyboxHelper"
-}
-. $SkyboxHelper
 $VdHelper = Join-Path $LibDir "Get-LoopSegmentsVirtualDesktop.ps1"
 if (-not (Test-Path -LiteralPath $VdHelper)) {
     throw "Missing shared Virtual Desktop helper: $VdHelper"
@@ -187,15 +176,6 @@ $LegacyRepoVenv = Join-Path $ScriptDir ".venv"
 $UserDataDir = Join-Path $CompanionLocalRoot "chromium-profile"
 $RepoProfileDir = Join-Path $ScriptDir "chromium-profile"
 $RepoProfileZip = Join-Path $ScriptDir "chromium-profile.zip"
-# Drop stale "we started Skybox" only when SKYBOX is not running. If a prior companion
-# started it and left it up (crash / kill), keep the marker so this session still quits it.
-try {
-    if (Get-Command Reset-LoopSegmentsSkyboxStartedMarkerForNewSession -ErrorAction SilentlyContinue) {
-        Reset-LoopSegmentsSkyboxStartedMarkerForNewSession
-    } elseif (Get-Command Clear-LoopSegmentsSkyboxStartedMarker -ErrorAction SilentlyContinue) {
-        Clear-LoopSegmentsSkyboxStartedMarker
-    }
-} catch {}
 
 if (-not (Test-Path $ManifestPath)) {
     throw "Extension manifest not found: $ManifestPath"
@@ -1089,14 +1069,6 @@ function Wait-PhoneLanPageReachable {
     return $false
 }
 
-function Invoke-EnsureSkyboxDesktop {
-    if ($SkipSkybox) {
-        Write-Host "[skybox] Skipping SKYBOX VR desktop check (-SkipSkybox)"
-        return
-    }
-    [void](Write-LoopSegmentsSkyboxNotice -AlwaysStatus -EnsureStarted)
-}
-
 function Invoke-EnsureVirtualDesktop {
     if ($SkipVirtualDesktop) {
         Write-Host "[vd] Skipping Virtual Desktop Streamer check (-SkipVirtualDesktop)"
@@ -1506,16 +1478,6 @@ function Invoke-NotifyCompanionMountDriveInExplorer {
     Write-Host "[rclone] Refreshed Explorer for $root"
 }
 
-function Clear-CompanionSkyboxRcloneAirScreenMapping {
-    # Phone media for Quest is rclone serve dlna — do not map L:/pcld_ios_media into AirScreen.
-    if (-not (Get-Command Remove-LoopSegmentsSkyboxRcloneFolderMapping -ErrorAction SilentlyContinue)) { return }
-    try {
-        Remove-LoopSegmentsSkyboxRcloneFolderMapping
-    } catch {
-        Write-Warning "[skybox] Could not clear stale rclone Add-folders mapping: $($_.Exception.Message)"
-    }
-}
-
 function Test-RcloneDlnaProcessRunning {
     if (Get-Command Test-LoopSegmentsRcloneCommandLineIsOurDlna -ErrorAction SilentlyContinue) {
         $procs = @(Get-LoopSegmentsWin32Processes -Name 'rclone.exe' |
@@ -1554,7 +1516,6 @@ function Invoke-AttemptRcloneDlnaServeCore {
 
     if (Test-RcloneDlnaProcessRunning) {
         Write-Host '[rclone-dlna] rclone serve dlna already running for loopsegments - ok'
-        Clear-CompanionSkyboxRcloneAirScreenMapping
         return $true
     }
 
@@ -1590,7 +1551,6 @@ function Invoke-AttemptRcloneDlnaServeCore {
             try { $addr = Get-LoopSegmentsRcloneDlnaAddr } catch {}
             try { $name = Get-LoopSegmentsRcloneDlnaName } catch {}
             Write-Host ("[rclone-dlna] Serving phone WebDAV as DLNA '{0}' on {1} (Quest Network channel)." -f $name, $addr)
-            Clear-CompanionSkyboxRcloneAirScreenMapping
             return $true
         }
         if ($proc -is [System.Diagnostics.Process] -and $proc.HasExited) {
@@ -1601,7 +1561,6 @@ function Invoke-AttemptRcloneDlnaServeCore {
     }
 
     if (Test-RcloneDlnaProcessRunning) {
-        Clear-CompanionSkyboxRcloneAirScreenMapping
         return $true
     }
     Write-Warning '[rclone-dlna] DLNA console started but rclone serve not seen yet - check that console.'
@@ -1628,7 +1587,6 @@ function Invoke-AttemptRcloneMountCore {
         Write-Host "[rclone] Skipping phone mount (-SkipRcloneMount)"
         $letter = Get-CompanionMountDriveLetter
         $up = (Test-Path -LiteralPath "${letter}:\")
-        Clear-CompanionSkyboxRcloneAirScreenMapping
         return $up
     }
 
@@ -1658,7 +1616,6 @@ function Invoke-AttemptRcloneMountCore {
         $ready = [bool](Test-Path -LiteralPath $driveRoot -ErrorAction SilentlyContinue)
         if ($ready) {
             Invoke-NotifyCompanionMountDriveInExplorer -DriveLetter $letter
-            Clear-CompanionSkyboxRcloneAirScreenMapping
         }
         return $ready
     }
@@ -1695,7 +1652,6 @@ function Invoke-AttemptRcloneMountCore {
         if (Test-Path -LiteralPath $driveRoot) {
             Write-Host "[rclone] ${driveRoot} is up"
             Invoke-NotifyCompanionMountDriveInExplorer -DriveLetter $letter
-            Clear-CompanionSkyboxRcloneAirScreenMapping
             return $true
         }
         if ($proc -is [System.Diagnostics.Process] -and $proc.HasExited) {
@@ -1734,7 +1690,6 @@ function Invoke-AttemptRcloneMountCore {
         $ready = [bool](Test-Path -LiteralPath $driveRoot)
         if ($ready) {
             Invoke-NotifyCompanionMountDriveInExplorer -DriveLetter $letter
-            Clear-CompanionSkyboxRcloneAirScreenMapping
         }
         return $ready
     }
@@ -1880,7 +1835,6 @@ Start-RestLogSink
 Invoke-GatewayWifiRebootIfNeeded
 
 if ($NoLaunch) {
-    Invoke-EnsureSkyboxDesktop
     Invoke-EnsureVirtualDesktop
     Invoke-EnsureClashMdnsRoute
     Invoke-LoopSegmentsUsbLaunch
@@ -2532,7 +2486,7 @@ function Invoke-CompanionGracefulFinish {
     $script:CompanionFinished = $true
 
     Write-Host ""
-    Write-Host "[run] Finishing companion ($Reason): pause running phone export, Quest cleanup in the background (LAN tabs, history, SKYBOX WebDAV server, proximity sensor), close Chromium, unmap Skybox AirScreen, quit Skybox if we started it, stop rclone mount+DLNA, sync profile, clear local, Keep Alive reset, Wi-Fi->www probe, USB tethering off, Home on phone..." -ForegroundColor Cyan
+    Write-Host "[run] Finishing companion ($Reason): pause running phone export, Quest cleanup in the background (LAN tabs, history, SKYBOX WebDAV server, proximity sensor), close Chromium, stop rclone mount+DLNA, sync profile, clear local, Keep Alive reset, Wi-Fi->www probe, USB tethering off, Home on phone..." -ForegroundColor Cyan
 
     try {
         # Pause a running export before anything can drop the phone LAN (router reboot, AP bounce, Home).
@@ -2543,8 +2497,6 @@ function Invoke-CompanionGracefulFinish {
             try { Start-QuestCleanupOnExit -LanUrl (Get-QuestCompanionLanUrl -ExtensionDir $ExtensionDir) } catch {}
         }
         Stop-ProfileChromium -ProfileDir $UserDataDir
-        try { Remove-LoopSegmentsSkyboxRcloneFolderMapping } catch {}
-        try { Stop-LoopSegmentsSkybox -OnlyIfCompanionStarted } catch {}
         Start-Sleep -Milliseconds 500
         if (Test-LocalProfileHasContent -ProfileDir $UserDataDir) {
             Sync-ChromiumProfile -Direction Upload
@@ -2606,7 +2558,7 @@ function Register-CompanionCancelHandler {
                 $eventArgs.Cancel = $true
                 $script:CompanionShutdownRequested = $true
                 Write-Host ""
-                Write-Host "[run] Ctrl+C received - will close Chromium, unmap Skybox AirScreen, quit Skybox if we started it, stop rclone mount+DLNA, and sync profile..." -ForegroundColor Yellow
+                Write-Host "[run] Ctrl+C received - will close Chromium, stop rclone mount+DLNA, and sync profile..." -ForegroundColor Yellow
                 try { [CompanionConsoleGuard]::KillTrackedChrome() } catch {}
             }
             [Console]::CancelKeyPress += $script:CancelKeyPressHandler
@@ -2882,7 +2834,7 @@ if ($null -eq $verify) {
 
 Write-Host "[run] Chromium started (fresh tabs + download history; cookies kept)."
 Write-Host "[run] pCloud downloads -> clipboard + POST Loop Segments /export_from_folder.json"
-Write-Host "[run] Remaining setup (SKYBOX / Virtual Desktop / USB / phone LAN recover / rclone) continues in this window."
+Write-Host "[run] Remaining setup (Virtual Desktop / USB / phone LAN recover / rclone) continues in this window."
 Write-Host "[run] If the app LAN page is down, the extension queues exports (~5 min) then denies them (desktop notification)."
 
 $script:CompanionBrowserStarted = $true
@@ -2901,13 +2853,6 @@ if (-not $DetachChromium) {
 }
 
 if (-not $script:CompanionShutdownRequested) { Invoke-CompanionPcHolds -Hold }
-if (-not $script:CompanionShutdownRequested) {
-    try {
-        Invoke-EnsureSkyboxDesktop
-    } catch {
-        Write-Warning "[skybox] $($_.Exception.Message)"
-    }
-}
 if (-not $script:CompanionShutdownRequested) {
     try {
         Invoke-EnsureVirtualDesktop

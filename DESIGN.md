@@ -205,7 +205,7 @@ Day-to-day: **companion** (queue exports) + optional **rclone** mount + **USB** 
 | `lib/` | Shared helpers (AltServer wrappers → sibling `..\env_setup`, Python picker, settings) |
 | `archive/` | Legacy `Sync-FromPhoneLAN.ps1`, `net use`, old mounts |
 
-Sibling checkout **`..\env_setup`** next to the repo ([ios_env_setup](https://github.com/dsouzaankit/ios_env_setup), not a submodule): AltServer start, phone-subnet refresh, SideStore guide, zsign. Repo-root **`Skybox_vr_pc/`** ([skybox-vr-pc](https://github.com/dsouzaankit/skybox-vr-pc)): SKYBOX desktop process + AirScreen Add-folders. Clone with `--recurse-submodules`.
+Sibling checkout **`..\env_setup`** next to the repo ([ios_env_setup](https://github.com/dsouzaankit/ios_env_setup), not a submodule): AltServer start, phone-subnet refresh, SideStore guide, zsign.
 
 **Typical sequence**
 
@@ -254,7 +254,6 @@ ios_3d_loop_segments/
     setup/ usb/ rclone/ sideload/ lan/ lib/
     pcloud_web_companion/
     archive/                # legacy sync scripts
-  Skybox_vr_pc/             # submodule skybox-vr-pc (SKYBOX desktop + AirScreen share)
 ```
 
 ---

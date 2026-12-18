@@ -62,9 +62,6 @@
   .\Run-PCloudWebCompanion.ps1 -NoDarkMode
 
 .EXAMPLE
-  .\Run-PCloudWebCompanion.ps1 -SkipSkybox
-
-.EXAMPLE
   .\Run-PCloudWebCompanion.ps1 -SkipVirtualDesktop
 
 .EXAMPLE
@@ -100,7 +97,7 @@ param(
     [switch] $SkipTetherOffOnQuit,
     [switch] $SkipNetworkSelect,
     [switch] $NoDarkMode,
-    [switch] $SkipSkybox,
+    [switch] $SkipSkybox, # ignored: the SKYBOX PC client is no longer used (kept for old shortcuts)
     [switch] $SkipVirtualDesktop,
     [switch] $SkipClashMdnsRoute,
     [switch] $EnsureAltServer,
@@ -162,7 +159,6 @@ try {
         SkipTetherOffOnQuit              = $SkipTetherOffOnQuit
         SkipNetworkSelect                = $SkipNetworkSelect
         NoDarkMode                       = $NoDarkMode
-        SkipSkybox                      = $SkipSkybox
         SkipVirtualDesktop              = $SkipVirtualDesktop
         SkipClashMdnsRoute              = $SkipClashMdnsRoute
         EnsureAltServer                 = $EnsureAltServer

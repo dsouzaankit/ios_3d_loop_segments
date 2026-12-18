@@ -40,11 +40,10 @@ function Get-DefaultLoopSegmentsWindowsSettings {
         # Mirrored bool for older callers (kept in sync with phoneLanHostSource).
         preferUsbPhoneLanHost   = $false
         dlnaFolder              = ''
-        # rclone serve dlna (phone WebDAV → Quest/Skybox Network). Companion starts this instead of
-        # mapping the L: WinFsp mount into Skybox AirScreen Add-folders.
+        # rclone serve dlna (phone WebDAV → Quest/Skybox Network).
         rcloneDlnaAddr          = ':7879'
         rcloneDlnaName          = 'Loop Segments'
-        skyboxExe               = ''
+        skyboxExe               = ''  # unused (SKYBOX PC client no longer used)
         virtualDesktopStreamerExe = ''
         # LAN page "Open on Quest" (quest\Watch-LoopSegmentsQuestLanTab.ps1): adb over Wi-Fi target.
         # Empty questAdbHost = only already-connected / mDNS-paired headsets. Empty questAdbExe = auto.

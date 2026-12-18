@@ -59,13 +59,15 @@ DLNA is the only route that both plays in Skybox VR and needs no setup on the he
 
 Phone WebDAV → PC `rclone serve dlna` → Quest is an extra hop. When that stutters or buffers:
 
-1. Prefer **[3d_playlist_local](https://github.com/dsouzaankit/3d_playlist_local)** — transcode/output to the **`3d_fullsbs_trans`** AirScreen share (mapped via `Skybox_vr_pc` / `skybox_vr_pc.config.json`) and play that share on Quest.
+1. Prefer **[3d_playlist_local](https://github.com/dsouzaankit/3d_playlist_local)** — transcode there and play in its Quest Browser XR page.
 2. Or add the phone as **WebDAV** directly in Skybox Network (`http://<phone>:8765/`, `admin` / the app's password (Export screen)) — no PC rclone.
 3. Check LAN Mbps (`..\lan\Measure-LoopSegmentsLanThroughput.ps1` / companion probe) and keep segment bitrate under the recommended sidecar; avoid Virtual Desktop streaming during the probe or heavy play.
 
-`p_cld_media` AirScreen remains for local pCloud folder media; it is not a substitute for phone `L:` / DLNA.
+The companion no longer uses the SKYBOX PC client (AirScreen); use **SKYBOX Push** on the Quest control page (phone WebDAV).
 
 ### AirScreen shares are not DLNA
+
+Only applies if you open the SKYBOX PC client yourself; neither the companion nor the playlist workflows start it any more.
 
 SKYBOX AirScreen shares (`p_cld_media`, `3d_fullsbs_trans`, ...) use SKYBOX's own protocol, not DLNA. TVs, VLC, Kodi and other DLNA clients do not see them; only the Skybox app on the Quest does. Checked on this PC: an SSDP search for DLNA media servers gets no answer from SKYBOX.
 

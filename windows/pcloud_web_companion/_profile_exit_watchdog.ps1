@@ -1,13 +1,12 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-  If the companion console dies without a graceful marker, close Chromium/Skybox shares and sync profile.
+  If the companion console dies without a graceful marker, close Chromium and sync profile.
 
 .DESCRIPTION
   Started by _run_chromium.ps1 while waiting on Chromium. When the parent PowerShell
   PID exits without writing the graceful-exit marker, this script force-closes the
-  profile Chromium, unmaps Skybox AirScreen Add-folders, quits SKYBOX VR
-  if this companion session started it, stops phone rclone mount+DLNA, uploads
+  profile Chromium, stops phone rclone mount+DLNA, uploads
   the profile zip to the repo path, and clears local AppData (same finish path as a
   normal companion exit).
 #>
@@ -29,10 +28,6 @@ $WindowsLib = Join-Path (Split-Path -Parent $PSScriptRoot) "lib"
 $PwshHelper = Join-Path $WindowsLib "Get-LoopSegmentsPwsh.ps1"
 if (Test-Path -LiteralPath $PwshHelper) {
     . $PwshHelper
-}
-$SkyboxHelper = Join-Path $WindowsLib "Get-LoopSegmentsSkybox.ps1"
-if (Test-Path -LiteralPath $SkyboxHelper) {
-    . $SkyboxHelper
 }
 $WindowsSettingsLib = Join-Path $WindowsLib "LoopSegments-Windows.ps1"
 if (Test-Path -LiteralPath $WindowsSettingsLib) {
@@ -118,7 +113,7 @@ if (Test-Path -LiteralPath $GracefulMarkerPath) {
 }
 
 # Ungraceful close (console X, kill, crash): finish the companion session.
-Write-Host "[watchdog] Parent gone without graceful marker - clearing Quest Browser history, turning the Quest proximity sensor back on, closing Chromium, dropping Skybox shares, quitting Skybox if we started it, syncing profile"
+Write-Host "[watchdog] Parent gone without graceful marker - clearing Quest Browser history, turning the Quest proximity sensor back on, closing Chromium, syncing profile"
 if (-not $KeepExportRunningOnQuit -and (Get-Command Suspend-LoopSegmentsPhoneExport -ErrorAction SilentlyContinue)) {
     # Same as a graceful finish: pause a running phone export first (clip -> Paused, queue holds).
     $wdHost = ''
@@ -136,12 +131,6 @@ try {
     Invoke-WindowsToolsSessionHolds -HolderPid $ParentPid -Prefix '[watchdog] '
 } catch {
     Write-Host "[watchdog] RGB webcam / PC sleep: $($_.Exception.Message)"
-}
-if (Get-Command Remove-LoopSegmentsSkyboxRcloneFolderMapping -ErrorAction SilentlyContinue) {
-    try { Remove-LoopSegmentsSkyboxRcloneFolderMapping } catch {}
-}
-if (Get-Command Stop-LoopSegmentsSkybox -ErrorAction SilentlyContinue) {
-    try { Stop-LoopSegmentsSkybox -OnlyIfCompanionStarted } catch {}
 }
 if (Get-Command Stop-LoopSegmentsPhoneRcloneMount -ErrorAction SilentlyContinue) {
     try { [void](Stop-LoopSegmentsPhoneRcloneMount) } catch {}
