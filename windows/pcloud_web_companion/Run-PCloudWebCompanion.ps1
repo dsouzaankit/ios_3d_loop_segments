@@ -106,6 +106,7 @@ param(
     [switch] $EnsureAltServer,
     [switch] $SkipOpenLanTabOnStart,
     [switch] $KeepRgbWebcam,
+    [switch] $AllowPcSleep,
     [switch] $NoTranscript,
     [string] $StartUrl = "https://my.pcloud.com"
 )
@@ -167,6 +168,7 @@ try {
         EnsureAltServer                 = $EnsureAltServer
         SkipOpenLanTabOnStart           = $SkipOpenLanTabOnStart
         KeepRgbWebcam                   = $KeepRgbWebcam
+        AllowPcSleep                    = $AllowPcSleep
         NoTranscript                    = $NoTranscript
         NoWaitEnterOnFatal              = $true
         StartUrl                        = $StartUrl

@@ -1,5 +1,5 @@
 # Finds the windows_tools folder (general Windows PC tweaks shared across projects, e.g.
-# Set-RgbWebcam.ps1). Dot-source it; sets $script:WindowsToolsRepo ($null when not found).
+# Invoke-SessionHolds.ps1). Dot-source it; sets $script:WindowsToolsRepo ($null when not found).
 #
 # Order: $env:WINDOWS_TOOLS_REPO, <ALL_SCRIPTS_ROOT>\windows_tools, a windows_tools folder next to any
 # parent folder of this repo (P:\all_scripts\iOS apps\ios_3d_loop_segments -> P:\all_scripts\windows_tools),
@@ -33,23 +33,24 @@ function Get-WindowsToolsScript {
     return $null
 }
 
-# Set-RgbWebcam.ps1 for one holder: -Hold turns the RGB webcam off under HolderPid, else releases that
-# hold (back on 30 min later, only if no other holder is left and a hold turned it off). Returns the
-# script's result (Ok, Message) or $null; throws only when the script is missing.
-function Invoke-WindowsToolsRgbWebcam {
+# RGB webcam off + no PC sleep for one holder process: windows_tools\Invoke-SessionHolds.ps1 (shared with
+# the playlist workflows). -Hold takes both holds, else they are released; -Skip... = the reason to leave
+# one alone. Prints one line for each; never throws.
+function Invoke-WindowsToolsSessionHolds {
     param(
         [switch] $Hold,
         [Parameter(Mandatory = $true)][int] $HolderPid,
-        [string] $HolderName = ''
+        [string] $SkipRgbWebcam = '',
+        [string] $SkipPcAwake = '',
+        [string] $Prefix = '[run] '
     )
-    $path = Get-WindowsToolsScript -Name 'Set-RgbWebcam.ps1'
-    if (-not $path) { throw 'windows_tools\Set-RgbWebcam.ps1 not found (set WINDOWS_TOOLS_REPO)' }
-    $a = @{ NoPrompt = $true; PassThru = $true; Quiet = $true; HolderPid = $HolderPid }
-    if ($Hold) {
-        $a.Hold = $true
-        if ($HolderName) { $a.HolderName = $HolderName }
-    } else {
-        $a.Release = $true
+    try {
+        $path = Get-WindowsToolsScript -Name 'Invoke-SessionHolds.ps1'
+        if (-not $path) { throw 'windows_tools\Invoke-SessionHolds.ps1 not found (set WINDOWS_TOOLS_REPO)' }
+        $a = @{ HolderPid = $HolderPid; SkipRgbWebcam = $SkipRgbWebcam; SkipPcAwake = $SkipPcAwake; Prefix = $Prefix }
+        if ($Hold) { $a.Hold = $true; $a.HolderName = 'Loop Segments companion' } else { $a.Release = $true }
+        & $path @a
+    } catch {
+        Write-Warning "${Prefix}RGB webcam / PC sleep left as they are: $($_.Exception.Message)"
     }
-    @(& $path @a 3>$null 6>$null | Where-Object { $_ -and $_.PSObject.Properties['Ok'] }) | Select-Object -Last 1
 }

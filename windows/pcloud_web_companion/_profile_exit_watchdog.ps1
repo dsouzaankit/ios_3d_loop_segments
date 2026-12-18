@@ -129,14 +129,13 @@ if (Get-Command Start-QuestCleanupOnExit -ErrorAction SilentlyContinue) {
     try { Start-QuestCleanupOnExit -LanUrl (Get-QuestCompanionLanUrl -ExtensionDir $PSScriptRoot) } catch {}
 }
 Stop-ProfileChrome -Dir $ProfileDir
-# RGB webcam: release the dead companion's hold (windows_tools Set-RgbWebcam.ps1). Back on 30 min
-# later, only if no 3d_playlist_local workflow still holds it and a hold turned it off. Never throws.
+# RGB webcam / PC awake: release the dead companion's holds (windows_tools). A playlist workflow still
+# running keeps its own. Never throws.
 try {
     . (Join-Path $WindowsLib "WindowsToolsPath.ps1")
-    $r = Invoke-WindowsToolsRgbWebcam -HolderPid $ParentPid
-    if ($r) { Write-Host "[watchdog] RGB webcam: $($r.Message)" }
+    Invoke-WindowsToolsSessionHolds -HolderPid $ParentPid -Prefix '[watchdog] '
 } catch {
-    Write-Host "[watchdog] RGB webcam: $($_.Exception.Message)"
+    Write-Host "[watchdog] RGB webcam / PC sleep: $($_.Exception.Message)"
 }
 if (Get-Command Remove-LoopSegmentsSkyboxRcloneFolderMapping -ErrorAction SilentlyContinue) {
     try { Remove-LoopSegmentsSkyboxRcloneFolderMapping } catch {}
