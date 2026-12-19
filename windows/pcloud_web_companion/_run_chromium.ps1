@@ -2424,9 +2424,8 @@ function Invoke-CompanionPcHolds {
 }
 
 # First finish step: end this companion's hotspot hold, so iCloud has the rest of the finish to bring
-# hotspot_hold.txt to the phone before the cable comes out
-# (the unplug automation then turns Hotspot off).
-# The other holds are released at the end. Never throws.
+# hotspot_hold.txt to the phone before the cable comes out (the unplug automation then turns Hotspot
+# off). The other holds are released at the end. Never throws.
 function Release-CompanionHotspotHold {
     try {
         $holdPs1 = Get-WindowsToolsScript -Name 'Set-HotspotHold.ps1'

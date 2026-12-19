@@ -33,9 +33,9 @@ function Get-WindowsToolsScript {
     return $null
 }
 
-# RGB webcam off + no PC sleep for one holder process: windows_tools\Invoke-SessionHolds.ps1 (shared with
-# the playlist workflows). -Hold takes both holds, else they are released; -Skip... = the reason to leave
-# one alone. Prints one line for each; never throws.
+# RGB webcam off, no PC sleep and the iPhone hotspot left on for one holder process:
+# windows_tools\Invoke-SessionHolds.ps1 (shared with the playlist workflows). -Hold takes the holds, else
+# they are released; -Skip... = the reason to leave that one alone. Prints one line for each; never throws.
 function Invoke-WindowsToolsSessionHolds {
     param(
         [switch] $Hold,

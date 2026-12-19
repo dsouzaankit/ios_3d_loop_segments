@@ -19,8 +19,9 @@
   restart and the running app opens the link (POST /open_url.json over the USB cable), so a running
   export carries on. Older builds: Loop Segments is relaunched with -openURL (it quits itself after),
   which kills a running export, so that fallback is skipped while one runs (exit 4).
-  With Hotspot on, iOS adds the USB network interface and Windows brings up "Apple Mobile Device Ethernet" (172.20.10.x). The script waits for
-  that adapter to get an IPv4, then sends the phone back to the Home Screen.
+  With Hotspot on, iOS adds the USB network interface and Windows brings up "Apple Mobile Device
+  Ethernet" (172.20.10.x). The script waits for that adapter to get an IPv4, then sends the phone
+  back to the Home Screen.
 
   The shortcut is only run when it is needed: when no tether is up after waiting -GraceSec
   (a phone whose Hotspot is already on brings the USB adapter up by itself in that time, so
@@ -117,7 +118,6 @@ if (-not (Test-Path -LiteralPath $WindowsLib)) {
 }
 . $WindowsLib
 
-$OpenPy = Join-Path $PSScriptRoot 'Open-LinkViaLoopSegments.py'
 . (Join-Path $PSScriptRoot 'LoopSegmentsShortcutLink.ps1')
 $TetherAdapterMatch = 'Apple Mobile Device Ethernet*'
 
@@ -307,7 +307,7 @@ function Invoke-ShortcutViaLoopSegments([string] $Name) {
 }
 
 function Enable-Tethering {
-    # One attempt. Returns an exit code (0 / 1 / 2).
+    # One attempt. Returns an exit code (0 / 1 / 2 / 4).
     $s = Get-TetherState
     if ($s -and $s.Status -eq 'Up' -and $s.IPv4) {
         return (Complete-Tethering $s 'already tethered')
@@ -364,9 +364,6 @@ if ($null -eq $script:rt) {
     Write-Host (Get-LoopSegmentsPythonInstallHint)
     Wait-EnterToClose
     exit 1
-}
-if (-not (Test-Path -LiteralPath $OpenPy)) {
-    throw "Missing $OpenPy"
 }
 
 if (-not $Watch) {

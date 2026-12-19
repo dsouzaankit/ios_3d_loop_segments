@@ -237,24 +237,13 @@ function Test-LoopSegmentsIphoneHotspotIp {
 }
 
 function Get-LoopSegmentsPcIphoneHotspotState {
-    # Whether this PC is on the iPhone hotspot: over Wi-Fi (Wifi*), or over the USB tether (Usb*).
-    # { WifiIp; WifiProfile; UsbUp; UsbIp; Any }.
+    # This PC's Wi-Fi on the iPhone hotspot: { WifiIp; WifiProfile }, both '' when it is not on it.
+    # The USB tether is not looked at.
     $wifiIp = @(Get-LoopSegmentsWifiIpv4 | Where-Object { Test-LoopSegmentsIphoneHotspotIp $_ }) | Select-Object -First 1
     $wifiProfile = if ($wifiIp) { (Get-LoopSegmentsWifiState).Current } else { $null }
-    $usbIp = $null
-    $usbUp = $false
-    $ad = Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceDescription -like 'Apple Mobile Device Ethernet*' -and $_.Status -eq 'Up' } | Select-Object -First 1
-    if ($ad) {
-        $usbUp = $true
-        $usbIp = @(Get-NetIPAddress -InterfaceIndex $ad.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-                Where-Object { Test-LoopSegmentsIphoneHotspotIp ([string]$_.IPAddress) } | ForEach-Object { [string]$_.IPAddress }) | Select-Object -First 1
-    }
     [pscustomobject]@{
         WifiIp      = $(if ($wifiIp) { [string]$wifiIp } else { '' })
         WifiProfile = $(if ($wifiProfile) { [string]$wifiProfile } else { '' })
-        UsbUp       = $usbUp
-        UsbIp       = $(if ($usbIp) { [string]$usbIp } else { '' })
-        Any         = [bool]($wifiIp -or $usbUp)
     }
 }
 
