@@ -77,6 +77,17 @@ enum WebDAVURLBuilder {
         return normalized.hasSuffix("/") ? normalized : normalized + "/"
     }
 
+    /// Same `href` (so the same `fileKey`) a listing of `folderPath` gives for `name`, without listing it.
+    /// Nil when it can't be built safely: `fileURL` would decode `%` and cut at `?`.
+    static func fileHref(name: String, inFolder folderPath: String) -> String? {
+        let folder = directoryListingPath(folderPath)
+        let unsafe = CharacterSet(charactersIn: "%?")
+        guard !name.isEmpty, name != ".", name != "..", !name.contains("/"),
+              name.rangeOfCharacter(from: unsafe) == nil,
+              folder.rangeOfCharacter(from: unsafe) == nil else { return nil }
+        return folder + name
+    }
+
     static func pathsEqual(_ a: String, _ b: String) -> Bool {
         let lhs = directoryListingPath(a).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let rhs = directoryListingPath(b).trimmingCharacters(in: CharacterSet(charactersIn: "/"))

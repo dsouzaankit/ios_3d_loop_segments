@@ -131,7 +131,8 @@ enum AlternateExportFilePicker {
         return try pickRandom(excluding: fileKey, from: candidates)
     }
 
-    /// One-level PROPFIND in `folderPath` — match `displayName` (case/diacritic-insensitive). No recursive walk.
+    /// Checks the exact path first (about 1 s); only if that misses, one-level PROPFIND in `folderPath` —
+    /// match `displayName` (case/diacritic-insensitive). No recursive walk.
     static func findVideo(
         named displayName: String,
         in folderPath: String,
@@ -140,6 +141,10 @@ enum AlternateExportFilePicker {
         let target = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !target.isEmpty else { throw PickerError.noVideos }
         let folder = WebDAVURLBuilder.directoryListingPath(folderPath)
+        if let direct = try await WebDAVClient(credentials: credentials).file(named: target, inFolder: folder),
+           direct.isVideo {
+            return direct
+        }
         let candidates = try await listVideos(in: folder, credentials: credentials, context: .pausedFolderResolve)
         let matches = candidates.filter { WebDAVRenameReconcile.namesEqual($0.name, target) }
         if matches.count == 1 { return matches[0] }

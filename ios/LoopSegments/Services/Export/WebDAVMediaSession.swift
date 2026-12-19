@@ -44,6 +44,9 @@ enum WebDAVMediaSession {
     static let listingStagger: TimeInterval = 8
     static let listingTimeout: TimeInterval = 45
     static let listingMaxAttempts = 3
+    /// Single-file check before an export; a listing follows if it fails, so both must fit the 90 s ack wait.
+    static let fileCheckStagger: TimeInterval = 3
+    static let fileCheckTimeout: TimeInterval = 10
 
     static let shared: URLSession = {
         let config = URLSessionConfiguration.default
@@ -263,6 +266,21 @@ enum WebDAVMediaSession {
             return try await listingTry(
                 attempt, request: request, session: session, startedAt: startedAt, log: .folder
             )
+        }
+    }
+
+    /// HEAD for one file: pCloud answers in about 1 s, also while folder listings take 10-40 s.
+    static func fileCheckResponse(for request: URLRequest) async throws -> URLResponse {
+        let startedAt = Date()
+        return try await overlappingTries(
+            maxAttempts: listingMaxAttempts,
+            stagger: fileCheckStagger
+        ) { attempt -> URLResponse in
+            let session = attempt == 1 ? listing : makeProbeSession()
+            defer { if attempt > 1 { session.finishTasksAndInvalidate() } }
+            var timed = request
+            timed.timeoutInterval = max(2, fileCheckTimeout - Date().timeIntervalSince(startedAt))
+            return try await session.data(for: timed).1
         }
     }
 

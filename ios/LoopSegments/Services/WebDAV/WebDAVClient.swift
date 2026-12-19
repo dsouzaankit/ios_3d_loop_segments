@@ -11,6 +11,35 @@ final class WebDAVClient {
         try await list(path: path, credentials: credentials, retriedAuth: false, context: context)
     }
 
+    /// The file `name` in `folderPath`, checked with one HEAD instead of listing the folder.
+    /// Nil when that doesn't settle it (not found, no size, login refused, no answer): list the folder then.
+    func file(named name: String, inFolder folderPath: String) async throws -> WebDAVItem? {
+        guard let href = WebDAVURLBuilder.fileHref(name: name, inFolder: folderPath) else { return nil }
+        var request = URLRequest(url: WebDAVURLBuilder.fileURL(href: href, baseURL: credentials.region.baseURL))
+        request.httpMethod = "HEAD"
+        request.setValue(credentials.authorizationHeaderValue, forHTTPHeaderField: "Authorization")
+
+        let startedAt = Date()
+        func log(_ result: String) {
+            let seconds = String(format: "%.1fs", Date().timeIntervalSince(startedAt))
+            SearchDebugLog.log("File check: \(result) after \(seconds) — \(name)")
+        }
+        let response: URLResponse
+        do {
+            response = try await WebDAVMediaSession.fileCheckResponse(for: request)
+        } catch {
+            try Task.checkCancellation()
+            log("\(error.localizedDescription), listing the folder")
+            return nil
+        }
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.expectedContentLength > 0 else {
+            log("HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0), listing the folder")
+            return nil
+        }
+        log("found")
+        return WebDAVItem(href: href, name: name, isDirectory: false, contentLength: http.expectedContentLength)
+    }
+
     /// Lightweight sign-in check (PROPFIND Depth 0 — no folder children listing).
     func verifyAccess(path: String = "/", maxAttempts: Int = 8, context: WebDAVHTTPContext = .generic) async throws {
         try await verifyAccess(
