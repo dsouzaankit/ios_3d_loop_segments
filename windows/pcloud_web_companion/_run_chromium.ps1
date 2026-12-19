@@ -31,8 +31,8 @@ param(
     [switch]$SkipWifiWwwProbeOnQuit,
     # Leave a running phone export going at quit (default: pause it first - clip goes to Paused, queue holds).
     [switch]$KeepExportRunningOnQuit,
-    # Turn the iPhone hotspot off at quit (run the "Hotspot Off" shortcut when the PC is on it over
-    # Wi-Fi or the USB tether). Off by default: the phone's own unplug automation turns Hotspot off,
+    # Turn the iPhone hotspot off at quit (run the "Hotspot Off Unless Held" shortcut when the PC is
+    # on it over Wi-Fi or the USB tether; left on while a playlist workflow still holds it). Off by default: the phone's own unplug automation turns Hotspot off,
     # and doing it here drops the phone off USB, so a hidden Loop Segments is left on All Shortcuts
     # (locked, Face ID / Trust prompts).
     [switch]$TetherOffOnQuit,
@@ -2404,7 +2404,7 @@ function Invoke-KeepAliveResetOnFinish {
 
 function Invoke-TetherOffOnFinish {
     # Soft: if the PC is on the iPhone hotspot (Wi-Fi on 172.20.10.0/28, or the USB tether), turn
-    # Personal Hotspot off via the "Hotspot Off" shortcut (usb\Enable-IphoneTetheringViaUsb.ps1 -Off).
+    # Personal Hotspot off via the "Hotspot Off Unless Held" shortcut (usb\Enable-IphoneTetheringViaUsb.ps1 -Off).
     # Windows then moves the PC's Wi-Fi to another saved network by itself. Runs after the Keep Alive
     # reset / Wi-Fi probe (they may reach :8765 over the hotspot). Build 467+ opens the shortcut in
     # the running app (no restart); older builds restart Loop Segments, which then quits itself (skipped mid-export).
@@ -2427,6 +2427,8 @@ function Invoke-TetherOffOnFinish {
         Write-Warning "[tether] Missing $tetherPs1"
         return
     }
+    # This companion's own hotspot hold ended at the start of the finish (Release-CompanionHotspotHold).
+    # Another session's hold stays, and then so does Hotspot.
     $prev = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     $code = 1
@@ -2473,6 +2475,18 @@ function Invoke-CompanionPcHolds {
         -SkipRgbWebcam $(if ($KeepRgbWebcam) { '-KeepRgbWebcam' }) -SkipPcAwake $(if ($AllowPcSleep) { '-AllowPcSleep' })
 }
 
+# First finish step: end this companion's hotspot hold, so iCloud has the rest of the finish to bring
+# hotspot_hold.txt to the phone before the cable comes out (or -TetherOffOnQuit runs the shortcut).
+# The other holds are released at the end. Never throws.
+function Release-CompanionHotspotHold {
+    try {
+        $holdPs1 = Get-WindowsToolsScript -Name 'Set-HotspotHold.ps1'
+        if (-not $holdPs1) { return }
+        $r = & $holdPs1 -Release -HolderPid $PID -PassThru -Quiet | Select-Object -Last 1
+        if ($r) { Write-Host "[run] iPhone hotspot: $($r.Message)" }
+    } catch { Write-Warning "[run] iPhone hotspot hold: $($_.Exception.Message)" }
+}
+
 function Invoke-GoIphoneHome {
     # Finish-time Home; shared implementation also used after brief startup USB foreground.
     Invoke-BackgroundLoopSegmentsViaUsb -Label 'home' -FailNeedsEnter
@@ -2487,6 +2501,7 @@ function Invoke-CompanionGracefulFinish {
     Write-Host ""
     Write-Host "[run] Finishing companion ($Reason): pause running phone export, Quest cleanup in the background (LAN tabs, history, SKYBOX WebDAV server, proximity sensor), close Chromium, stop rclone mount+DLNA, sync profile, clear local, Keep Alive reset, Wi-Fi->www probe, USB tethering off, Home on phone..." -ForegroundColor Cyan
 
+    Release-CompanionHotspotHold
     try {
         # Pause a running export before anything can drop the phone LAN (router reboot, AP bounce, Home).
         Invoke-PauseRunningExportOnFinish

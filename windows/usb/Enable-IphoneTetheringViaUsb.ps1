@@ -10,7 +10,8 @@
 
     Shortcuts > + > "Set Personal Hotspot" (Turn On), then "Open URLs" prefs:root=INTERNET_TETHERING
                   > name it "Hotspot Screen On" (also used by usb\Open-IphoneHotspotScreen.ps1)
-    Shortcuts > + > "Set Personal Hotspot" (Turn Off), then "Go to Home Screen" > name it "Hotspot Off"
+    "Hotspot Off Unless Held" (import link and steps: windows_tools README.md, Set-HotspotHold.ps1):
+                  turns Hotspot off unless hotspot_hold.txt says a session on this PC still uses it
 
   (Other names: pass -ShortcutName / -OffShortcutName.)
 
@@ -38,8 +39,10 @@
 
   -Off does the reverse (the companion runs it on quit): if the PC is on the iPhone hotspot
   ("Apple Mobile Device Ethernet" up, or the PC's Wi-Fi on 172.20.10.0/28), it runs the
-  "Hotspot Off" shortcut, waits for both to go down, and goes Home. Not on the hotspot = nothing
-  to do (exit 0). phoneLanHost is left as it is. Once the hotspot is gone, Windows moves the PC's
+  "Hotspot Off Unless Held" shortcut, waits for both to go down, and goes Home. Not on the hotspot,
+  or a session still holds it (hotspot_hold.txt has a time ahead) = nothing to do (exit 0). Still on
+  after -WaitSec: the shortcut is run once more, since a hold released just before can take a moment
+  to reach the phone through iCloud. phoneLanHost is left as it is. Once the hotspot is gone, Windows moves the PC's
   Wi-Fi to another saved network by itself (auto-connect); this script does not pick one.
 
 .PARAMETER ShortcutName
@@ -50,7 +53,8 @@
   Turn Hotspot off instead (only when the PC is on the iPhone hotspot: USB tether or Wi-Fi).
 
 .PARAMETER OffShortcutName
-  -Off: shortcut that turns Hotspot off: Turn Off (default "Hotspot Off").
+  -Off: shortcut that turns Hotspot off (default "Hotspot Off Unless Held"). With any other name
+  hotspot_hold.txt is not checked, so a plain "Set Personal Hotspot" Turn Off shortcut always turns it off.
 
 .PARAMETER WaitSec
   How long to wait for the tether adapter to come up (or, with -Off, go down) after
@@ -85,7 +89,7 @@
   finished after this many seconds (default 60): a dead USB link (usbmux list = []) hangs it for good.
 
 .EXITCODES
-  0  Tether adapter up (already, or after the shortcut); -Off: hotspot down / PC was not on it
+  0  Tether adapter up (already, or after the shortcut); -Off: hotspot down / PC was not on it / held
   1  Shortcut / launch failed, or adapter did not come up (-Off: go down) in time
   2  No USB iPhone
   4  Skipped: Loop Segments older than build 467 and an export is running (the relaunch would kill it)
@@ -103,7 +107,7 @@
 param(
     [string] $ShortcutName = 'Hotspot Screen On',
     [switch] $Off,
-    [string] $OffShortcutName = 'Hotspot Off',
+    [string] $OffShortcutName = 'Hotspot Off Unless Held',
     [int] $WaitSec = 40,
     [int] $GraceSec = 8,
     [switch] $Watch,
@@ -326,6 +330,18 @@ function Invoke-ShortcutViaLoopSegments([string] $Name) {
     return $r
 }
 
+function Get-HotspotHoldUntil {
+    # The time in hotspot_hold.txt (windows_tools\Set-HotspotHold.ps1) if it is still ahead, else $null.
+    $file = if ($env:WINDOWS_TOOLS_HOTSPOT_HOLD_FILE) { $env:WINDOWS_TOOLS_HOTSPOT_HOLD_FILE }
+    else { Join-Path $env:USERPROFILE 'iCloudDrive\iCloud~is~workflow~my~workflows\hotspot_hold.txt' }
+    try { $text = [IO.File]::ReadAllText($file).Trim() } catch { return $null }
+    $until = [datetime]::MinValue
+    $ok = [datetime]::TryParseExact($text, 'yyyyMMddHHmm', [Globalization.CultureInfo]::InvariantCulture,
+        [Globalization.DateTimeStyles]::None, [ref]$until)
+    if ($ok -and $until -gt (Get-Date)) { return $until }
+    return $null
+}
+
 function Disable-Tethering {
     # Turn Hotspot off if the PC is on the iPhone hotspot (USB tether or Wi-Fi). Returns 0 / 1 / 2 / 4.
     $h = Get-LoopSegmentsPcIphoneHotspotState
@@ -336,26 +352,37 @@ function Disable-Tethering {
     $on = @()
     if ($h.WifiIp) { $on += "Wi-Fi '$($h.WifiProfile)' $($h.WifiIp)" }
     if ($h.UsbUp) { $on += "USB tether $($h.UsbIp)" }
+    if ($OffShortcutName -eq 'Hotspot Off Unless Held') {
+        $until = Get-HotspotHoldUntil
+        if ($until) {
+            Write-Tether "On the iPhone hotspot ($($on -join ', ')), but a session still holds it (until $($until.ToString('HH:mm')), renewed while it runs) - left on. Who: windows_tools\Set-HotspotHold.ps1" Yellow
+            return 0
+        }
+    }
     Write-Tether "On the iPhone hotspot ($($on -join ', ')) - turning Personal Hotspot off..."
     if ($null -eq (Get-UsbIphone)) {
         Write-Tether 'On the hotspot but usbmuxd sees no USB iPhone - skipped.' Yellow
         return 2
     }
-    $sc = Invoke-ShortcutViaLoopSegments $OffShortcutName
-    if ($sc.Code -ne 0) {
-        Write-Tether $sc.Message $(if ($sc.Code -eq 4) { 'Yellow' } else { 'Red' })
-        return $(if ($sc.Code -in 2, 4) { $sc.Code } else { 1 })
-    }
-    $deadline = (Get-Date).AddSeconds([Math]::Max(5, $WaitSec))
-    while ((Get-Date) -lt $deadline) {
-        Start-Sleep -Seconds 1
-        if (-not (Get-LoopSegmentsPcIphoneHotspotState).Any) {
-            Invoke-GoHome
-            Write-Tether "Personal Hotspot off (shortcut '$OffShortcutName'); the PC is off the hotspot (Windows picks the next saved Wi-Fi)." Green
-            return 0
+    foreach ($try in 1, 2) {
+        $sc = Invoke-ShortcutViaLoopSegments $OffShortcutName
+        if ($sc.Code -ne 0) {
+            Write-Tether $sc.Message $(if ($sc.Code -eq 4) { 'Yellow' } else { 'Red' })
+            return $(if ($sc.Code -in 2, 4) { $sc.Code } else { 1 })
         }
+        $deadline = (Get-Date).AddSeconds([Math]::Max(5, $WaitSec))
+        while ((Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 1
+            if (-not (Get-LoopSegmentsPcIphoneHotspotState).Any) {
+                Invoke-GoHome
+                Write-Tether "Personal Hotspot off (shortcut '$OffShortcutName'); the PC is off the hotspot (Windows picks the next saved Wi-Fi)." Green
+                return 0
+            }
+        }
+        # A hold released just before may not have reached the phone through iCloud yet.
+        if ($try -eq 1) { Write-Tether "Still on the hotspot after ${WaitSec}s - running the shortcut once more..." DarkYellow }
     }
-    Write-Tether "PC still on the iPhone hotspot ${WaitSec}s after '$OffShortcutName'. Check the shortcut: Set Personal Hotspot (Turn Off)." Red
+    Write-Tether "PC still on the iPhone hotspot after running '$OffShortcutName' twice. Check the shortcut, and that hotspot_hold.txt on the phone (Files > iCloud Drive > Shortcuts) says 0." Red
     Invoke-GoHome
     return 1
 }
