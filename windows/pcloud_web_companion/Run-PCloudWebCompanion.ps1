@@ -93,8 +93,6 @@ param(
     [switch] $SkipGoHome,
     [switch] $SkipWifiWwwProbeOnQuit,
     [switch] $KeepExportRunningOnQuit,
-    [switch] $TetherOffOnQuit,
-    [switch] $SkipTetherOffOnQuit,
     [switch] $SkipNetworkSelect,
     [switch] $NoDarkMode,
     [switch] $SkipSkybox, # ignored: the SKYBOX PC client is no longer used (kept for old shortcuts)
@@ -155,8 +153,6 @@ try {
         SkipGoHome                       = $SkipGoHome
         SkipWifiWwwProbeOnQuit           = $SkipWifiWwwProbeOnQuit
         KeepExportRunningOnQuit          = $KeepExportRunningOnQuit
-        TetherOffOnQuit                  = $TetherOffOnQuit
-        SkipTetherOffOnQuit              = $SkipTetherOffOnQuit
         SkipNetworkSelect                = $SkipNetworkSelect
         NoDarkMode                       = $NoDarkMode
         SkipVirtualDesktop              = $SkipVirtualDesktop
