@@ -1929,6 +1929,20 @@
     }
   });
 
+  // For the hand poses below: pos(name) = the joint's position this frame, or null when untracked.
+  function handJointReader(frame, refSpace, hand) {
+    return function pos(name) {
+      var joint = hand.get ? hand.get(name) : null;
+      if (!joint) return null;
+      var pose = frame.getJointPose(joint, refSpace);
+      return pose ? pose.transform.position : null;
+    };
+  }
+  function jointDist(a, b) {
+    var dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+    return Math.sqrt(dx * dx + dy * dy + dz * dz);
+  }
+
   /*
    * Hand tracking in Enter VR / Enter AR (Quest hands, no controllers).
    * - Requests the optional WebXR "hand-tracking" feature. With it Quest exposes the hands as
@@ -1997,7 +2011,6 @@
       this._flashUntil = 0;
       this._exitFired = false;
       this._volDir = 0;
-      this._volSince = 0;
       this._volNext = 0;
       this._volShowUntil = 0;
       // No gesture counts until the hand that pinched Enter AR has settled.
@@ -2008,27 +2021,18 @@
     // with the hand's own size (wrist → middle-finger knuckle), so it works for small and large
     // hands; the thumb's direction and its tip's height against the index knuckle tell them apart.
     handPose: function (frame, refSpace, hand) {
-      function pos(name) {
-        var joint = hand.get ? hand.get(name) : null;
-        if (!joint) return null;
-        var pose = frame.getJointPose(joint, refSpace);
-        return pose ? pose.transform.position : null;
-      }
-      function dist(a, b) {
-        var dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
-        return Math.sqrt(dx * dx + dy * dy + dz * dz);
-      }
+      var pos = handJointReader(frame, refSpace, hand);
       var wrist = pos("wrist");
       var knuckle = pos("middle-finger-phalanx-proximal");
       if (!wrist || !knuckle) return "";
-      var size = dist(wrist, knuckle);
+      var size = jointDist(wrist, knuckle);
       // Untracked hands report every joint at one point (size 0).
       if (size < 0.05 || size > 0.16) return "";
       // A pinch is never a thumbs up / down. Pinching Enter AR with the other fingers curled
       // measured 1.31 (and thumb-index 8 mm).
       var thumb = pos("thumb-tip");
       var indexTip = pos("index-finger-tip");
-      if (!thumb || !indexTip || dist(thumb, indexTip) < 0.015) return "";
+      if (!thumb || !indexTip || jointDist(thumb, indexTip) < 0.015) return "";
       // Fingertip-to-wrist / hand size, measured on a Quest 3 (2026-11-26): fist 0.85-1.07,
       // relaxed or open 1.5-2.0, pinch with the other fingers out ≈ 1.7 for those fingers.
       // 1.25, not 1.15: a right-hand thumbs down kept the little finger at 1.15-1.21, and the
@@ -2037,7 +2041,7 @@
       var tips = ["index-finger-tip", "middle-finger-tip", "ring-finger-tip", "pinky-finger-tip"];
       for (var i = 0; i < tips.length; i++) {
         var tip = pos(tips[i]);
-        if (!tip || dist(tip, wrist) > size * limit) return "";
+        if (!tip || jointDist(tip, wrist) > size * limit) return "";
       }
       // The thumb must stick out: its tip far from the middle finger's middle joint. A fist lays
       // it against the fingers, and with the palm turned down it points down too, so direction and
@@ -2049,7 +2053,7 @@
       var indexKnuckle = pos("index-finger-phalanx-proximal");
       var thumbBase = pos("thumb-phalanx-proximal");
       if (!midJoint || !indexKnuckle || !thumbBase) return "";
-      var reach = dist(thumb, midJoint) / size;
+      var reach = jointDist(thumb, midJoint) / size;
       this._lastReach = Math.round(reach * 100) / 100;
       var reachLimit = Number(window.__xrHandThumbReach) > 0 ? Number(window.__xrHandThumbReach) : 0.6;
       if (reach < reachLimit) return "";
@@ -2061,7 +2065,7 @@
       var height = (thumb.y - indexKnuckle.y) / size;
       this._lastThumb = Math.round(height * 100) / 100;
       var thumbLimit = Number(window.__xrHandThumbRatio) > 0 ? Number(window.__xrHandThumbRatio) : 0.3;
-      var len = dist(thumb, thumbBase);
+      var len = jointDist(thumb, thumbBase);
       if (!(len > 0.01)) return "";
       var dirY = (thumb.y - thumbBase.y) / len;
       if (dirY > 0.5 && height >= thumbLimit) return "up";
@@ -2073,34 +2077,25 @@
     // and not a pinch. A thumbs up / down curls the index, so the two never overlap.
     // window.__xrHandPointRatio tunes how far the index must reach (1.45 × hand size).
     pointPose: function (frame, refSpace, hand) {
-      function pos(name) {
-        var joint = hand.get ? hand.get(name) : null;
-        if (!joint) return null;
-        var pose = frame.getJointPose(joint, refSpace);
-        return pose ? pose.transform.position : null;
-      }
-      function dist(a, b) {
-        var dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
-        return Math.sqrt(dx * dx + dy * dy + dz * dz);
-      }
+      var pos = handJointReader(frame, refSpace, hand);
       var wrist = pos("wrist");
       var knuckle = pos("middle-finger-phalanx-proximal");
       if (!wrist || !knuckle) return 0;
-      var size = dist(wrist, knuckle);
+      var size = jointDist(wrist, knuckle);
       if (size < 0.05 || size > 0.16) return 0;
       var thumb = pos("thumb-tip");
       var indexTip = pos("index-finger-tip");
       var indexBase = pos("index-finger-phalanx-proximal");
-      if (!thumb || !indexTip || !indexBase || dist(thumb, indexTip) < 0.03) return 0;
+      if (!thumb || !indexTip || !indexBase || jointDist(thumb, indexTip) < 0.03) return 0;
       var reach = Number(window.__xrHandPointRatio) > 0 ? Number(window.__xrHandPointRatio) : 1.45;
-      if (dist(indexTip, wrist) < size * reach) return 0;
+      if (jointDist(indexTip, wrist) < size * reach) return 0;
       var limit = Number(window.__xrHandCurlRatio) > 0 ? Number(window.__xrHandCurlRatio) : 1.25;
       var tips = ["middle-finger-tip", "ring-finger-tip", "pinky-finger-tip"];
       for (var i = 0; i < tips.length; i++) {
         var tip = pos(tips[i]);
-        if (!tip || dist(tip, wrist) > size * limit) return 0;
+        if (!tip || jointDist(tip, wrist) > size * limit) return 0;
       }
-      var len = dist(indexTip, indexBase);
+      var len = jointDist(indexTip, indexBase);
       if (!(len > 0.02)) return 0;
       var dirY = (indexTip.y - indexBase.y) / len;
       if (dirY > 0.7) return 1;
@@ -2158,7 +2153,6 @@
       var repeatMs = Number(window.__xrHandVolumeRepeatMs) > 0 ? Number(window.__xrHandVolumeRepeatMs) : 400;
       if (dir !== this._volDir) {
         this._volDir = dir;
-        this._volSince = now;
         this._volNext = now + holdMs;
       }
       var v = this.readVolume();
