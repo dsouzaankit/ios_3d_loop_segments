@@ -6,9 +6,8 @@
 .DESCRIPTION
   Started by _run_chromium.ps1 while waiting on Chromium. When the parent PowerShell
   PID exits without writing the graceful-exit marker, this script force-closes the
-  profile Chromium, stops phone rclone mount+DLNA, uploads
-  the profile zip to the repo path, and clears local AppData (same finish path as a
-  normal companion exit).
+  profile Chromium, stops phone rclone mount+DLNA, uploads the profile zip to the repo
+  path, and clears local AppData (same finish path as a normal companion exit).
 #>
 param(
     [Parameter(Mandatory = $true)] [int] $ParentPid,

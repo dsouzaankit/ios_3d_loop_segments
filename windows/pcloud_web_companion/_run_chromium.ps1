@@ -1586,8 +1586,7 @@ function Invoke-AttemptRcloneMountCore {
     if ($SkipRcloneMount) {
         Write-Host "[rclone] Skipping phone mount (-SkipRcloneMount)"
         $letter = Get-CompanionMountDriveLetter
-        $up = (Test-Path -LiteralPath "${letter}:\")
-        return $up
+        return (Test-Path -LiteralPath "${letter}:\")
     }
 
     $mountPs1 = Join-Path $WindowsDir "rclone\Mount-LoopSegmentsRclone.ps1"

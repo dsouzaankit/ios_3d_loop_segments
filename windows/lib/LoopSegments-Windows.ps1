@@ -43,7 +43,6 @@ function Get-DefaultLoopSegmentsWindowsSettings {
         # rclone serve dlna (phone WebDAV → Quest/Skybox Network).
         rcloneDlnaAddr          = ':7879'
         rcloneDlnaName          = 'Loop Segments'
-        skyboxExe               = ''  # unused (SKYBOX PC client no longer used)
         virtualDesktopStreamerExe = ''
         # LAN page "Open on Quest" (quest\Watch-LoopSegmentsQuestLanTab.ps1): adb over Wi-Fi target.
         # Empty questAdbHost = only already-connected / mDNS-paired headsets. Empty questAdbExe = auto.
@@ -1983,9 +1982,6 @@ function Show-LoopSegmentsWindowsDiagnostics {
     try {
         Write-Host ("  rclone DLNA:     {0} ({1})" -f (Get-LoopSegmentsRcloneDlnaName), (Get-LoopSegmentsRcloneDlnaAddr))
     } catch {}
-    if (-not [string]::IsNullOrWhiteSpace($settings.skyboxExe)) {
-        Write-Host "  Skybox exe:      $($settings.skyboxExe)"
-    }
     if (-not [string]::IsNullOrWhiteSpace($settings.virtualDesktopStreamerExe)) {
         Write-Host "  VD Streamer:     $($settings.virtualDesktopStreamerExe)"
     }

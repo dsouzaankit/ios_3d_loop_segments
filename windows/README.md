@@ -43,8 +43,7 @@ cd <repo>\windows
 
 # 3) Day-to-day: pCloud companion (gateway check → LAN status; USB-foregrounds app unless -SkipUsbLaunch)
 .\pcloud_web_companion\Run-PCloudWebCompanion.ps1
-#    Quit: close Chromium, Ctrl+C, or console X - kills Chromium,
-#    stops rclone mount+DLNA, syncs profile,
+#    Quit: close Chromium, Ctrl+C, or console X - kills Chromium, stops rclone mount+DLNA, syncs profile,
 #    then USB Home only if the app is still foreground (Keep Alive default on — see ../ios/README.md; -SkipGoHome to never press)
 
 # Optional helpers
@@ -107,10 +106,9 @@ Chromium + MV3 extension lives in **`windows\pcloud_web_companion\`**. On start 
 ```powershell
 .\pcloud_web_companion\Run-PCloudWebCompanion.ps1
 # gateway vs phoneLanHost subnet check (saved-Wi-Fi switch, else reboot current gateway Wi-Fi),
-# then starts Chromium; SKYBOX / USB-launch / LAN recover / rclone continue in this window
+# then starts Chromium; Virtual Desktop / USB-launch / LAN recover / rclone continue in this window
 # (plugin queues downloads if :8765 is down, then denies after ~5 min).
 # Virtual Desktop Streamer is started if idle (service started if stopped) and hidden to the tray (-SkipVirtualDesktop to skip).
-# Quit also closes Skybox when this companion session started it (already-running Skybox is left).
 # locked phone no longer blocks Chromium. Low throughput reboots other APs (not this PC's gateway) and re-checks (up to 2 retries).
 # .\pcloud_web_companion\Run-PCloudWebCompanion.ps1 -SkipGatewayReboot  # skip Wi-Fi reboot check
 # .\pcloud_web_companion\Run-PCloudWebCompanion.ps1 -SkipUsbLaunch   # Chromium only (still tries rclone if LAN up)
@@ -371,7 +369,6 @@ Reports MB transferred and Mbps (default caps at **64 MB**), then recommends a *
 | `dlnaFolder` | Optional legacy note / junction target (Explorer); Quest uses `rclone serve dlna` instead |
 | `rcloneDlnaAddr` | rclone serve dlna bind address (default `:7879`) |
 | `rcloneDlnaName` | DLNA friendly name advertised on LAN (default `Loop Segments`) |
-| `skyboxExe` | Unused (the SKYBOX PC client is no longer used) |
 | `virtualDesktopStreamerExe` | Optional full path to **VirtualDesktop.Streamer.exe** if auto-detect misses (companion starts Streamer when idle, starts the service if stopped, and hides Streamer to the tray) |
 | `questAdbHost` / `questAdbPort` | Quest Wi‑Fi IP and adb port (default `5555`) for the LAN page **Open on Quest** button. Empty host = an already-connected headset, the last address it was on adb at (`%TEMP%\loopsegments-quest-last-adb.txt`), or mDNS |
 | `questAdbSerial` | Optional: pick this adb serial when several Android devices are connected |
