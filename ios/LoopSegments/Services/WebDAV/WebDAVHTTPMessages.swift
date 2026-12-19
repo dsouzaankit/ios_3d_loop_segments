@@ -7,7 +7,7 @@ enum WebDAVHTTPContext: Sendable {
     case vanillaDownloadResume
     case sparseSourceRead
     case filesRootDiscovery
-    /// WAN speed probe: own fast-fail session, one attempt, short timeouts.
+    /// WAN speed probe: own sessions; listings use overlapping tries, downloads short timeouts.
     case wanProbe
 }
 

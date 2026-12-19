@@ -80,7 +80,12 @@ final class WebDAVClient {
 
         let profile = listingProfile(for: context)
         if profile == .listing { request.timeoutInterval = WebDAVMediaSession.listingRequestTimeout }
-        let (data, response) = try await WebDAVMediaSession.data(for: request, profile: profile)
+        let (data, response): (Data, URLResponse)
+        if context == .wanProbe {
+            (data, response) = try await WebDAVMediaSession.probeListingData(for: request)
+        } else {
+            (data, response) = try await WebDAVMediaSession.data(for: request, profile: profile)
+        }
         guard let http = response as? HTTPURLResponse else {
             throw WebDAVError.invalidResponse
         }

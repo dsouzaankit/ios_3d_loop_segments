@@ -14,6 +14,8 @@
 
 Build **1.0.6+** uses **AVFoundation** stream copy to `op_00.mp4` / `op_01.mp4` (no embedded ffmpeg). Required on **iOS 26.x** (ffmpeg-kit crashes at launch).
 
+**Build 480 (1.3.1):** WAN speed test no longer fails on a slow pCloud folder listing. A listing often takes 10-13 s over cellular and each try was dropped at 15 s, so retries started from zero and all 3 could fail before the download began. Now a second and third try start 8 s apart on their own connections **while the first stays open**, the first answer wins (listing limit **45 s**), and the download goes on over that connection. Whole-run limit **90 s** (was 60 s). `search_debug.txt` shows where each try spent its time (`WAN probe: listing try 1: dns … connect … tls … answer …`).
+
 **Build 479 (1.3.1):** An export no longer hangs on **Starting…** while pCloud's WebDAV is down. Folder listings give up after about 1 minute (3 tries of 20 s); before, each try could wait up to an hour. The companion then shows *pCloud WebDAV is not responding*, and the video is not marked as missing. A video from a queued batch goes back to the front of the queue and is tried again after 2 min; a single download has to be clicked again.
 
 **Build 478 (1.3.1):** Quest /xr hand gestures: in VR / AR, the **index finger pointing up / down** (other fingers curled), held, turns the volume up / down by 10%, again every 0.4 s while held; the ring shows the level in cyan (full red = muted), and the level is saved like the volume slider. Off in pinch-only. The launch screen has a new collapsed **Gestures** section beside **Help** listing every hand gesture and what the ring colours mean. Engine change in `quest_tools/xr` (synced copy).

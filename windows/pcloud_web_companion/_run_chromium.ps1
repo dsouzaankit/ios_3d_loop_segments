@@ -1736,6 +1736,21 @@ function Invoke-WanSpeedProbeIfPhoneLan {
         if (-not [string]::IsNullOrWhiteSpace([string]$resp.Body)) {
             try { $json = ([string]$resp.Body) | ConvertFrom-Json } catch {}
         }
+        if ($null -ne $json -and $json.running) {
+            # A test started elsewhere (LAN page) is under way: take its result instead of failing.
+            Write-Host "[wan-bw] A WAN speed test is already running on the phone - waiting for its result (up to 100 s)..."
+            $waitUntil = (Get-Date).AddSeconds(100)
+            while ($json.running -and (Get-Date) -lt $waitUntil) {
+                Start-Sleep -Seconds 3
+                try {
+                    $poll = Invoke-DirectHttpGet -Uri $uri -TimeoutSec 10 -IncludeBody
+                    if (-not [string]::IsNullOrWhiteSpace([string]$poll.Body)) {
+                        $json = ([string]$poll.Body) | ConvertFrom-Json
+                        $resp = $poll
+                    }
+                } catch {}
+            }
+        }
         if ($null -ne $json) {
             try {
                 ([string]$resp.Body) | Set-Content -LiteralPath $resultFile -Encoding utf8

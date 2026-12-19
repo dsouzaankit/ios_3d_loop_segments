@@ -41,6 +41,10 @@ enum WebDAVMediaSession {
     static let probeRequestTimeout: TimeInterval = 15
     /// pCloud's WebDAV hosts can drop TLS handshakes for a while; ride through a couple without hanging.
     static let probeMaxAttempts = 3
+    /// WAN probe listing: pCloud often needs 10+ s for a PROPFIND, so a try is never dropped to start the next one.
+    /// Each try has its own connection; a new one starts every `probeListingStagger` while the older ones stay open.
+    static let probeListingStagger: TimeInterval = 8
+    static let probeListingTimeout: TimeInterval = 45
     /// 3 tries of 20 s plus pauses = about 63 s, inside the companion's 90 s ack wait.
     static let listingRequestTimeout: TimeInterval = 20
     static let listingMaxAttempts = 3
@@ -69,9 +73,9 @@ enum WebDAVMediaSession {
     }()
 
     /// Own connection pool (ephemeral: no shared keep-alive connections with export), fast-fail.
-    private static let probe: URLSession = {
+    private static func makeProbeSession() -> URLSession {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = probeRequestTimeout
+        config.timeoutIntervalForRequest = probeListingTimeout // Range requests pin `probeRequestTimeout` themselves.
         config.timeoutIntervalForResource = 60
         config.waitsForConnectivity = false
         config.allowsCellularAccess = true
@@ -80,7 +84,93 @@ enum WebDAVMediaSession {
         config.urlCache = nil
         config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         return URLSession(configuration: config, delegate: sessionDelegate, delegateQueue: nil)
-    }()
+    }
+
+    private static let probeLock = NSLock()
+    private static var probeSession: URLSession?
+
+    private static var probe: URLSession {
+        probeLock.lock()
+        defer { probeLock.unlock() }
+        if let probeSession { return probeSession }
+        let session = makeProbeSession()
+        probeSession = session
+        return session
+    }
+
+    /// Later probe requests (the timed download) go on over the connection that answered the listing.
+    private static func adoptProbeSession(_ session: URLSession) {
+        probeLock.lock()
+        let old = probeSession
+        probeSession = session
+        probeLock.unlock()
+        old?.invalidateAndCancel()
+    }
+
+    /// Logs where a WAN probe listing try spent its time (also for failed and cancelled tries).
+    private final class ProbeMetricsLogger: NSObject, URLSessionTaskDelegate {
+        private let attempt: Int
+
+        init(attempt: Int) {
+            self.attempt = attempt
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+            guard let last = metrics.transactionMetrics.last else { return }
+            func span(_ from: Date?, _ to: Date?) -> String {
+                guard let from else { return "-" }
+                guard let to else { return "no end" }
+                return String(format: "%.1fs", to.timeIntervalSince(from))
+            }
+            let parts = [
+                "dns \(span(last.domainLookupStartDate, last.domainLookupEndDate))",
+                "connect \(span(last.connectStartDate, last.connectEndDate))",
+                "tls \(span(last.secureConnectionStartDate, last.secureConnectionEndDate))",
+                "answer \(span(last.requestStartDate, last.responseStartDate))",
+                "total \(String(format: "%.1fs", metrics.taskInterval.duration))",
+                "ip \(last.remoteAddress ?? "-")",
+            ]
+            ExportRuntimeLog.mirror("WAN probe: listing try \(attempt): \(parts.joined(separator: ", "))")
+        }
+    }
+
+    /// WAN probe listing: overlapping tries on separate connections, first answer wins and the rest are cancelled.
+    static func probeListingData(for request: URLRequest) async throws -> (Data, URLResponse) {
+        try await withThrowingTaskGroup(of: (Data, URLResponse, URLSession)?.self) { group in
+            for attempt in 1 ... probeMaxAttempts {
+                group.addTask {
+                    let delay = Double(attempt - 1) * probeListingStagger
+                    if delay > 0 {
+                        try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                        ExportRuntimeLog.mirror("WAN probe: no listing yet, try \(attempt)/\(probeMaxAttempts) alongside")
+                    }
+                    var timed = request
+                    timed.timeoutInterval = probeListingTimeout - delay
+                    let session = makeProbeSession()
+                    do {
+                        let (data, response) = try await session.data(
+                            for: timed,
+                            delegate: ProbeMetricsLogger(attempt: attempt)
+                        )
+                        return (data, response, session)
+                    } catch {
+                        session.finishTasksAndInvalidate()
+                        // One dropped connection must not end the other tries; if all fail this way, a timeout is thrown below.
+                        guard isRetriable(error), !Task.isCancelled else { throw error }
+                        ExportRuntimeLog.mirror("WAN probe: listing try \(attempt) failed: \(error.localizedDescription)")
+                        return nil
+                    }
+                }
+            }
+            for try await outcome in group {
+                guard let (data, response, session) = outcome else { continue }
+                group.cancelAll()
+                adoptProbeSession(session)
+                return (data, response)
+            }
+            throw URLError(.timedOut)
+        }
+    }
 
     private static let listing: URLSession = {
         let config = URLSessionConfiguration.ephemeral
