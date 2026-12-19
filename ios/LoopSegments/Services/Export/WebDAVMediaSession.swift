@@ -31,22 +31,18 @@ enum WebDAVMediaSession {
         case export
         case signIn
         /// WAN speed probe: never queues behind export connections, never waits for connectivity,
-        /// a few quick retries (the probe's own 60 s cap bounds the total).
+        /// a few quick retries (the probe's own cap, `WanSpeedProbe.overallTimeoutSeconds`, bounds the total).
         case probe
-        /// Folder listings: must fail when pCloud is down. The export session's `waitsForConnectivity`
-        /// can hold one attempt for its whole resource timeout (1 h), leaving the app on "Starting…".
-        case listing
     }
 
     static let probeRequestTimeout: TimeInterval = 15
     /// pCloud's WebDAV hosts can drop TLS handshakes for a while; ride through a couple without hanging.
     static let probeMaxAttempts = 3
-    /// WAN probe listing: pCloud often needs 10+ s for a PROPFIND, so a try is never dropped to start the next one.
-    /// Each try has its own connection; a new one starts every `probeListingStagger` while the older ones stay open.
-    static let probeListingStagger: TimeInterval = 8
-    static let probeListingTimeout: TimeInterval = 45
-    /// 3 tries of 20 s plus pauses = about 63 s, inside the companion's 90 s ack wait.
-    static let listingRequestTimeout: TimeInterval = 20
+    /// Listings: pCloud often needs 10+ s (36 s seen) for a PROPFIND, so a try is never dropped to start the next
+    /// one: a new one starts every `listingStagger` while the older ones stay open.
+    /// The whole listing ends within `listingTimeout`, inside the companion's 90 s ack wait.
+    static let listingStagger: TimeInterval = 8
+    static let listingTimeout: TimeInterval = 45
     static let listingMaxAttempts = 3
 
     static let shared: URLSession = {
@@ -75,7 +71,7 @@ enum WebDAVMediaSession {
     /// Own connection pool (ephemeral: no shared keep-alive connections with export), fast-fail.
     private static func makeProbeSession() -> URLSession {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = probeListingTimeout // Range requests pin `probeRequestTimeout` themselves.
+        config.timeoutIntervalForRequest = listingTimeout // Range requests pin `probeRequestTimeout` themselves.
         config.timeoutIntervalForResource = 60
         config.waitsForConnectivity = false
         config.allowsCellularAccess = true
@@ -107,15 +103,31 @@ enum WebDAVMediaSession {
         old?.invalidateAndCancel()
     }
 
-    /// Logs where a WAN probe listing try spent its time (also for failed and cancelled tries).
-    private final class ProbeMetricsLogger: NSObject, URLSessionTaskDelegate {
-        private let attempt: Int
+    private enum ListingLog: Sendable {
+        case wanProbe
+        case folder
 
-        init(attempt: Int) {
+        func write(_ line: String) {
+            switch self {
+            case .wanProbe: ExportRuntimeLog.mirror("WAN probe: \(line)")
+            case .folder: SearchDebugLog.log("Folder listing: \(line)")
+            }
+        }
+    }
+
+    /// Logs where a listing try spent its time (also for failed and cancelled tries).
+    private final class ListingMetricsLogger: NSObject, URLSessionTaskDelegate {
+        private let attempt: Int
+        private let log: ListingLog
+
+        init(attempt: Int, log: ListingLog) {
             self.attempt = attempt
+            self.log = log
         }
 
         func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+            // A search lists many folders: only slow ones are worth a line there.
+            if log == .folder, attempt == 1, metrics.taskInterval.duration < listingStagger { return }
             guard let last = metrics.transactionMetrics.last else { return }
             func span(_ from: Date?, _ to: Date?) -> String {
                 guard let from else { return "-" }
@@ -130,65 +142,139 @@ enum WebDAVMediaSession {
                 "total \(String(format: "%.1fs", metrics.taskInterval.duration))",
                 "ip \(last.remoteAddress ?? "-")",
             ]
-            ExportRuntimeLog.mirror("WAN probe: listing try \(attempt): \(parts.joined(separator: ", "))")
+            log.write("listing try \(attempt): \(parts.joined(separator: ", "))")
         }
     }
 
-    /// WAN probe listing: overlapping tries on separate connections, first answer wins and the rest are cancelled.
-    static func probeListingData(for request: URLRequest) async throws -> (Data, URLResponse) {
-        try await withThrowingTaskGroup(of: (Data, URLResponse, URLSession)?.self) { group in
-            for attempt in 1 ... probeMaxAttempts {
+    private enum TryEvent<T: Sendable>: Sendable {
+        case result(T)
+        case failed(Error)
+        case startDue(Int)
+    }
+
+    /// Runs up to `maxAttempts` overlapping tries: a new one starts every `stagger` seconds while the older ones
+    /// stay open, or after `retryPause` when every open try has failed. First result wins, the rest are cancelled.
+    /// A non-retriable error ends it at once; otherwise the last error is thrown when no try is left.
+    static func overlappingTries<T: Sendable>(
+        maxAttempts: Int,
+        stagger: TimeInterval,
+        retryPause: TimeInterval = 1,
+        operation: @escaping @Sendable (Int) async throws -> T
+    ) async throws -> T {
+        try await withThrowingTaskGroup(of: TryEvent<T>.self) { group in
+            func start(_ attempt: Int) {
                 group.addTask {
-                    let delay = Double(attempt - 1) * probeListingStagger
-                    if delay > 0 {
-                        try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                        ExportRuntimeLog.mirror("WAN probe: no listing yet, try \(attempt)/\(probeMaxAttempts) alongside")
-                    }
-                    var timed = request
-                    timed.timeoutInterval = probeListingTimeout - delay
-                    let session = makeProbeSession()
                     do {
-                        let (data, response) = try await session.data(
-                            for: timed,
-                            delegate: ProbeMetricsLogger(attempt: attempt)
-                        )
-                        return (data, response, session)
+                        return .result(try await operation(attempt))
                     } catch {
-                        session.finishTasksAndInvalidate()
-                        // One dropped connection must not end the other tries; if all fail this way, a timeout is thrown below.
                         guard isRetriable(error), !Task.isCancelled else { throw error }
-                        ExportRuntimeLog.mirror("WAN probe: listing try \(attempt) failed: \(error.localizedDescription)")
-                        return nil
+                        return .failed(error)
                     }
                 }
             }
-            for try await outcome in group {
-                guard let (data, response, session) = outcome else { continue }
-                group.cancelAll()
-                adoptProbeSession(session)
-                return (data, response)
+            func schedule(_ attempt: Int, after delay: TimeInterval) {
+                guard attempt <= maxAttempts else { return }
+                group.addTask {
+                    try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                    return .startDue(attempt)
+                }
+            }
+
+            var started = 1
+            var open = 1
+            start(1)
+            schedule(2, after: stagger)
+            defer { group.cancelAll() }
+            while let event = try await group.next() {
+                switch event {
+                case .result(let value):
+                    return value
+                case .startDue(let attempt):
+                    // Both the stagger and the retry timer can name the same try; only the first one counts.
+                    guard attempt == started + 1 else { continue }
+                    started = attempt
+                    open += 1
+                    start(attempt)
+                    schedule(attempt + 1, after: stagger)
+                case .failed(let error):
+                    open -= 1
+                    guard open == 0 else { continue }
+                    guard started < maxAttempts else { throw error }
+                    schedule(started + 1, after: retryPause)
+                }
             }
             throw URLError(.timedOut)
         }
     }
 
-    private static let listing: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = listingRequestTimeout
-        config.timeoutIntervalForResource = 60
-        config.waitsForConnectivity = false
-        config.allowsCellularAccess = true
-        config.allowsExpensiveNetworkAccess = true
-        config.allowsConstrainedNetworkAccess = true
-        return URLSession(configuration: config, delegate: sessionDelegate, delegateQueue: nil)
-    }()
+    /// One listing try; the limit counts from the first try, so the whole listing ends within `listingTimeout`.
+    private static func listingTry(
+        _ attempt: Int,
+        request: URLRequest,
+        session: URLSession,
+        startedAt: Date,
+        log: ListingLog
+    ) async throws -> (Data, URLResponse) {
+        if attempt > 1 { log.write("no listing yet, starting try \(attempt)/\(listingMaxAttempts)") }
+        var timed = request
+        timed.timeoutInterval = max(5, listingTimeout - Date().timeIntervalSince(startedAt))
+        do {
+            return try await session.data(for: timed, delegate: ListingMetricsLogger(attempt: attempt, log: log))
+        } catch {
+            if isRetriable(error), !Task.isCancelled {
+                log.write("listing try \(attempt) failed: \(error.localizedDescription)")
+            }
+            throw error
+        }
+    }
+
+    /// WAN probe listing: every try has its own new connection, and the download goes on over the winner's.
+    static func probeListingData(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let startedAt = Date()
+        let (data, response, session) = try await overlappingTries(
+            maxAttempts: listingMaxAttempts,
+            stagger: listingStagger
+        ) { attempt -> (Data, URLResponse, URLSession) in
+            let session = makeProbeSession()
+            do {
+                let (data, response) = try await listingTry(
+                    attempt, request: request, session: session, startedAt: startedAt, log: .wanProbe
+                )
+                return (data, response, session)
+            } catch {
+                session.finishTasksAndInvalidate()
+                throw error
+            }
+        }
+        adoptProbeSession(session)
+        return (data, response)
+    }
+
+    /// Folder listings (exports, Browse, search). The first try uses the shared listing session, so a walk over
+    /// many folders keeps its connection; later tries get new ones, in case that connection is the stuck part.
+    static func listingData(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let startedAt = Date()
+        return try await overlappingTries(
+            maxAttempts: listingMaxAttempts,
+            stagger: listingStagger
+        ) { attempt -> (Data, URLResponse) in
+            let session = attempt == 1 ? listing : makeProbeSession()
+            defer { if attempt > 1 { session.finishTasksAndInvalidate() } }
+            return try await listingTry(
+                attempt, request: request, session: session, startedAt: startedAt, log: .folder
+            )
+        }
+    }
+
+    /// Fails when pCloud is down: the export session's `waitsForConnectivity` can hold one request for its whole
+    /// resource timeout (1 h), leaving the app on "Starting…".
+    private static let listing = makeProbeSession()
 
     private static func session(for profile: Profile) -> URLSession {
         switch profile {
         case .export: return shared
         case .signIn: return signIn
         case .probe: return probe
-        case .listing: return listing
         }
     }
 
@@ -209,7 +295,6 @@ enum WebDAVMediaSession {
         case .export: attempts = max(1, maxAttempts)
         case .signIn: attempts = 1
         case .probe: attempts = probeMaxAttempts
-        case .listing: attempts = listingMaxAttempts
         }
         var lastError: Error?
         for attempt in 1 ... attempts {
@@ -218,12 +303,11 @@ enum WebDAVMediaSession {
             } catch {
                 lastError = error
                 guard isRetriable(error), attempt < attempts, !Task.isCancelled else { throw error }
-                // Probe / listing: 1 s, 2 s; export: 3 s, 6 s, … up to 30 s.
-                let delaySec = (profile == .probe || profile == .listing) ? attempt : min(30, attempt * 3)
+                // Probe: 1 s, 2 s; export: 3 s, 6 s, … up to 30 s.
+                let delaySec = profile == .probe ? attempt : min(30, attempt * 3)
                 let line = "pCloud retry \(attempt + 1)/\(attempts) in \(delaySec)s: \(error.localizedDescription)"
                 log?(line)
                 if profile == .probe { ExportRuntimeLog.mirror("WAN probe: \(line)") }
-                if profile == .listing { SearchDebugLog.log("Folder listing: \(line)") }
                 try await Task.sleep(nanoseconds: UInt64(delaySec) * 1_000_000_000)
             }
         }

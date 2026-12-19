@@ -7,7 +7,7 @@ import Foundation
 enum WanSpeedProbe {
     static let durationSeconds: TimeInterval = 30
     /// Hard cap for one run: bookmark listing + download. Ends a stuck run with an error and clears `running`.
-    /// Listing (up to 45 s, `WebDAVMediaSession.probeListingTimeout`) + 30 s download; below the companion's 120 s POST wait.
+    /// Listing (up to 45 s, `WebDAVMediaSession.listingTimeout`) + 30 s download; below the companion's 120 s POST wait.
     static let overallTimeoutSeconds: TimeInterval = 90
     /// Ceiling bandwidth used when sizing candidates: 100 Mbps × 30 s ≈ 375 MB.
     static let designMaxMbps: Double = 100

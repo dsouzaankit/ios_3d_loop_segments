@@ -14,6 +14,8 @@
 
 Build **1.0.6+** uses **AVFoundation** stream copy to `op_00.mp4` / `op_01.mp4` (no embedded ffmpeg). Required on **iOS 26.x** (ffmpeg-kit crashes at launch).
 
+**Build 481 (1.3.1):** Folder listings for exports, Browse and search get the overlapping tries that build 480 gave the WAN speed test. Each try was dropped at 20 s, so an export could fail with *pCloud WebDAV is not responding* although pCloud was only slow (a listing took 36 s once). Now a second and third try start 8 s apart while the first stays open, the first answer wins, and the listing gives up after **45 s** (was about 63 s). Slow listings log `Folder listing: listing try 1: dns … answer …` in `search_debug.txt`.
+
 **Build 480 (1.3.1):** WAN speed test no longer fails on a slow pCloud folder listing. A listing often takes 10-13 s over cellular and each try was dropped at 15 s, so retries started from zero and all 3 could fail before the download began. Now a second and third try start 8 s apart on their own connections **while the first stays open**, the first answer wins (listing limit **45 s**), and the download goes on over that connection. Whole-run limit **90 s** (was 60 s). `search_debug.txt` shows where each try spent its time (`WAN probe: listing try 1: dns … connect … tls … answer …`).
 
 **Build 479 (1.3.1):** An export no longer hangs on **Starting…** while pCloud's WebDAV is down. Folder listings give up after about 1 minute (3 tries of 20 s); before, each try could wait up to an hour. The companion then shows *pCloud WebDAV is not responding*, and the video is not marked as missing. A video from a queued batch goes back to the front of the queue and is tried again after 2 min; a single download has to be clicked again.
