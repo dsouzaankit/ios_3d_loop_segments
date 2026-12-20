@@ -99,7 +99,7 @@ Prefer **`Run-PCloudWebCompanion.ps1`** (wrapper: Enter-on-error, forwards flags
 | `-SkipProfileSync` | Do not sync Chromium profile to/from repo |
 | `-DetachChromium` | Do not wait for browser exit (upload + local clear on next run) |
 | `-KeepLocalProfile` | Do not wipe local AppData profile after upload |
-| `-SkipGoHome` | Never press iPhone Home on companion finish (default still skips when the app is already backgrounded or the phone is locked) |
+| `-SkipGoHome` | Never press iPhone Home on companion finish, nor open Files before it to fetch the ended hotspot hold (default still skips when the app is already backgrounded or the phone is locked) |
 | `-SkipWifiWwwProbeOnQuit` | Do not POST `/wifi_www_probe.json` before Home (default: on-device Wi‑Fi-only www check; on fail bounce the phone LAN AP via `-BouncePhoneLanAp`, unless an export is running or the pending queue is non-empty; while the Quest after-quit history helper is waiting, the bounce is held and that helper runs it after the delete or its 2 h give-up) |
 | `-KeepExportRunningOnQuit` | Do not pause a running phone export at quit (default: pause it first when over 4 GB is left to download, in the graceful finish and the console-X watchdog, so the clip lands on **Paused** and the queue holds) |
 | `-SkipNetworkSelect` | Do not bring up the phone network at start-up (default: before `lan_config.json`, `..\lan\Select-LoopSegmentsPhoneNetwork.ps1` reads the saved `phoneLanHost`: `10.0.100.x` → join the `*5pmY*` Wi-Fi, `172.20.10.x` → join the iPhone hotspot's Wi-Fi, else nothing; `phoneLanHost` is never changed) |

@@ -2494,6 +2494,7 @@ function Invoke-CompanionGracefulFinish {
         Invoke-KeepAliveResetOnFinish
         # Probe while Loop Segments is still foreground (Home/background can kill :8765 if Keep Alive is off).
         Invoke-PhoneWifiWwwProbeBeforeHome
+        if (-not $SkipGoHome) { Update-PhoneHotspotHold }
         Invoke-GoIphoneHome
         Write-Host "[run] Companion finish complete." -ForegroundColor Green
         if ($script:HomeFailedNeedEnter) {

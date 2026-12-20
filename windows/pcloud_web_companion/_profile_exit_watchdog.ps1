@@ -141,6 +141,9 @@ Clear-Local -Dir $ProfileDir
 # Quest cleanup ran in the background during the profile sync; finish it before exiting.
 if (Get-Command Wait-QuestCleanupOnExit -ErrorAction SilentlyContinue) { try { Wait-QuestCleanupOnExit } catch {} }
 
+if (-not $SkipGoHome -and (Get-Command Update-PhoneHotspotHold -ErrorAction SilentlyContinue)) {
+    Update-PhoneHotspotHold -Prefix '[watchdog] '
+}
 $homePs1 = Join-Path (Split-Path -Parent $PSScriptRoot) "usb\Go-IphoneHomeViaUsb.ps1"
 if (-not $SkipGoHome -and (Test-Path -LiteralPath $homePs1)) {
     # Mount/DLNA already stopped above; run Home in-process (no new pwsh).

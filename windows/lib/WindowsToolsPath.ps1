@@ -33,6 +33,19 @@ function Get-WindowsToolsScript {
     return $null
 }
 
+# At the end of a finish, when the hotspot hold has ended: open Files on the phone for a few seconds, so iOS
+# fetches hotspot_hold.txt from iCloud before the cable comes out, then Home
+# (windows_tools\Set-HotspotHold.ps1 -RefreshPhone; shared with the playlist workflows). Never throws.
+function Update-PhoneHotspotHold {
+    param([string] $Prefix = '[run] ')
+    try {
+        $path = Get-WindowsToolsScript -Name 'Set-HotspotHold.ps1'
+        if (-not $path) { return }
+        $r = & $path -RefreshPhone -PassThru -Quiet | Select-Object -Last 1
+        if ($r) { Write-Host "${Prefix}iPhone hotspot: $($r.Message)" }
+    } catch { Write-Warning "${Prefix}iPhone hotspot refresh: $($_.Exception.Message)" }
+}
+
 # RGB webcam off, no PC sleep and the iPhone hotspot left on for one holder process:
 # windows_tools\Invoke-SessionHolds.ps1 (shared with the playlist workflows). -Hold takes the holds, else
 # they are released; -Skip... = the reason to leave that one alone. Prints one line for each; never throws.
