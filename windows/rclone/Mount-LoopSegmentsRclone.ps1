@@ -1,4 +1,4 @@
-# Entry may start under Windows PowerShell 5.1; re-launch with pwsh.
+﻿# Entry may start under Windows PowerShell 5.1; re-launch with pwsh.
 <#
 .SYNOPSIS
   Mount the phone LAN export folder as a Windows drive via rclone WebDAV (or test connectivity).

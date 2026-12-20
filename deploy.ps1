@@ -66,7 +66,7 @@
   Do not wait for Enter (child callers). Direct run waits, including on errors.
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File .\deploy.ps1
+  pwsh -ExecutionPolicy Bypass -File .\deploy.ps1
 
 .EXAMPLE
   .\deploy.ps1 -UseLatest
@@ -87,6 +87,10 @@ param(
     [switch] $ForceUsbInstall,
     [switch] $NoWaitEnter
 )
+
+# Opened under Windows PowerShell 5.1: re-launch with pwsh.
+. (Join-Path $PSScriptRoot 'windows\lib\Get-LoopSegmentsPwsh.ps1')
+Ensure-LoopSegmentsPwshHost -ScriptPath $PSCommandPath -BoundParameters $PSBoundParameters -Optional
 
 $ErrorActionPreference = 'Stop'
 

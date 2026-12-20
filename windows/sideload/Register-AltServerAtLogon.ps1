@@ -28,6 +28,10 @@ param(
     [switch] $Unregister
 )
 
+# Opened under Windows PowerShell 5.1: re-launch with pwsh.
+. (Join-Path $PSScriptRoot '..\lib\Get-LoopSegmentsPwsh.ps1')
+Ensure-LoopSegmentsPwshHost -ScriptPath $PSCommandPath -BoundParameters $PSBoundParameters -Optional
+
 $ErrorActionPreference = 'Stop'
 
 $AltServerHelper = Join-Path (Split-Path -Parent $PSScriptRoot) 'lib\Get-LoopSegmentsAltServer.ps1'

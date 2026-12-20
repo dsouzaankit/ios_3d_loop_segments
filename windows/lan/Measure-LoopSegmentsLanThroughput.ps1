@@ -1,4 +1,4 @@
-# Entry may start under Windows PowerShell 5.1; re-launch with pwsh.
+﻿# Entry may start under Windows PowerShell 5.1; re-launch with pwsh.
 <#
 .SYNOPSIS
   Measure LAN throughput via phone HTTP and/or rclone mount (L:).

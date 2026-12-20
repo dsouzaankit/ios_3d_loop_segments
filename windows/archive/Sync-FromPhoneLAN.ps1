@@ -337,7 +337,7 @@ function Start-LANWatchCleanupProcess {
     if (-not (Test-Path -LiteralPath $CleanupScriptPath -PathType Leaf)) {
         return
     }
-    Start-Process -FilePath 'powershell.exe' -ArgumentList @(
+    Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList @(
         '-NoProfile',
         '-ExecutionPolicy', 'Bypass',
         '-WindowStyle', 'Hidden',
@@ -354,13 +354,14 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 public static class LanWatchConsoleHook {
     public static string CleanupScriptPath = "";
+    public static string HostExe = "pwsh.exe";
     public delegate bool HandlerDelegate(int signal);
   public static HandlerDelegate Handler = OnSignal;
     private static bool OnSignal(int signal) {
         try {
             if (string.IsNullOrEmpty(CleanupScriptPath)) return false;
             var psi = new ProcessStartInfo {
-                FileName = "powershell.exe",
+                FileName = HostExe,
                 Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + CleanupScriptPath + "\"",
                 CreateNoWindow = true,
                 UseShellExecute = false
@@ -375,6 +376,7 @@ public static class LanWatchConsoleHook {
 '@
     }
     [LanWatchConsoleHook]::CleanupScriptPath = $CleanupScriptPath
+    [LanWatchConsoleHook]::HostExe = (Get-Process -Id $PID).Path
     [void][LanWatchConsoleHook]::SetConsoleCtrlHandler([LanWatchConsoleHook]::Handler, $true)
 }
 

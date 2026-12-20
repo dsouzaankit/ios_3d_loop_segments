@@ -34,6 +34,10 @@ param(
     [switch] $Force
 )
 
+# Opened under Windows PowerShell 5.1: re-launch with pwsh.
+. (Join-Path $PSScriptRoot '..\lib\Get-LoopSegmentsPwsh.ps1')
+Ensure-LoopSegmentsPwshHost -ScriptPath $PSCommandPath -BoundParameters $PSBoundParameters
+
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\..\lib\LoopSegments-Windows.ps1"
 

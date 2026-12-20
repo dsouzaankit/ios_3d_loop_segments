@@ -186,6 +186,10 @@ param(
     [switch] $TestHelperVisit
 )
 
+# Opened under Windows PowerShell 5.1: re-launch with pwsh.
+. (Join-Path $PSScriptRoot '..\lib\Get-LoopSegmentsPwsh.ps1')
+Ensure-LoopSegmentsPwshHost -ScriptPath $PSCommandPath -BoundParameters $PSBoundParameters
+
 Set-StrictMode -Version Latest
 $script:StartedAt = [DateTime]::UtcNow
 $ErrorActionPreference = 'Stop'

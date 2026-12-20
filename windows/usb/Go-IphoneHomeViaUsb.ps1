@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
   Background Loop Segments over USB (Home / SpringBoard / Settings).
@@ -33,6 +33,10 @@ param(
     [int] $AttemptTimeoutSec = 25,
     [switch] $NoWaitEnter
 )
+
+# Opened under Windows PowerShell 5.1: re-launch with pwsh.
+. (Join-Path $PSScriptRoot '..\lib\Get-LoopSegmentsPwsh.ps1')
+Ensure-LoopSegmentsPwshHost -ScriptPath $PSCommandPath -BoundParameters $PSBoundParameters
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"

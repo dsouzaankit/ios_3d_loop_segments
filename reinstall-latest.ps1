@@ -28,6 +28,10 @@ param(
     [switch] $NoWaitEnter
 )
 
+# Opened under Windows PowerShell 5.1: re-launch with pwsh.
+. (Join-Path $PSScriptRoot 'windows\lib\Get-LoopSegmentsPwsh.ps1')
+Ensure-LoopSegmentsPwshHost -ScriptPath $PSCommandPath -BoundParameters $PSBoundParameters -Optional
+
 $deploy = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'deploy.ps1'
 # Named arguments (a hashtable): a splatted string array would reach deploy.ps1 as plain values.
 # ForceUsbInstall: the same build as the phone's is reinstalled too (older ones never are).
