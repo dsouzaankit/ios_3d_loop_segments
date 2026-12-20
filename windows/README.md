@@ -343,6 +343,8 @@ Reports MB transferred and Mbps (default caps at **64 MB**), then recommends a *
 
 **Quest encode budget:** segment / `3d_playlist_local` bitrate is for **PC or phone → Quest** play. Run the LAN page from the **Quest browser** so the probe is **phone → Quest** (often the slowest Wi‑Fi path and a better conservative ceiling than phone→PC). A PC-browser run still works for a quick phone→PC check, but it can overstate what Skybox/AirScreen will sustain. Median of 5×64 MB Ranges ≠ Skybox streaming — use the sidecar as headroom, not a perfect mimic.
 
+**`Could not read the media list from the phone LAN server`:** nothing answered at `phoneLanHost` `:8765`, usually because Loop Segments is not open on the phone (it does not mean `archive/` is empty). If the companion’s USB launch never brought up the app or its Face ID prompt, check for an empty `usbmux list`: restart *Apple Mobile Device Service* (admin), then replug the iPhone.
+
 **Do not run the probe during an active Virtual Desktop headset session.** VD streaming the PC screen uses about **50 Mbps** of LAN and will understate phone LAN capacity. The measure script prints this on the console (and warns again if Streamer is running).
 
 ## What goes in `loop-segments-windows.json`

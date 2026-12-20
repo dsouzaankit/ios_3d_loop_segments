@@ -418,6 +418,7 @@ function Find-RandomPhoneLanHttpTarget {
     )
 
     $candidates = New-Object System.Collections.Generic.List[object]
+    $noResponse = ''
     try {
         Write-Host '[lan-bw] Loading archive media candidates from phone status_lists.json ...'
         $fromStatus = @(Get-PhoneLanStatusListMediaCandidates -MinBytes $MinBytes -ArchiveOnly)
@@ -425,6 +426,14 @@ function Find-RandomPhoneLanHttpTarget {
         foreach ($row in $fromStatus) { [void]$candidates.Add($row) }
     } catch {
         Write-Warning ("[lan-bw] status_lists.json failed: {0}" -f $_.Exception.Message)
+        # No HTTP response at all (refused / timed out) = phone server down, not an empty library.
+        $webEx = $_.Exception.GetBaseException()
+        for ($ex = $_.Exception; $null -ne $ex; $ex = $ex.InnerException) {
+            if ($ex -is [System.Net.WebException]) { $webEx = $ex; break }
+        }
+        if ($webEx -isnot [System.Net.WebException] -or $null -eq $webEx.Response) {
+            $noResponse = $webEx.Message
+        }
     }
 
     # Avoid recursive rclone/WinFsp archive walks when the phone already listed files (very slow).
@@ -436,6 +445,13 @@ function Find-RandomPhoneLanHttpTarget {
         Write-Host ('[lan-bw] Mount archive candidates: {0}' -f $added)
     } elseif ($candidates.Count -gt 0) {
         Write-Host '[lan-bw] Skipping mount archive scan (using status_lists.json).'
+    }
+
+    if ($candidates.Count -eq 0 -and $noResponse) {
+        throw @"
+Could not read the media list from the phone LAN server at $(Get-LoopSegmentsPhoneLanBaseUrl): $noResponse
+Open Loop Segments on the phone, check its LAN server is running and the address matches, then retry.
+"@
     }
 
     if ($candidates.Count -eq 0) {
