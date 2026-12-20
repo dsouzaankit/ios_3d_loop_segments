@@ -1956,8 +1956,10 @@
    *   pinches keep playing / pausing but a thumbs down no longer exits. The ring fills amber, then
    *   flashes amber (pinch-only) or green (all gestures).
    * - Gun shape (index and middle finger forward, thumb up, the rest curled) held on either hand
-   *   (window.__xrHandPowerHoldMs, default 2000 ms) = the headset's power button (short press: sleep). A page cannot press it, so it leaves window.__xrPowerRequest for
-   *   quest_tools' Watch-QuestXrLock.ps1, which reads it over DevTools and sends the key over adb.
+   *   (window.__xrHandPowerHoldMs, default 2000 ms) = leave VR / AR, close our tabs and
+   *   turn the headset's proximity sensor on (it then sleeps when taken off; off again at the next
+   *   wake-up). A page cannot do that, so it leaves window.__xrPowerRequest ("power": it used to press
+   *   the power button) for quest_tools' Watch-QuestXrLock.ps1, which reads it over DevTools.
    *   The ring fills purple, then flashes purple (asked) or red (no watcher has looked at this page
    *   for 20 s, window.__xrPowerSeen: nothing sent). A thumbs down on the other hand (exit) wins.
    *   Off in pinch-only, or with window.__xrHandPower = false. Logged as hand-power.
@@ -2354,9 +2356,9 @@
         try { if (session) session.end(); } catch (eEnd2) {}
       }
     },
-    // Asks the PC for a power button press. false = no watcher is reading this page, nothing asked.
+    // Asks the PC to close our pages and turn the proximity sensor on. false = no watcher is reading this page, nothing asked.
     // Date.now(), not performance.now(): the watcher drops a request older than 10 s by it, so one
-    // left while adb was away cannot put the headset to sleep later.
+    // left while adb was away cannot close the pages later.
     requestPower: function () {
       var seen = Number(window.__xrPowerSeen) || 0;
       var heard = seen > 0 && Date.now() - seen < 20000;
@@ -2435,7 +2437,7 @@
         return;
       }
       this._thumbs = 0;
-      // Gun shape = headset power button, unless a thumbs down is filling the exit ring. A
+      // Gun shape = proximity sensor on, unless a thumbs down is filling the exit ring. A
       // pose lost for under 200 ms (a tracking flicker) does not restart the hold.
       if (gun) this._powerLast = now;
       else if (this._power && now - this._powerLast < 200) gun = true;

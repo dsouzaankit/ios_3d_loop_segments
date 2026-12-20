@@ -14,6 +14,8 @@
 
 Build **1.0.6+** uses **AVFoundation** stream copy to `op_00.mp4` / `op_01.mp4` (no embedded ffmpeg). Required on **iOS 26.x** (ffmpeg-kit crashes at launch).
 
+**Build 484 (1.3.1):** Quest /xr: the gun shape no longer puts the headset to sleep. It leaves VR / AR, closes our tabs and turns the proximity sensor on, so the headset sleeps when taken off; the sensor goes off again when the headset wakes. The PC companion does the work (restart it to get the change); only the Gestures help differs on the phone.
+
 **Build 483 (1.3.1):** Quest /xr: a gun shape (index and middle finger forward, thumb up) held 2 s in VR / AR leaves VR / AR, closes our Quest Browser tabs (history kept) and puts the headset to sleep. It needs the PC companion running with the headset on adb (quest_tools' `Watch-QuestXrLock.ps1` does the work); the ring flashes red when the PC is not listening. The Gestures help lists it.
 
 **Build 482 (1.3.1):** An export from the PC companion starts without listing the folder. pCloud takes 10-40 s to list a folder over WebDAV (sometimes no answer in 45 s) but about 1 s to answer for one file, and the companion already sends the exact folder and filename, so the phone now checks that file directly (limit **10 s**). It lists the folder only if that doesn't find the file (renamed, different upper/lower case, `%` or `?` in the path). Opening a Paused row does the same. `search_debug.txt` logs `File check: found after 0.9s`. Browse and search still list folders.
