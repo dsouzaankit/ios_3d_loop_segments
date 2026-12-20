@@ -1955,6 +1955,12 @@
    * - Both thumbs up held (same hold time) switch pinch-only on / off (window.__xrHandPinchOnly):
    *   pinches keep playing / pausing but a thumbs down no longer exits. The ring fills amber, then
    *   flashes amber (pinch-only) or green (all gestures).
+   * - Gun shape (index and middle finger forward, thumb up, the rest curled) held on either hand
+   *   (window.__xrHandPowerHoldMs, default 2000 ms) = the headset's power button (short press: sleep). A page cannot press it, so it leaves window.__xrPowerRequest for
+   *   quest_tools' Watch-QuestXrLock.ps1, which reads it over DevTools and sends the key over adb.
+   *   The ring fills purple, then flashes purple (asked) or red (no watcher has looked at this page
+   *   for 20 s, window.__xrPowerSeen: nothing sent). A thumbs down on the other hand (exit) wins.
+   *   Off in pinch-only, or with window.__xrHandPower = false. Logged as hand-power.
    * - Double pinch = Enter AR, triple pinch = Enter VR, as on the 2D page: the session ends and the
    *   other mode starts (the mode you are in does nothing). Hand pinches are held back from the
    *   pages until none follows within window.__xrMultiPinchMs (600 ms), so a single pinch's play /
@@ -2006,6 +2012,7 @@
       this._down.left = 0;
       this._down.right = 0;
       this._thumbs = 0;
+      this._power = 0;
       this.clearPinches();
       this._waitOpen = false;
       this._flashUntil = 0;
@@ -2101,6 +2108,53 @@
       if (dirY > 0.7) return 1;
       if (dirY < -0.7) return -1;
       return 0;
+    },
+    // true = gun shape: index and middle finger out and level, thumb up, ring and little finger curled.
+    // The volume pose needs the middle finger curled and the index upright, a thumbs up / down needs
+    // the index curled, so none of them overlap. Out = window.__xrHandPointRatio (1.45 hand sizes from
+    // the wrist), level = at most window.__xrHandGunTilt (0.9) along +/-y, thumb up = as in handPose
+    // (window.__xrHandThumbRatio), curled = window.__xrHandGunCurlRatio (1.35; looser than the other
+    // poses). Measured on a Quest 3 (2026-12-20): index 1.8-1.9, middle 1.9-2.0, ring and little
+    // 0.65-1.0, thumb height 0.4-0.6, tilt 0.3-0.81 (0.7 was too tight: holds restarted).
+    // hand-power logs the four fingers and the thumb height.
+    gunPose: function (frame, refSpace, hand) {
+      var pos = handJointReader(frame, refSpace, hand);
+      var wrist = pos("wrist");
+      var knuckle = pos("middle-finger-phalanx-proximal");
+      if (!wrist || !knuckle) return false;
+      var size = jointDist(wrist, knuckle);
+      if (size < 0.05 || size > 0.16) return false;
+      var thumb = pos("thumb-tip");
+      var thumbBase = pos("thumb-phalanx-proximal");
+      var indexTip = pos("index-finger-tip");
+      var indexBase = pos("index-finger-phalanx-proximal");
+      if (!thumb || !thumbBase || !indexTip || !indexBase || jointDist(thumb, indexTip) < 0.03) return false;
+      var thumbLen = jointDist(thumb, thumbBase);
+      if (!(thumbLen > 0.01) || (thumb.y - thumbBase.y) / thumbLen <= 0.5) return false;
+      var height = (thumb.y - indexBase.y) / size;
+      var thumbLimit = Number(window.__xrHandThumbRatio) > 0 ? Number(window.__xrHandThumbRatio) : 0.3;
+      if (height < thumbLimit) return false;
+      var reach = Number(window.__xrHandPointRatio) > 0 ? Number(window.__xrHandPointRatio) : 1.45;
+      var curl = Number(window.__xrHandGunCurlRatio) > 0 ? Number(window.__xrHandGunCurlRatio) : 1.35;
+      var tilt = Number(window.__xrHandGunTilt) > 0 ? Number(window.__xrHandGunTilt) : 0.9;
+      var fingers = ["index-finger", "middle-finger", "ring-finger", "pinky-finger"];
+      var dists = [];
+      for (var i = 0; i < fingers.length; i++) {
+        var tip = pos(fingers[i] + "-tip");
+        if (!tip) return false;
+        var far = jointDist(tip, wrist) / size;
+        dists.push(Math.round(far * 100) / 100);
+        if (i > 1) {
+          if (far > curl) return false;
+          continue;
+        }
+        var base = pos(fingers[i] + "-phalanx-proximal");
+        if (!base || far < reach) return false;
+        var len = jointDist(tip, base);
+        if (!(len > 0.02) || Math.abs(tip.y - base.y) / len > tilt) return false;
+      }
+      this._lastGun = { fingers: dists, thumb: Math.round(height * 100) / 100 };
+      return true;
     },
     // Current volume 0-1 (0 when muted), from the page's slider, else the <video>.
     readVolume: function () {
@@ -2300,6 +2354,16 @@
         try { if (session) session.end(); } catch (eEnd2) {}
       }
     },
+    // Asks the PC for a power button press. false = no watcher is reading this page, nothing asked.
+    // Date.now(), not performance.now(): the watcher drops a request older than 10 s by it, so one
+    // left while adb was away cannot put the headset to sleep later.
+    requestPower: function () {
+      var seen = Number(window.__xrPowerSeen) || 0;
+      var heard = seen > 0 && Date.now() - seen < 20000;
+      if (heard) window.__xrPowerRequest = Date.now();
+      try { xrLog("hand-power", { sent: heard, fingers: this._lastGun && this._lastGun.fingers, thumb: this._lastGun && this._lastGun.thumb }); } catch (eL) {}
+      return heard;
+    },
     tick: function () {
       var sceneEl = this.el;
       if (window.__xrHandGestures === false) return;
@@ -2320,6 +2384,7 @@
       var thumbs = { left: false, right: false };
       var best = 0;
       var point = 0;
+      var gun = false;
       var sources = session.inputSources || [];
       for (var i = 0; i < sources.length; i++) {
         var src = sources[i];
@@ -2333,6 +2398,7 @@
           try { pt = this.pointPose(frame, refSpace, src.hand); } catch (eP) {}
           // Both hands pointing opposite ways = no volume change.
           if (pt) point = point && point !== pt ? 2 : pt;
+          if (!pt && !gun) { try { gun = this.gunPose(frame, refSpace, src.hand); } catch (eT) {} }
         }
         if (pose !== "down") continue;
         if (!this._down[src.handedness]) this._down[src.handedness] = now;
@@ -2347,9 +2413,9 @@
         this._flashUntil = 0;
         this.showProgress(0);
       }
-      // After a toggle, nothing counts until both thumbs are down from the thumbs up.
+      // After a toggle or a power press, nothing counts until the hands have left the pose.
       if (this._waitOpen) {
-        if (down.left || down.right || thumbs.left || thumbs.right) return;
+        if (down.left || down.right || thumbs.left || thumbs.right || gun) return;
         this._waitOpen = false;
       }
       // Both thumbs up = pinch-only on / off (pinches play / pause, a thumbs down does not exit).
@@ -2369,6 +2435,27 @@
         return;
       }
       this._thumbs = 0;
+      // Gun shape = headset power button, unless a thumbs down is filling the exit ring. A
+      // pose lost for under 200 ms (a tracking flicker) does not restart the hold.
+      if (gun) this._powerLast = now;
+      else if (this._power && now - this._powerLast < 200) gun = true;
+      if (gun && !(best > 0) && !window.__xrHandPinchOnly && window.__xrHandPower !== false) {
+        this._volDir = 0;
+        this._volShowUntil = 0;
+        if (!this._power) this._power = now;
+        var powerMs = Number(window.__xrHandPowerHoldMs) > 0 ? Number(window.__xrHandPowerHoldMs) : 2000;
+        var pPower = (now - this._power) / powerMs;
+        if (pPower < 1) {
+          this.showProgress(pPower, 0xc060ff);
+          return;
+        }
+        this._power = 0;
+        this._waitOpen = true;
+        this._flashUntil = now + 700;
+        this.showProgress(1, this.requestPower() ? 0xc060ff : 0xff4040);
+        return;
+      }
+      this._power = 0;
       if (window.__xrHandPinchOnly) {
         this._volDir = 0;
         this._volShowUntil = 0;
