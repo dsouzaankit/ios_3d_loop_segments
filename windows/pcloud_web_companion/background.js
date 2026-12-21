@@ -2216,6 +2216,9 @@ async function loadDirectLinkQueue() {
     return {
       items: applyDirectLinkEdits(Array.isArray(q.items) ? q.items : []),
       current: q.current || null,
+      // A new selection's first file preempts the running export (the phone soft-pauses it to
+      // Paused, like the WebDAV queue's startFirst). Lost on load before 1.7.65, so it waited.
+      startNow: Boolean(q.startNow),
     };
   } catch {
     return { items: [], current: null };
