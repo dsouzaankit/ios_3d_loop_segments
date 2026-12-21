@@ -1970,8 +1970,9 @@
    *   gesture, which the new session needs (a hand pose is not). Controller triggers, pinch-only
    *   and window.__xrHandSwitch = false pass pinches straight through. If the browser refuses the
    *   new session, the 2D page is left, where a double / triple pinch enters AR / VR.
-   * - Index finger pointing up / down (middle, ring and little finger curled), either hand = volume
-   *   up / down by 0.1. The first step comes after window.__xrHandVolumeHoldMs (400 ms), then one
+   * - Three fingers out (index, middle, ring; little finger curled) / two fingers out (index, middle;
+   *   ring and little curled), any direction, either hand = volume up / down by 0.1. A gun shape
+   *   (two out, thumb up, level) is power instead. The first step comes after window.__xrHandVolumeHoldMs (400 ms), then one
    *   every window.__xrHandVolumeRepeatMs (400 ms) while held. The ring shows the level in cyan
    *   (red, full = muted) and stays ~0.8 s after the last step. Goes through the page's
    *   window.__xrStepVolume, else its #xr-volume slider (input event, so it is saved), else the
@@ -2081,11 +2082,13 @@
       if (dirY < -0.5 && height <= -thumbLimit) return "down";
       return "";
     },
-    // +1 (index pointing up), -1 (pointing down) or 0. The index fingertip far from the wrist, the
-    // other three curled (same ratio as handPose), the index knuckle → tip direction near vertical,
-    // and not a pinch. A thumbs up / down curls the index, so the two never overlap.
-    // window.__xrHandPointRatio tunes how far the index must reach (1.45 × hand size).
-    pointPose: function (frame, refSpace, hand) {
+    // +1 (three fingers out: index, middle, ring), -1 (two out: index, middle) or 0. Out = tip at
+    // least window.__xrHandPointRatio (1.45) hand sizes from the wrist; the rest curled = within
+    // window.__xrHandGunCurlRatio (1.35, the same looser limit as the gun: a curled ring finger
+    // next to an extended middle stays ~1.0). Any direction, and not a pinch (thumb-index 30 mm).
+    // A gun shape (two out, thumb up, level) is checked first in tick and wins; a thumbs up / down
+    // curls the index, so it never matches. hand-volume logs the four fingertip distances.
+    fingerCountPose: function (frame, refSpace, hand) {
       var pos = handJointReader(frame, refSpace, hand);
       var wrist = pos("wrist");
       var knuckle = pos("middle-finger-phalanx-proximal");
@@ -2094,26 +2097,30 @@
       if (size < 0.05 || size > 0.16) return 0;
       var thumb = pos("thumb-tip");
       var indexTip = pos("index-finger-tip");
-      var indexBase = pos("index-finger-phalanx-proximal");
-      if (!thumb || !indexTip || !indexBase || jointDist(thumb, indexTip) < 0.03) return 0;
+      if (!thumb || !indexTip || jointDist(thumb, indexTip) < 0.03) return 0;
       var reach = Number(window.__xrHandPointRatio) > 0 ? Number(window.__xrHandPointRatio) : 1.45;
-      if (jointDist(indexTip, wrist) < size * reach) return 0;
-      var limit = Number(window.__xrHandCurlRatio) > 0 ? Number(window.__xrHandCurlRatio) : 1.25;
-      var tips = ["middle-finger-tip", "ring-finger-tip", "pinky-finger-tip"];
+      var curl = Number(window.__xrHandGunCurlRatio) > 0 ? Number(window.__xrHandGunCurlRatio) : 1.35;
+      var tips = ["index-finger-tip", "middle-finger-tip", "ring-finger-tip", "pinky-finger-tip"];
+      var out = [];
+      var dists = [];
       for (var i = 0; i < tips.length; i++) {
         var tip = pos(tips[i]);
-        if (!tip || jointDist(tip, wrist) > size * limit) return 0;
+        if (!tip) return 0;
+        var far = jointDist(tip, wrist) / size;
+        dists.push(Math.round(far * 100) / 100);
+        if (far >= reach) out.push(true);
+        else if (far <= curl) out.push(false);
+        else return 0; // half-bent: neither
       }
-      var len = jointDist(indexTip, indexBase);
-      if (!(len > 0.02)) return 0;
-      var dirY = (indexTip.y - indexBase.y) / len;
-      if (dirY > 0.7) return 1;
-      if (dirY < -0.7) return -1;
-      return 0;
+      var dir = 0;
+      if (out[0] && out[1] && !out[2] && !out[3]) dir = -1;
+      else if (out[0] && out[1] && out[2] && !out[3]) dir = 1;
+      if (dir) this._lastFingers = dists;
+      return dir;
     },
     // true = gun shape: index and middle finger out and level, thumb up, ring and little finger curled.
-    // The volume pose needs the middle finger curled and the index upright, a thumbs up / down needs
-    // the index curled, so none of them overlap. Out = window.__xrHandPointRatio (1.45 hand sizes from
+    // The two-finger volume-down pose overlaps it, so tick checks the gun first and it wins; a
+    // thumbs up / down needs the index curled, so it never overlaps. Out = window.__xrHandPointRatio (1.45 hand sizes from
     // the wrist), level = at most window.__xrHandGunTilt (0.9) along +/-y, thumb up = as in handPose
     // (window.__xrHandThumbRatio), curled = window.__xrHandGunCurlRatio (1.35; looser than the other
     // poses). Measured on a Quest 3 (2026-12-20): index 1.8-1.9, middle 1.9-2.0, ring and little
@@ -2190,14 +2197,14 @@
         }
       }
       var after = this.readVolume();
-      try { xrLog("hand-volume", { dir: delta > 0 ? "up" : "down", from: before, to: after }); } catch (eL) {}
+      try { xrLog("hand-volume", { dir: delta > 0 ? "up" : "down", from: before, to: after, fingers: this._lastFingers }); } catch (eL) {}
       return after;
     },
     showVolume: function (v) {
       if (v <= 0) this.showProgress(1, 0xff4040);
       else this.showProgress(v, 0x40c8ff);
     },
-    // Index up / down held = volume steps. true while the gesture (or its level display) owns the ring.
+    // Three / two fingers held = volume steps. true while the gesture (or its level display) owns the ring.
     volumeTick: function (dir, now) {
       if (window.__xrHandVolume === false || !dir) {
         this._volDir = 0;
@@ -2396,11 +2403,17 @@
         down[src.handedness] = pose === "down";
         thumbs[src.handedness] = pose === "up";
         if (!pose) {
-          var pt = 0;
-          try { pt = this.pointPose(frame, refSpace, src.hand); } catch (eP) {}
-          // Both hands pointing opposite ways = no volume change.
-          if (pt) point = point && point !== pt ? 2 : pt;
-          if (!pt && !gun) { try { gun = this.gunPose(frame, refSpace, src.hand); } catch (eT) {} }
+          // Gun first: it is two fingers out too, so it must not count as volume down.
+          var isGun = false;
+          try { isGun = this.gunPose(frame, refSpace, src.hand); } catch (eT) {}
+          if (isGun) {
+            gun = true;
+          } else {
+            var pt = 0;
+            try { pt = this.fingerCountPose(frame, refSpace, src.hand); } catch (eP) {}
+            // One hand two fingers, the other three = no volume change.
+            if (pt) point = point && point !== pt ? 2 : pt;
+          }
         }
         if (pose !== "down") continue;
         if (!this._down[src.handedness]) this._down[src.handedness] = now;
@@ -2464,7 +2477,7 @@
         this.showProgress(0);
         return;
       }
-      // Index up / down = volume, unless a thumbs down is filling the exit ring.
+      // Three / two fingers = volume up / down, unless a thumbs down is filling the exit ring.
       if (best > 0) {
         this._volDir = 0;
         this._volShowUntil = 0;
