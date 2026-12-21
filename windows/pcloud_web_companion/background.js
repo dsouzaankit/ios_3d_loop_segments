@@ -2210,18 +2210,37 @@ const DIRECT_LINK_PUMP_ALARM = "direct-link-queue-pump";
 const DIRECT_LINK_QUEUE_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 const DIRECT_LINK_START_GRACE_MS = 3 * 60 * 1000;
 let directLinkPumpBusy = false;
+// Popup edits (Remove / Clear). The pump keeps its own copy of the list across network calls, so the
+// edits live here and every save applies them; the pump's last step (or the popup's own call when the
+// pump is idle) writes them back. Clear drops what was added before it; a new selection is not touched.
+const directLinkRemovedKeys = new Set();
+let directLinkClearedAt = 0;
+let directLinkEditGen = 0;
 
 async function loadDirectLinkQueue() {
   try {
     const data = await chrome.storage.local.get(DIRECT_LINK_QUEUE_KEY);
     const q = data[DIRECT_LINK_QUEUE_KEY] || {};
-    return { items: Array.isArray(q.items) ? q.items : [], current: q.current || null };
+    return {
+      items: applyDirectLinkEdits(Array.isArray(q.items) ? q.items : []),
+      current: q.current || null,
+    };
   } catch {
     return { items: [], current: null };
   }
 }
 
+function applyDirectLinkEdits(items) {
+  let out = items;
+  if (directLinkClearedAt) out = out.filter((i) => (i.addedAt || 0) > directLinkClearedAt);
+  if (directLinkRemovedKeys.size) {
+    out = out.filter((i) => !directLinkRemovedKeys.has(directLinkNameKey(i.displayName)));
+  }
+  return out;
+}
+
 async function saveDirectLinkQueue(q) {
+  q.items = applyDirectLinkEdits(q.items);
   try {
     await chrome.storage.local.set({ [DIRECT_LINK_QUEUE_KEY]: q });
   } catch {
@@ -2272,7 +2291,7 @@ async function readPhoneExportSource(cfg) {
 /** Put a multi-select on the companion's direct-link list (ahead of older items) and send its first item now. */
 async function enqueueDirectLinkItems(items) {
   const q = await loadDirectLinkQueue();
-  const now = Date.now();
+  const now = Math.max(Date.now(), directLinkClearedAt + 1);
   const fresh = items.map((i) => ({
     fileId: String(i.fileId),
     displayName: i.displayName,
@@ -2280,6 +2299,7 @@ async function enqueueDirectLinkItems(items) {
     addedAt: now,
   }));
   const names = new Set(fresh.map((i) => directLinkNameKey(i.displayName)));
+  for (const name of names) directLinkRemovedKeys.delete(name); // picked again: no longer removed
   q.items = [...fresh, ...q.items.filter((i) => !names.has(directLinkNameKey(i.displayName)))];
   q.current = null; // the new selection's first item replaces whatever runs now
   q.startNow = true;
@@ -2421,8 +2441,50 @@ async function pumpDirectLinkQueue() {
         : `not started; ${q.items.length} left`,
     });
   } finally {
+    try {
+      await writeBackDirectLinkEdits();
+    } catch {
+      // ignore
+    }
     directLinkPumpBusy = false;
   }
+}
+
+/** Save the list again until no popup edit arrived meanwhile. Caller holds directLinkPumpBusy. */
+async function writeBackDirectLinkEdits() {
+  for (let tries = 0; tries < 5; tries++) {
+    const gen = directLinkEditGen;
+    if (!gen) return;
+    await saveDirectLinkQueue(await loadDirectLinkQueue());
+    if (gen === directLinkEditGen) return;
+  }
+}
+
+/** Popup: { remove: displayName } or { clear: true }. Only waiting files; the one on the phone keeps going. */
+async function editDirectLinkQueue({ remove, clear }) {
+  if (clear) {
+    directLinkClearedAt = Date.now();
+  } else if (remove) {
+    directLinkRemovedKeys.add(directLinkNameKey(remove));
+  } else {
+    return { ok: false, error: "nothing to do" };
+  }
+  directLinkEditGen++;
+  await appendRestLog({
+    phase: "direct_link_queue",
+    ok: true,
+    message: clear ? "popup: cleared the companion's direct-link list" : "popup: removed from the direct-link list",
+    saveName: remove || undefined,
+  });
+  if (!directLinkPumpBusy) {
+    directLinkPumpBusy = true;
+    try {
+      await writeBackDirectLinkEdits();
+    } finally {
+      directLinkPumpBusy = false;
+    }
+  }
+  return { ok: true };
 }
 
 // ---- Startup WAN speed test by direct link (iPhone hotspot only) ----
@@ -4223,6 +4285,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     void appendRestLog({ ok: true, ...(message.entry || {}) });
     sendResponse({ ok: true });
     return;
+  }
+  if (message?.type === "direct-link-queue-edit") {
+    void (async () => {
+      try {
+        sendResponse(await editDirectLinkQueue(message));
+      } catch (err) {
+        sendResponse({ ok: false, error: String(err) });
+      }
+    })();
+    return true;
   }
   if (message?.type === "clear-hybrid-media-list") {
     void (async () => {

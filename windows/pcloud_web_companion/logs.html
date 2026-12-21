@@ -26,6 +26,17 @@
         margin-right: 6px;
         margin-bottom: 8px;
       }
+      #dlq {
+        border: 1px solid #444;
+        padding: 6px 8px;
+        margin-bottom: 10px;
+      }
+      #dlq h2 { font-size: 13px; margin: 0 0 4px; color: #fff; }
+      #dlq .row { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+      #dlq .row .name { flex: 1; word-break: break-all; }
+      #dlq .row button { margin: 0; }
+      #dlq .sub { color: #888; }
+      #dlq .now { color: #fc6; }
       .opt {
         display: block;
         margin-bottom: 8px;
@@ -46,6 +57,12 @@
       <input type="checkbox" id="filterVideo" checked />
       pCloud: Video by default (filter=all → filter=2)
     </label>
+    <div id="dlq" hidden>
+      <h2 id="dlqHeading">Waiting on the companion (direct link)</h2>
+      <div class="sub">iPhone hotspot multi-select: sent one at a time while this PC is on the hotspot.</div>
+      <div id="dlqRows"></div>
+      <button id="dlqClear">Clear waiting</button>
+    </div>
     <div id="list"></div>
     <script src="logs.js"></script>
   </body>
