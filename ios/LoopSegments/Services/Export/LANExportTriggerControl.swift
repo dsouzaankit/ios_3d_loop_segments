@@ -290,6 +290,7 @@ enum LANExportTriggerControl {
         isExportCoordinatorBusy: Bool,
         prepareForFreshStart: @escaping () async -> Void,
         pauseRunningForResolve: @escaping () async -> Void,
+        resumeAfterFailedResolve: @escaping (String) -> Void,
         onStartExport: @escaping (WebDAVItem, Int64) -> Void,
         onPause: @escaping () -> Void,
         onStop: @escaping () -> Void,
@@ -424,6 +425,7 @@ enum LANExportTriggerControl {
                             triggerId: trigger.id,
                             displayName: fileName
                         )
+                        resumeAfterFailedResolve("pCloud WebDAV not responding")
                         return "Trigger rejected — \(message)"
                     }
                     SearchDebugLog.log(
@@ -439,8 +441,10 @@ enum LANExportTriggerControl {
                         command: trigger.command.rawValue,
                         status: "rejected",
                         message: message,
-                        triggerId: trigger.id
+                        triggerId: trigger.id,
+                        displayName: fileName
                     )
+                    resumeAfterFailedResolve("file not found")
                     return "Trigger rejected — \(message)"
                 }
             } else if let hrefItem {

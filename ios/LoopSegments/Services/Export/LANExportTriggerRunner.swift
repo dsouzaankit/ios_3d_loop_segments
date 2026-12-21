@@ -72,6 +72,7 @@ enum LANExportTriggerRunner {
             isExportCoordinatorBusy: session.isExportCoordinatorBusy,
             prepareForFreshStart: { await session.prepareForLANFreshExport() },
             pauseRunningForResolve: { await session.pauseRunningExportForResolve() },
+            resumeAfterFailedResolve: { reason in session.resumeExportSoftPausedForResolve(reason: reason) },
             onStartExport: { item, seek in
                 LANExportContext.saveReference(item)
                 session.runExportUITask {

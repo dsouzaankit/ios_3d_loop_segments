@@ -215,6 +215,10 @@ final class ExportCoordinator {
             return result
         } catch SegmentExporterError.cancelled, is CancellationError {
             if userRequestedPause {
+                // Paused, not failed: WebDAV served this file too.
+                if !resolvedItem.isExternalHTTPMedia(credentials: credentials) {
+                    WanProbeRecentFiles.remember(resolvedItem, account: credentials.email)
+                }
                 logHandler("Export paused — checkpoint saved; pcld_ios_media/loop/op_*.mp4 and _working.mp4 kept on device")
                 logWriter.finish(status: "paused")
                 throw SegmentExporterError.paused

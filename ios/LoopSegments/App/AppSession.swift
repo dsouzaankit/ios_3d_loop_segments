@@ -279,6 +279,7 @@ final class AppSession: ObservableObject {
         guard !exportCoordinator.isBusy else { throw ExportError.stillStopping }
         guard !isExportRunning else { throw ExportError.jobAlreadyActive }
 
+        itemSoftPausedForResolve = nil
         exportGeneration += 1
         let generation = exportGeneration
 
@@ -556,6 +557,7 @@ final class AppSession: ObservableObject {
     func pauseRunningExportForResolve() async {
         guard isExportRunning || exportCoordinator.isBusy else { return }
         if isExportRunning {
+            itemSoftPausedForResolve = activeExportItem
             let name = activeExportItem?.name ?? "export"
             SearchDebugLog.log("Export handoff: soft-pause “\(name)” while resolving new REST target")
             ExportRuntimeLog.mirror(
@@ -579,6 +581,27 @@ final class AppSession: ObservableObject {
         // failed resolve (or the rest of the FIFO) can drain. startExport clears these again on success.
         userRequestedExportPause = false
         exportCoordinator.userRequestedPause = false
+    }
+
+    /// The export `pauseRunningExportForResolve` paused for a new request; cleared when any export starts.
+    private var itemSoftPausedForResolve: WebDAVItem?
+
+    /// The new request could not start (e.g. pCloud WebDAV not answering): carry on with the export it paused,
+    /// from its checkpoint, instead of leaving it paused behind a request that may wait a long time.
+    func resumeExportSoftPausedForResolve(reason: String) {
+        guard let item = itemSoftPausedForResolve else { return }
+        itemSoftPausedForResolve = nil
+        guard !isExportRunning, !exportCoordinator.isBusy else { return }
+        SearchDebugLog.log("Export handoff: resuming “\(item.name)” — new request not started (\(reason))")
+        ExportRuntimeLog.mirror("Export handoff: resuming “\(item.name)” — new request not started (\(reason))")
+        runExportUITask {
+            do {
+                try await self.startExport(item: item, seekMs: 0)
+            } catch {
+                SearchDebugLog.log("Export handoff: resume of “\(item.name)” failed: \(error.localizedDescription)")
+                ExportRuntimeLog.mirror("Export handoff: resume of “\(item.name)” failed: \(error.localizedDescription)")
+            }
+        }
     }
 
     /// Pause the running export (checkpoint kept), park root media under `parked/<filename>/`, then allow a fresh start.
