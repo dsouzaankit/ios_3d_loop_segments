@@ -2082,9 +2082,72 @@ async function postLanUrlExportNow({ url, saveName, cfg }) {
   return { endpoint, status: res.status, payload, cfg, mode: "url" };
 }
 
+// Each Open Original click signs a new link for the same file, so the exact-href dedupe misses it,
+// and a URL export cannot resume: a second send restarts that file from 0. Skip it by file name.
+const DIRECT_LINK_SENT_KEY = "directLinkSentByName";
+const DIRECT_LINK_DEDUP_MS = 30 * 60 * 1000;
+
+function directLinkNameKey(saveName) {
+  return String(saveName || "").trim().toLowerCase();
+}
+
+/** Minutes since this file was last sent by direct link, or null if not within the dedupe window. */
+async function directLinkSentMinutesAgo(saveName) {
+  const key = directLinkNameKey(saveName);
+  if (!key) return null;
+  try {
+    const data = await chrome.storage.session.get(DIRECT_LINK_SENT_KEY);
+    const at = (data[DIRECT_LINK_SENT_KEY] || {})[key];
+    if (!at || Date.now() - at > DIRECT_LINK_DEDUP_MS) return null;
+    return Math.max(0, Math.round((Date.now() - at) / 60000));
+  } catch {
+    return null;
+  }
+}
+
+async function rememberDirectLinkSent(saveName) {
+  const key = directLinkNameKey(saveName);
+  if (!key) return;
+  try {
+    const data = await chrome.storage.session.get(DIRECT_LINK_SENT_KEY);
+    const map = data[DIRECT_LINK_SENT_KEY] || {};
+    const now = Date.now();
+    for (const [k, at] of Object.entries(map)) {
+      if (now - at > DIRECT_LINK_DEDUP_MS) delete map[k];
+    }
+    map[key] = now;
+    await chrome.storage.session.set({ [DIRECT_LINK_SENT_KEY]: map });
+  } catch {
+    // ignore
+  }
+}
+
+/** The phone's status.json shows this file as the export now running (or starting). */
+async function phoneIsExportingName(cfg, saveName) {
+  try {
+    const res = await fetchPhoneLan(`${lanBaseUrl(cfg)}/status.json`, {
+      method: "GET",
+      headers: { Authorization: basicAuthHeader(cfg.webdavUser, cfg.webdavPassword) },
+    });
+    if (!res.ok) return false;
+    const s = JSON.parse(await res.text());
+    const src = s && s.exportSource;
+    if (!src) return false;
+    const phase = String(src.phase || "").toLowerCase();
+    return (
+      directLinkNameKey(src.displayName) === directLinkNameKey(saveName) &&
+      (phase === "running" || phase === "resolving" || phase === "starting")
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Tethered and the capture is a pCloud CDN file link: post it as a URL export, ahead of WebDAV.
- * Returns the accepted post, or null when the folder (WebDAV) route should run instead.
+ * Returns the accepted post, `{ skipped: true }` for a repeat of the same file (sent < 3 min ago,
+ * or < 30 min ago and the phone is exporting it now), or null when the folder (WebDAV) route
+ * should run instead. A re-send after a phone restart or a failed export still goes through.
  */
 async function tryTetheredDirectLinkExport({ url, saveName }) {
   if (!isPcloudCdnFileUrl(url)) return null;
@@ -2095,6 +2158,19 @@ async function tryTetheredDirectLinkExport({ url, saveName }) {
     return null;
   }
   if (!isIosHotspotHost(cfg.phoneLanHost)) return null;
+  const minutesAgo = await directLinkSentMinutesAgo(saveName);
+  if (minutesAgo !== null && (minutesAgo < 3 || (await phoneIsExportingName(cfg, saveName)))) {
+    await appendRestLog({
+      phase: "direct_link",
+      ok: true,
+      saveName,
+      url,
+      message:
+        `skipped — ${saveName} was sent by direct link ${minutesAgo} min ago ` +
+        `(a new signed link would restart it from 0)`,
+    });
+    return { skipped: true, cfg };
+  }
   // Links expire, so never park one for later: phone not up → the folder route (which defers).
   if (!(await probePhoneLanReady())) return null;
   try {
@@ -2110,6 +2186,7 @@ async function tryTetheredDirectLinkExport({ url, saveName }) {
       });
       return null;
     }
+    await rememberDirectLinkSent(saveName);
     return posted;
   } catch (err) {
     await appendRestLog({
@@ -2120,6 +2197,231 @@ async function tryTetheredDirectLinkExport({ url, saveName }) {
       message: "falling back to WebDAV folder export",
     });
     return null;
+  }
+}
+
+// ---- Multi-select on the iPhone hotspot: companion-side queue of direct-link exports ----
+// The phone's own FIFO only holds WebDAV (folder) items, and signed links expire, so the companion
+// keeps the list and asks pCloud for a fresh link (getfilelink, the call behind Open Original)
+// only when it sends the next item: the first at once, each next one after the phone's
+// export of the previous one ends. A user Pause on the phone holds the list.
+const DIRECT_LINK_QUEUE_KEY = "directLinkQueue";
+const DIRECT_LINK_PUMP_ALARM = "direct-link-queue-pump";
+const DIRECT_LINK_QUEUE_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+const DIRECT_LINK_START_GRACE_MS = 3 * 60 * 1000;
+let directLinkPumpBusy = false;
+
+async function loadDirectLinkQueue() {
+  try {
+    const data = await chrome.storage.local.get(DIRECT_LINK_QUEUE_KEY);
+    const q = data[DIRECT_LINK_QUEUE_KEY] || {};
+    return { items: Array.isArray(q.items) ? q.items : [], current: q.current || null };
+  } catch {
+    return { items: [], current: null };
+  }
+}
+
+async function saveDirectLinkQueue(q) {
+  try {
+    await chrome.storage.local.set({ [DIRECT_LINK_QUEUE_KEY]: q });
+  } catch {
+    // ignore
+  }
+}
+
+/** pCloud `getfilelink` with the signed-in web session: a fresh direct link for one file id. */
+async function pcloudGetFileLink(fileId, preferredHost) {
+  const authCandidates = await readAuthCandidatesFromCookies();
+  const errors = [];
+  for (const cand of authCandidates.slice(0, 4)) {
+    for (const host of pcloudApiHosts(preferredHost || cand.apiHost, null)) {
+      try {
+        const res = await fetch(
+          `https://${host}/getfilelink?fileid=${encodeURIComponent(fileId)}` +
+            `&auth=${encodeURIComponent(cand.auth)}`
+        );
+        const j = await res.json();
+        if (j?.result === 0 && Array.isArray(j.hosts) && j.hosts.length && j.path) {
+          rememberGoodPcloudApiHost(host);
+          return { url: `https://${j.hosts[0]}${j.path}` };
+        }
+        errors.push(`${host} result=${j?.result}${j?.error ? ` ${j.error}` : ""}`);
+      } catch (err) {
+        errors.push(`${host} ${err}`);
+      }
+    }
+  }
+  return { error: errors.slice(0, 6).join("; ") || "no pCloud web session (sign in to my.pcloud.com)" };
+}
+
+/** The phone's current export ({ displayName, phase }) from status.json, or null. */
+async function readPhoneExportSource(cfg) {
+  try {
+    const res = await fetchPhoneLan(`${lanBaseUrl(cfg)}/status.json`, {
+      method: "GET",
+      headers: { Authorization: basicAuthHeader(cfg.webdavUser, cfg.webdavPassword) },
+    });
+    if (!res.ok) return null;
+    const s = JSON.parse(await res.text());
+    return (s && s.exportSource) || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Put a multi-select on the companion's direct-link list (ahead of older items) and send its first item now. */
+async function enqueueDirectLinkItems(items) {
+  const q = await loadDirectLinkQueue();
+  const now = Date.now();
+  const fresh = items.map((i) => ({
+    fileId: String(i.fileId),
+    displayName: i.displayName,
+    folderPath: i.folderPath || null,
+    addedAt: now,
+  }));
+  const names = new Set(fresh.map((i) => directLinkNameKey(i.displayName)));
+  q.items = [...fresh, ...q.items.filter((i) => !names.has(directLinkNameKey(i.displayName)))];
+  q.current = null; // the new selection's first item replaces whatever runs now
+  q.startNow = true;
+  await saveDirectLinkQueue(q);
+  try {
+    await chrome.alarms.create(DIRECT_LINK_PUMP_ALARM, { periodInMinutes: 0.5 });
+  } catch {
+    // ignore
+  }
+  await appendRestLog({
+    phase: "direct_link_queue",
+    ok: true,
+    message: `iPhone hotspot: ${fresh.length} selected file(s) on the companion's direct-link list (${q.items.length} in all)`,
+    items: fresh.map((i) => i.displayName),
+  });
+  await pumpDirectLinkQueue();
+}
+
+/** Send the next listed file when the phone is free (or at once for a new selection). */
+async function pumpDirectLinkQueue() {
+  if (directLinkPumpBusy) return;
+  directLinkPumpBusy = true;
+  try {
+    const q = await loadDirectLinkQueue();
+    const now = Date.now();
+    const before = q.items.length;
+    q.items = q.items.filter((i) => now - (i.addedAt || 0) < DIRECT_LINK_QUEUE_MAX_AGE_MS);
+    if (q.items.length !== before) {
+      await appendRestLog({
+        phase: "direct_link_queue",
+        ok: false,
+        message: `dropped ${before - q.items.length} item(s) older than 6 h`,
+      });
+    }
+    if (!q.items.length && !q.current) {
+      await saveDirectLinkQueue({ items: [], current: null });
+      try {
+        await chrome.alarms.clear(DIRECT_LINK_PUMP_ALARM);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    let cfg;
+    try {
+      cfg = await loadLanConfig();
+    } catch {
+      return;
+    }
+    if (!isIosHotspotHost(cfg.phoneLanHost)) {
+      await saveDirectLinkQueue(q);
+      return; // hold until the PC is back on the hotspot
+    }
+    if (!(await probePhoneLanReady())) {
+      await saveDirectLinkQueue(q);
+      return;
+    }
+
+    const src = await readPhoneExportSource(cfg);
+    const phase = String(src?.phase || "").toLowerCase();
+    const srcName = directLinkNameKey(src?.displayName);
+
+    if (!q.startNow && q.current) {
+      const ours = srcName === directLinkNameKey(q.current.displayName);
+      if (ours && phase === "running") {
+        q.current.seenRunning = true;
+        await saveDirectLinkQueue(q);
+        return;
+      }
+      if (ours && phase === "paused" && q.current.seenRunning) {
+        await saveDirectLinkQueue(q); // user Pause holds the list, as the phone's own FIFO does
+        return;
+      }
+      if (!q.current.seenRunning && now - (q.current.sentAt || 0) < DIRECT_LINK_START_GRACE_MS) {
+        await saveDirectLinkQueue(q); // still starting on the phone
+        return;
+      }
+      q.current = null; // finished, failed or never started: next item
+    }
+    if (!q.startNow && !q.current && phase === "running") {
+      await saveDirectLinkQueue(q); // something else is exporting; wait for it
+      return;
+    }
+    if (!q.items.length) {
+      await saveDirectLinkQueue(q);
+      return;
+    }
+
+    const item = q.items.shift();
+    q.startNow = false;
+    const link = await pcloudGetFileLink(item.fileId, null);
+    if (!link.url) {
+      await appendRestLog({
+        phase: "direct_link_queue",
+        ok: false,
+        saveName: item.displayName,
+        fileId: item.fileId,
+        error: `getfilelink: ${link.error}`,
+        message: "no direct link — sending this file as a WebDAV folder export instead",
+      });
+      await saveDirectLinkQueue(q);
+      if (item.folderPath) {
+        try {
+          const posted = await postLanExport({ saveName: item.displayName, folderPath: item.folderPath });
+          if (!posted?.deferred) {
+            q.current = { displayName: item.displayName, sentAt: Date.now(), seenRunning: false };
+            await saveDirectLinkQueue(q);
+          }
+        } catch {
+          // logged by postLanExportNow
+        }
+      }
+      return;
+    }
+
+    q.current = { displayName: item.displayName, sentAt: Date.now(), seenRunning: false };
+    await saveDirectLinkQueue(q);
+    try {
+      const posted = await postLanUrlExportNow({ url: link.url, saveName: item.displayName, cfg });
+      const ack = await maybeWaitForExportAck(posted, { saveName: item.displayName });
+      const st = String(ack?.status || "").toLowerCase();
+      if (ack && st !== "accepted") {
+        q.current = null;
+      } else {
+        await rememberDirectLinkSent(item.displayName);
+      }
+    } catch (err) {
+      q.current = null;
+      if (looksLikeLanDown(err)) q.items.unshift(item); // phone dropped off: retry this one later
+    }
+    await saveDirectLinkQueue(q);
+    await appendRestLog({
+      phase: "direct_link_queue",
+      ok: Boolean(q.current),
+      saveName: item.displayName,
+      message: q.current
+        ? `sent by direct link; ${q.items.length} left on the companion's list`
+        : `not started; ${q.items.length} left`,
+    });
+  } finally {
+    directLinkPumpBusy = false;
   }
 }
 
@@ -3129,6 +3431,38 @@ async function runArchiveQueuePipeline({ url, filename, referrer, downloadId }) 
     return;
   }
 
+  // iPhone hotspot: the companion keeps the list and sends each file by direct link (no WebDAV).
+  try {
+    const tetherCfg = await loadLanConfig();
+    if (isIosHotspotHost(tetherCfg.phoneLanHost) && items.every((i) => i.fileId)) {
+      await enqueueDirectLinkItems(items);
+      await openLanBrowse(tetherCfg);
+      try {
+        await chrome.notifications.create({
+          type: "basic",
+          iconUrl: "icon.png",
+          title: `Loop Segments: ${items.length} by direct link`,
+          message: items.map((i) => i.displayName).slice(0, 4).join(", "),
+          priority: 2,
+        });
+      } catch {
+        // ignore
+      }
+      await recordCapture({
+        url,
+        filename,
+        folderPath: folder.folderPath,
+        at: new Date().toISOString(),
+        apiStatus: "direct_link_queue",
+        apiError: null,
+        queueCount: items.length,
+      });
+      return;
+    }
+  } catch {
+    // no LAN config: the WebDAV queue below reports it
+  }
+
   let api = null;
   let apiError = null;
   let lanCfg = null;
@@ -3266,6 +3600,10 @@ async function runCapturePipeline({ url, filename, referrer, downloadId }) {
 
   // On the iPhone hotspot the signed link beats WebDAV (works through WebDAV outages).
   const directApi = await tryTetheredDirectLinkExport({ url, saveName: filename });
+  if (directApi?.skipped) {
+    // Same file already sent by direct link: no repost (URL nor WebDAV folder) that would restart it.
+    return;
+  }
   if (directApi) {
     api = directApi;
     lanCfg = directApi.cfg || null;
@@ -3329,8 +3667,46 @@ async function runCapturePipeline({ url, filename, referrer, downloadId }) {
   }
 }
 
+// Last pCloud menu click ("open-original" | "download") seen in a my.pcloud.com page.
+const MENU_CLICK_KEY = "pcloudLastMenuClick";
+const OPEN_ORIGINAL_WINDOW_MS = 10 * 1000;
+
+async function rememberPcloudMenuClick(action) {
+  if (action !== "open-original" && action !== "download") return;
+  try {
+    await chrome.storage.session.set({ [MENU_CLICK_KEY]: { action, at: Date.now() } });
+  } catch {
+    // ignore
+  }
+}
+
+/** A CDN tab opened within 10 s of an Open Original click (and no Download click since). */
+async function isOpenOriginalTab() {
+  try {
+    const data = await chrome.storage.session.get(MENU_CLICK_KEY);
+    const last = data[MENU_CLICK_KEY];
+    return Boolean(
+      last && last.action === "open-original" && Date.now() - last.at < OPEN_ORIGINAL_WINDOW_MS
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function handleCdnFileNavigation(tabId, url) {
   if (!isPcloudCdnFileUrl(url)) return;
+  // Open Original is for watching on the PC: no export (Download clicks still export).
+  if (await isOpenOriginalTab()) {
+    if (claimCapture(url)) {
+      await appendRestLog({
+        phase: "cdn_tab",
+        ok: true,
+        url,
+        message: "Open Original tab left open; not exported (use Download to export)",
+      });
+    }
+    return;
+  }
   // Leave the tab open (Open Original / inline play). Still queue Loop Segments
   // unless this exact signed URL was already posted this Chromium session.
   if (await hasPostedExactHref(url)) {
@@ -3526,6 +3902,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     })();
     return true;
   }
+  if (message?.type === "pcloud-menu-click") {
+    void rememberPcloudMenuClick(message.action);
+    sendResponse({ ok: true });
+    return;
+  }
   if (message?.type === "pcloud-context-menu-folder") {
     void rememberContextMenuFolderTarget(message.folderId);
     sendResponse({ ok: true });
@@ -3674,6 +4055,9 @@ chrome.notifications.onClicked.addListener((notificationId) => {
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm?.name === LAN_FLUSH_ALARM) {
     void flushPendingLanExports();
+  }
+  if (alarm?.name === DIRECT_LINK_PUMP_ALARM) {
+    void pumpDirectLinkQueue();
   }
 });
 

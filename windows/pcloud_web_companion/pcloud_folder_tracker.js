@@ -355,6 +355,34 @@
     true
   );
 
+  // Open Original (⋮ menu in the focused view) opens the same kind of signed CDN tab as a Download
+  // that pCloud shows in a tab. Tell the worker which menu item was clicked, so it exports only
+  // the Download and leaves an Open Original tab for viewing on the PC.
+  document.addEventListener(
+    "click",
+    (event) => {
+      let el = event.target;
+      for (let i = 0; i < 6 && el; i++) {
+        const text = String((el.innerText || el.textContent || "")).trim();
+        if (text && text.length <= 40) {
+          let action = null;
+          if (/^open original$/i.test(text)) action = "open-original";
+          else if (/^download$/i.test(text)) action = "download";
+          if (action) {
+            try {
+              chrome.runtime.sendMessage({ type: "pcloud-menu-click", action });
+            } catch {
+              // ignore
+            }
+            return;
+          }
+        }
+        el = el.parentElement;
+      }
+    },
+    true
+  );
+
   const origPush = history.pushState;
   const origReplace = history.replaceState;
   history.pushState = function () {
