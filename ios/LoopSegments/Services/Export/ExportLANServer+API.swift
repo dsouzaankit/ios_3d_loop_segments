@@ -709,7 +709,6 @@ extension ExportLANServer {
         }
     }
 
-    /// Disk snapshot for `status.json` / LAN UI (LAN callbacks are not on the main actor).
     /// The phone's answer to the last companion / LAN export request (`export_trigger.ack.json`), for the LAN page.
     /// Nil while it is still being resolved, or when there is none.
     static func lastExportRequestPayload() -> [String: Any]? {
@@ -728,6 +727,7 @@ extension ExportLANServer {
         return row
     }
 
+    /// Disk snapshot for `status.json` / LAN UI (LAN callbacks are not on the main actor).
     static func pendingExportQueueStatusPayload() -> [String: Any] {
         let lastRequest: Any = lastExportRequestPayload() ?? NSNull()
         guard let url = ExportPaths.urlForLANWritableMedia(relativePath: PendingExportQueue.relativePath),
