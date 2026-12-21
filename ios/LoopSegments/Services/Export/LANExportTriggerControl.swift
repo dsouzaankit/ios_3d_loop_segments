@@ -44,6 +44,8 @@ struct LANExportTriggerAck: Codable {
     var status: String
     var message: String
     var triggerId: String?
+    /// The video the trigger was for, when known (shown on the LAN page).
+    var displayName: String?
 }
 
 /// Blocks pending-FIFO drain while a LAN/companion start is still resolving or handing off to `startExport`.
@@ -403,7 +405,14 @@ enum LANExportTriggerControl {
                 } catch {
                     let folderError = error.localizedDescription
                     if WebDAVMediaSession.isPCloudUnreachable(error) {
-                        let kept = PendingExportQueue.shared.holdForPCloudOutage(triggerId: trigger.id)
+                        let kept = PendingExportQueue.shared.holdForPCloudOutage(
+                            triggerId: trigger.id,
+                            fallback: PendingExportItem(
+                                folderPath: folderRaw,
+                                displayName: fileName,
+                                seekMs: trigger.seekMs
+                            )
+                        )
                         let next = kept ? "kept in the queue, next try in 2 min" : "try again later"
                         let message = "pCloud WebDAV is not responding (\(folderError)) — \(next)"
                         SearchDebugLog.log("start_export \"\(fileName)\": \(message)")
@@ -412,7 +421,8 @@ enum LANExportTriggerControl {
                             command: trigger.command.rawValue,
                             status: "rejected",
                             message: message,
-                            triggerId: trigger.id
+                            triggerId: trigger.id,
+                            displayName: fileName
                         )
                         return "Trigger rejected — \(message)"
                     }
@@ -815,7 +825,13 @@ enum LANExportTriggerControl {
         return WebDAVItem(href: href, name: name, isDirectory: false, contentLength: nil)
     }
 
-    private static func writeAck(command: String, status: String, message: String, triggerId: String?) {
+    private static func writeAck(
+        command: String,
+        status: String,
+        message: String,
+        triggerId: String?,
+        displayName: String? = nil
+    ) {
         guard let url = ackURL else { return }
         let dir = url.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -824,7 +840,8 @@ enum LANExportTriggerControl {
             command: command,
             status: status,
             message: message,
-            triggerId: triggerId
+            triggerId: triggerId,
+            displayName: displayName
         )
         guard let data = try? JSONEncoder().encode(ack) else { return }
         try? data.write(to: url, options: .atomic)

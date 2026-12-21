@@ -582,8 +582,38 @@ extension ExportLANServer {
         let count = queue["count"] as? Int ?? 0
         let items = queue["items"] as? [[String: Any]] ?? []
         let actionsHidden = count == 0 ? " style=\"display:none\"" : ""
+        var lastRequestJSON = "null"
+        if let last = lastExportRequestPayload(),
+           let data = try? JSONSerialization.data(withJSONObject: last),
+           let text = String(data: data, encoding: .utf8) {
+            // Inside <script>: keep "</" from closing it.
+            lastRequestJSON = text.replacingOccurrences(of: "</", with: "<\\/")
+        }
         // Collapsed by default (`<details>` without `open`); count stays visible on the summary.
+        // The last export request's result sits above it, so a click the phone could not start shows here.
         return """
+        <p id="lan-last-export-request" role="status" style="display:none"></p>
+        <script>
+        (function () {
+          window.renderLastExportRequest = function (r) {
+            var el = document.getElementById("lan-last-export-request");
+            if (!el) return;
+            if (!r || !r.status) { el.style.display = "none"; return; }
+            var when = "";
+            var d = r.receivedAt ? new Date(r.receivedAt) : null;
+            if (d && !isNaN(d.getTime())) when = " at " + d.toLocaleTimeString();
+            var name = r.displayName ? (" " + r.displayName) : "";
+            var bad = r.status === "rejected" || r.status === "expired";
+            var verdict = r.status === "accepted" ? "started" : (bad ? "NOT started" : r.status);
+            el.textContent = "Last export request" + name + when + ": " + verdict + (r.message ? (" (" + r.message + ")") : "");
+            el.style.color = bad ? "#b00020" : "";
+            el.style.fontWeight = bad ? "600" : "";
+            el.className = bad ? "" : "muted";
+            el.style.display = "";
+          };
+          window.renderLastExportRequest(\(lastRequestJSON));
+        })();
+        </script>
         <details id="lan-pending-queue-wrap" class="lan-pending-queue">
           <summary id="lan-pending-queue-heading">Queued exports (\(count))</summary>
           <p class="muted">Not started yet. Auto-starts when idle after finish/Stop. User Pause holds the queue.</p>
@@ -651,6 +681,7 @@ extension ExportLANServer {
             var heading = document.getElementById("lan-pending-queue-heading");
             var actions = document.getElementById("lan-pending-queue-actions");
             if (!ul) return;
+            if (window.renderLastExportRequest) window.renderLastExportRequest(q ? q.lastRequest : null);
             var items = (q && q.items) ? q.items : [];
             var count = (q && typeof q.count === "number") ? q.count : items.length;
             if (heading) heading.textContent = "Queued exports (" + count + ")";

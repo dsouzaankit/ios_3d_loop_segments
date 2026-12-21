@@ -104,15 +104,28 @@ final class PendingExportQueue: ObservableObject {
         return first
     }
 
-    /// pCloud was unreachable while resolving `triggerId`: pause the FIFO, and put the item back if it
-    /// came from here. Returns false for a direct click, which must not start by itself later.
-    func holdForPCloudOutage(triggerId: String?) -> Bool {
+    /// pCloud was unreachable while resolving `triggerId`: pause the FIFO `outageHoldSeconds`, and put the item
+    /// back at the front if it came from here. `fallback` is a direct click (never queued): since build 489 it
+    /// joins the front of the queue the same way and starts by itself once pCloud answers, unless the same file
+    /// is already queued. Returns false only when there is nothing to retry.
+    func holdForPCloudOutage(triggerId: String?, fallback: PendingExportItem? = nil) -> Bool {
         drainHoldUntil = Date().addingTimeInterval(Self.outageHoldSeconds)
-        guard var item = lastPopped, item.id == triggerId else { return false }
-        lastPopped = nil
-        // New id: the app ignores a trigger id it has already handled.
-        item.id = UUID().uuidString
-        enqueue([item], mode: .prepend)
+        if var item = lastPopped, item.id == triggerId {
+            lastPopped = nil
+            // New id: the app ignores a trigger id it has already handled.
+            item.id = UUID().uuidString
+            enqueue([item], mode: .prepend)
+            return true
+        }
+        guard var single = fallback else { return false }
+        let folder = single.folderPath.map { WebDAVURLBuilder.directoryListingPath($0) }
+        let alreadyQueued = items.contains { queued in
+            queued.displayName == single.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+                && queued.folderPath == folder
+        }
+        if alreadyQueued { return true }
+        single.id = UUID().uuidString
+        enqueue([single], mode: .prepend)
         return true
     }
 

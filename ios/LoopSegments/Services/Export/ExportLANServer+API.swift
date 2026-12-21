@@ -710,14 +710,34 @@ extension ExportLANServer {
     }
 
     /// Disk snapshot for `status.json` / LAN UI (LAN callbacks are not on the main actor).
+    /// The phone's answer to the last companion / LAN export request (`export_trigger.ack.json`), for the LAN page.
+    /// Nil while it is still being resolved, or when there is none.
+    static func lastExportRequestPayload() -> [String: Any]? {
+        guard let url = ExportPaths.urlForLANWritableMedia(relativePath: LANExportTriggerControl.ackRelativePath),
+              let data = try? Data(contentsOf: url),
+              let ack = try? JSONDecoder().decode(LANExportTriggerAck.self, from: data) else { return nil }
+        let status = ack.status.lowercased()
+        guard status != "queued", status != "resolving" else { return nil }
+        var row: [String: Any] = [
+            "status": status,
+            "message": ack.message,
+            "receivedAt": ack.receivedAt,
+            "command": ack.command,
+        ]
+        if let name = ack.displayName { row["displayName"] = name }
+        return row
+    }
+
     static func pendingExportQueueStatusPayload() -> [String: Any] {
+        let lastRequest: Any = lastExportRequestPayload() ?? NSNull()
         guard let url = ExportPaths.urlForLANWritableMedia(relativePath: PendingExportQueue.relativePath),
               FileManager.default.fileExists(atPath: url.path),
               let data = try? Data(contentsOf: url),
               let items = try? JSONDecoder().decode([PendingExportItem].self, from: data) else {
-            return ["count": 0, "items": []]
+            return ["count": 0, "items": [], "lastRequest": lastRequest]
         }
         return [
+            "lastRequest": lastRequest,
             "count": items.count,
             "items": items.prefix(50).map { item -> [String: Any] in
                 var row: [String: Any] = [
