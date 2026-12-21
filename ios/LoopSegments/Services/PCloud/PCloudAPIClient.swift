@@ -70,25 +70,6 @@ final class PCloudAPIClient {
         return PCloudMetadataParsing.flattenFolderContents(contents)
     }
 
-    /// Shallow `listfolder` by pCloud path (`/Videos/Clips`), as flattened metadata rows (the folder itself excluded).
-    func listFolderContents(apiPath: String) async throws -> [[String: Any]] {
-        let creds = resolvedCredentials()
-        let token = try await ensureAuthToken(credentials: creds)
-        let host = authAPIHost ?? authRegion?.apiHost ?? creds.region.apiHost
-        let json = try await PCloudAPIRequest.get(
-            host: host,
-            method: "listfolder",
-            parameters: ["auth": token, "path": apiPath],
-            session: session
-        )
-        try PCloudAPIRequest.throwIfAPIError(json)
-        guard let metadata = json["metadata"] as? [String: Any],
-              let contents = metadata["contents"] as? [[String: Any]] else {
-            return []
-        }
-        return contents
-    }
-
     /// One-shot recursive listing (pCloud `listfolder` + `recursive=1`).
     func listFolderRecursiveFlat(folderId: Int64 = 0) async throws -> [[String: Any]] {
         let json = try await listFolderJSON(folderId: folderId, recursive: true)

@@ -4,7 +4,7 @@ import Foundation
 /// Uses its own fast-fail URLSession (`WebDAVMediaSession.Profile.probe`, cellular allowed), never the
 /// export session: export's 180 s / wait-for-connectivity / 8-retry requests could hold a probe for many minutes.
 /// The whole run (listing + download) is capped at `overallTimeoutSeconds`. Temp bytes are discarded.
-/// A slow WebDAV folder listing gets a pCloud API `listfolder` beside it (`listVideos`); the download stays on WebDAV.
+/// When the folder listing stalls or fails, it downloads one of its last 10 successful files (`WanProbeRecentFiles`).
 enum WanSpeedProbe {
     static let durationSeconds: TimeInterval = 30
     /// Hard cap for one run: bookmark listing + download. Ends a stuck run with an error and clears `running`.
@@ -273,10 +273,32 @@ enum WanSpeedProbe {
         }
         WebDAVMediaSession.setActiveCredentials(credentials)
 
-        let pick = try await pickRandomVideo(folderPath: folderPath, credentials: credentials)
+        let pick = try await pickVideo(folderPath: folderPath, credentials: credentials)
+        var lastError: Error = ProbeError.noVideos
+        for item in pick.candidates {
+            if Task.isCancelled { throw ProbeError.cancelled }
+            do {
+                let result = try await download(item, folderPath: pick.folderPath, credentials: credentials)
+                WanProbeRecentFiles.remember(item, account: credentials.email)
+                return result
+            } catch let WebDAVResourceLoaderError.httpStatus(code, _) where pick.fromPool && (code == 404 || code == 410) {
+                // A remembered file was moved or deleted since: drop it and try the next one.
+                ExportRuntimeLog.mirror("WAN probe: recent file gone (HTTP \(code)), dropping \(item.name)")
+                WanProbeRecentFiles.forget(item, account: credentials.email)
+                lastError = WebDAVResourceLoaderError.httpStatus(code)
+            }
+        }
+        throw lastError
+    }
+
+    /// ~30 s of Range GETs on `item` over the probe's WebDAV session.
+    private static func download(
+        _ item: WebDAVItem,
+        folderPath: String,
+        credentials: WebDAVCredentials
+    ) async throws -> ResultSnapshot {
         let auth = WebDAVAuth.provider(fallback: credentials)
-        // The item comes from a listing made seconds ago: no HEAD / rename repair (export session) needed.
-        let item = pick.item
+        // The item comes from a listing made seconds ago or a recent successful download: no HEAD / rename repair.
         let remoteURL = item.mediaURL(credentials: credentials)
         let sizeText = item.contentLength.map { String($0 / (1024 * 1024)) + " MB" } ?? "size ?"
         setStep("downloading \(item.name) (\(sizeText))")
@@ -332,108 +354,77 @@ enum WanSpeedProbe {
             elapsedSeconds: elapsed,
             displayName: item.name,
             sourcePath: item.href,
-            folderPath: pick.folderPath,
+            folderPath: folderPath,
             error: nil,
             measureMethod: measureMethod
         )
     }
 
-    /// pCloud's WebDAV host can sit on a PROPFIND for a minute while its JSON API answers in about 1 s.
-    /// The WebDAV listing starts first; when it has not answered after `apiFallbackDelay`, a `listfolder` call on
-    /// the API starts beside it. First answer wins; both failing throws the WebDAV error.
-    static let apiFallbackDelay: TimeInterval = 8
-
-    private enum ListingSource: Sendable {
-        case webDAV
-        case api
+    /// Files to try in order, and where they came from.
+    private struct Pick: Sendable {
+        var candidates: [WebDAVItem]
+        var folderPath: String
+        var fromPool: Bool
     }
 
-    private static func listVideos(in folder: String, credentials: WebDAVCredentials) async throws -> [WebDAVItem] {
-        try await withThrowingTaskGroup(of: (ListingSource, Result<[WebDAVItem], Error>).self) { group in
+    /// Label on the page / in `folderPath` when the file came from `WanProbeRecentFiles`.
+    static let recentPoolLabel = "recent downloads"
+    /// pCloud's WebDAV host can sit on a folder listing for a minute while single-file reads still work: after this
+    /// long without a listing, the probe downloads one of its recent successful files instead.
+    static let poolFallbackDelay: TimeInterval = 8
+
+    private enum PickEvent: Sendable {
+        case listed(Result<Pick, Error>)
+        case poolDue
+    }
+
+    /// Lists the folder (or bookmarks) as before. When the listing fails, or has not answered after
+    /// `poolFallbackDelay`, and a recent successful file is remembered, uses those instead.
+    private static func pickVideo(folderPath: String?, credentials: WebDAVCredentials) async throws -> Pick {
+        let pool = WanProbeRecentFiles.items(account: credentials.email)
+        if pool.isEmpty {
+            return try await pickFromListing(folderPath: folderPath, credentials: credentials)
+        }
+
+        let outcome: Result<Pick, Error>? = await withTaskGroup(of: PickEvent.self) { group in
             group.addTask {
                 do {
-                    let videos = try await AlternateExportFilePicker.listVideos(
-                        in: folder,
-                        credentials: credentials,
-                        context: .wanProbe
-                    )
-                    return (.webDAV, .success(videos))
+                    return .listed(.success(try await pickFromListing(folderPath: folderPath, credentials: credentials)))
                 } catch {
-                    return (.webDAV, .failure(error))
+                    return .listed(.failure(error))
                 }
             }
             group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(apiFallbackDelay * 1_000_000_000))
-                ExportRuntimeLog.mirror("WAN probe: no WebDAV listing after \(Int(apiFallbackDelay)) s, also listing via pCloud API")
-                do {
-                    return (.api, .success(try await apiListVideos(in: folder, credentials: credentials)))
-                } catch {
-                    ExportRuntimeLog.mirror("WAN probe: API listing failed: \(error.localizedDescription)")
-                    return (.api, .failure(error))
-                }
+                try? await Task.sleep(nanoseconds: UInt64(poolFallbackDelay * 1_000_000_000))
+                return .poolDue
             }
             defer { group.cancelAll() }
-
-            var webDAVError: Error?
-            var apiError: Error?
-            while let (source, result) = try await group.next() {
-                switch result {
-                case .success(let videos):
-                    if source == .api {
-                        ExportRuntimeLog.mirror("WAN probe: listed via pCloud API (\(videos.count) videos)")
-                    }
-                    return videos
-                case .failure(let error):
-                    if source == .webDAV {
-                        webDAVError = error
-                    } else {
-                        apiError = error
-                    }
+            while let event = await group.next() {
+                switch event {
+                case .listed(let result): return result
+                case .poolDue: return nil
                 }
             }
-            throw webDAVError ?? apiError ?? URLError(.timedOut)
+            return nil
         }
+
+        if Task.isCancelled { throw ProbeError.cancelled }
+        let reason: String
+        switch outcome {
+        case .success(let listed)?:
+            return listed
+        case .failure(let error)?:
+            if case ProbeError.cancelled = error { throw error }
+            reason = "listing failed (\(error.localizedDescription))"
+        case nil:
+            reason = "no listing after \(Int(poolFallbackDelay)) s"
+        }
+        ExportRuntimeLog.mirror("WAN probe: \(reason), using \(pool.count) recent download(s)")
+        setStep("using a recent download (\(reason))")
+        return Pick(candidates: pool.shuffled(), folderPath: recentPoolLabel, fromPool: true)
     }
 
-    /// Same items a WebDAV listing of `folder` gives (href, name, size), from pCloud `listfolder`.
-    private static func apiListVideos(in folder: String, credentials: WebDAVCredentials) async throws -> [WebDAVItem] {
-        let listingPath = WebDAVURLBuilder.directoryListingPath(folder)
-        // `remote.php/dav/...` WebDAV paths do not map one-to-one onto pCloud paths.
-        guard !listingPath.lowercased().contains("remote.php") else { throw URLError(.unsupportedURL) }
-        let decoded = listingPath.removingPercentEncoding ?? listingPath
-        let apiPath = decoded == "/" ? "/" : String(decoded.dropLast())
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = WebDAVMediaSession.probeRequestTimeout
-        config.timeoutIntervalForResource = 30
-        config.waitsForConnectivity = false
-        config.allowsCellularAccess = true
-        config.allowsExpensiveNetworkAccess = true
-        config.allowsConstrainedNetworkAccess = true
-        config.urlCache = nil
-        let session = URLSession(configuration: config)
-        defer { session.finishTasksAndInvalidate() }
-        let rows = try await PCloudAPIClient(credentials: credentials, session: session)
-            .listFolderContents(apiPath: apiPath)
-        return rows.compactMap { row -> WebDAVItem? in
-            guard let name = row["name"] as? String, !name.isEmpty else { return nil }
-            let isFolder = (row["isfolder"] as? Bool) ?? ((row["isfolder"] as? NSNumber)?.boolValue ?? false)
-            guard !isFolder else { return nil }
-            let size = (row["size"] as? NSNumber)?.int64Value
-            let item = WebDAVItem(
-                href: WebDAVURLBuilder.encodedFileHref(name: name, inFolder: listingPath),
-                name: name,
-                isDirectory: false,
-                contentLength: size
-            )
-            return item.isVideo ? item : nil
-        }
-        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-    }
-
-    private static func pickRandomVideo(
-        folderPath: String?,
-        credentials: WebDAVCredentials
-    ) async throws -> (item: WebDAVItem, folderPath: String) {
+    private static func pickFromListing(folderPath: String?, credentials: WebDAVCredentials) async throws -> Pick {
         var candidates: [WebDAVItem] = []
         var usedFolder = "/"
 
@@ -466,6 +457,78 @@ enum WanSpeedProbe {
         // Do not fall back to smaller files — a short file ends the probe early and under-reads Mbps.
         let eligible = candidates.filter { ($0.contentLength ?? 0) >= minCandidateBytes }
         guard let picked = eligible.randomElement() else { throw ProbeError.noVideos }
-        return (picked, usedFolder)
+        return Pick(candidates: [picked], folderPath: usedFolder, fromPool: false)
+    }
+
+    private static func listVideos(in folder: String, credentials: WebDAVCredentials) async throws -> [WebDAVItem] {
+        try await AlternateExportFilePicker.listVideos(in: folder, credentials: credentials, context: .wanProbe)
+    }
+}
+
+/// The last `capacity` files a WAN speed test downloaded successfully over WebDAV, newest first, per account.
+/// Used when a folder listing stalls: pCloud's WebDAV answers single-file reads long after listings stop.
+enum WanProbeRecentFiles {
+    static let capacity = 10
+    private static let defaultsKey = "wan_probe_recent_files_v1"
+    private static let lock = NSLock()
+
+    private struct Entry: Codable, Equatable {
+        var account: String
+        var href: String
+        var name: String
+        var size: Int64
+    }
+
+    static func items(account: String) -> [WebDAVItem] {
+        let key = normalized(account)
+        return load()
+            .filter { $0.account == key }
+            .map { WebDAVItem(href: $0.href, name: $0.name, isDirectory: false, contentLength: $0.size) }
+    }
+
+    static func remember(_ item: WebDAVItem, account: String) {
+        guard let size = item.contentLength, size >= WanSpeedProbe.minCandidateBytes else { return }
+        let entry = Entry(account: normalized(account), href: item.href, name: item.name, size: size)
+        update { entries in
+            entries.removeAll { $0.account == entry.account && $0.href == entry.href }
+            entries.insert(entry, at: 0)
+            var kept = 0
+            entries.removeAll { candidate in
+                guard candidate.account == entry.account else { return false }
+                kept += 1
+                return kept > capacity
+            }
+        }
+    }
+
+    static func forget(_ item: WebDAVItem, account: String) {
+        let key = normalized(account)
+        update { entries in entries.removeAll { $0.account == key && $0.href == item.href } }
+    }
+
+    private static func normalized(_ account: String) -> String {
+        account.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private static func load() -> [Entry] {
+        lock.lock()
+        defer { lock.unlock() }
+        return decode()
+    }
+
+    private static func update(_ change: (inout [Entry]) -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        var entries = decode()
+        change(&entries)
+        if let data = try? JSONEncoder().encode(entries) {
+            UserDefaults.standard.set(data, forKey: defaultsKey)
+        }
+    }
+
+    private static func decode() -> [Entry] {
+        guard let data = UserDefaults.standard.data(forKey: defaultsKey),
+              let entries = try? JSONDecoder().decode([Entry].self, from: data) else { return [] }
+        return entries
     }
 }
