@@ -14,6 +14,8 @@
 
 Build **1.0.6+** uses **AVFoundation** stream copy to `op_00.mp4` / `op_01.mp4` (no embedded ffmpeg). Required on **iOS 26.x** (ffmpeg-kit crashes at launch).
 
+**Build 492 (1.3.1):** Quest /xr: the gun shape also switches the headset's Wi-Fi off. New inverted gun (hand rolled over, index side down, any thumb) held 2 s leaves VR / AR and closes our tabs; proximity sensor and Wi-Fi unchanged. Volume poses: the other fingers wrapped, thumb folded over them.
+
 **Build 491 (1.3.1):** Quest /xr: volume poses (two fingers down, Spider-Man up) now need the other fingers wrapped tight and the thumb folded, so relaxed hands no longer show the cyan volume ring. The inverted gun (thumb down) leaves VR / AR and closes our pages only.
 
 **Build 490 (1.3.1):** Quest /xr: volume up = Spider-Man pose (index and little finger out, middle and ring curled, thumb folded); volume down stays two fingers out (index, middle).
