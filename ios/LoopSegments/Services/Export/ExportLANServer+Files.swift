@@ -618,6 +618,7 @@ extension ExportLANServer {
                 maxBytes: 4_096
             ) { result in
                 var folderPath: String?
+                var direct: WanSpeedProbe.DirectLink?
                 switch result {
                 case .failure(.missingContentLength):
                     break
@@ -631,10 +632,22 @@ extension ExportLANServer {
                 case .success(let body):
                     if let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
                         folderPath = object["folderPath"] as? String
+                        // PC companion (build 496): a fresh pCloud direct link, measured without WebDAV.
+                        if let raw = (object["url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                           let url = URL(string: raw),
+                           let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+                           url.host != nil {
+                            direct = WanSpeedProbe.DirectLink(
+                                url: url,
+                                displayName: object["displayName"] as? String,
+                                contentLength: int64Value(object["contentLength"]),
+                                label: object["label"] as? String
+                            )
+                        }
                     }
                 }
                 DispatchQueue.global(qos: .userInitiated).async {
-                    let snap = WanSpeedProbe.runBlocking(folderPath: folderPath)
+                    let snap = WanSpeedProbe.runBlocking(folderPath: folderPath, direct: direct)
                     let status = snap.ok == true ? 200 : (snap.running ? 409 : 500)
                     sendJSONPayload(snap.statusJSON(), connection: connection, done: done, status: status)
                 }

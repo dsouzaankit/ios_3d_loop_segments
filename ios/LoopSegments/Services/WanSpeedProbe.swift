@@ -6,7 +6,18 @@ import Foundation
 /// The whole run (listing + download) is capped at `overallTimeoutSeconds`. Temp bytes are discarded.
 /// When the folder listing stalls or fails, it downloads a known file instead: one of its last 10 successful files
 /// (`WanProbeRecentFiles`), else a big video from the search cache (`SearchLocationCache`).
+/// A run given a `DirectLink` (the PC companion's fresh pCloud link, build 496) skips WebDAV entirely: no listing,
+/// no WebDAV login, just the timed Range GETs on that link.
 enum WanSpeedProbe {
+    /// A signed pCloud content-server link (getfilelink) the PC companion checked, with its file size.
+    struct DirectLink: Sendable {
+        var url: URL
+        var displayName: String?
+        var contentLength: Int64?
+        /// Where it came from, shown as the folder on the LAN page (e.g. "direct link: /p_cld_media").
+        var label: String?
+    }
+
     static let durationSeconds: TimeInterval = 30
     /// Hard cap for one run: bookmark listing + download. Ends a stuck run with an error and clears `running`.
     /// Listing (up to 45 s, `WebDAVMediaSession.listingTimeout`) + 30 s download; below the companion's 120 s POST wait.
@@ -145,11 +156,11 @@ enum WanSpeedProbe {
 
     /// Blocks the calling thread (LAN POST handler). Safe to call from a background queue.
     @discardableResult
-    static func runBlocking(folderPath: String? = nil) -> ResultSnapshot {
+    static func runBlocking(folderPath: String? = nil, direct: DirectLink? = nil) -> ResultSnapshot {
         let semaphore = DispatchSemaphore(value: 0)
         let box = OutcomeBox()
         Task.detached {
-            box.value = await run(folderPath: folderPath)
+            box.value = await run(folderPath: folderPath, direct: direct)
             semaphore.signal()
         }
         // `run` ends itself at `overallTimeoutSeconds`; the slack covers scheduling only.
@@ -162,7 +173,7 @@ enum WanSpeedProbe {
         return box.value ?? currentSnapshot()
     }
 
-    static func run(folderPath: String? = nil) async -> ResultSnapshot {
+    static func run(folderPath: String? = nil, direct: DirectLink? = nil) async -> ResultSnapshot {
         lock.lock()
         if inFlight {
             let busy = lastResult
@@ -185,7 +196,10 @@ enum WanSpeedProbe {
         let finished: ResultSnapshot
         do {
             finished = try await withDeadline(overallTimeoutSeconds) {
-                try await measureOnce(folderPath: folderPath)
+                if let direct {
+                    return try await measureDirect(direct)
+                }
+                return try await measureOnce(folderPath: folderPath)
             }
             ExportRuntimeLog.mirror("WAN probe: done \(String(format: "%.1f", finished.measuredMbps ?? 0)) Mbps")
         } catch {
@@ -206,7 +220,7 @@ enum WanSpeedProbe {
                 elapsedSeconds: nil,
                 displayName: nil,
                 sourcePath: nil,
-                folderPath: folderPath,
+                folderPath: direct.map { $0.label ?? "direct link" } ?? folderPath,
                 error: message,
                 measureMethod: measureMethod
             )
@@ -268,6 +282,29 @@ enum WanSpeedProbe {
         }
     }
 
+    /// Timed download of a link the PC companion sent: no WebDAV listing or login (works while WebDAV is down).
+    private static func measureDirect(_ direct: DirectLink) async throws -> ResultSnapshot {
+        let name = direct.displayName ?? direct.url.lastPathComponent
+        let item = WebDAVItem(
+            href: direct.url.absoluteString,
+            name: name.isEmpty ? "direct link" : name,
+            isDirectory: false,
+            contentLength: direct.contentLength
+        )
+        ExportRuntimeLog.mirror(
+            "WAN probe: direct link from the PC companion — \(item.name) (\(direct.url.host ?? "?"), no WebDAV)"
+        )
+        let auth = WebDAVAuth.providerForExternalURL(direct.url)
+        var result = try await download(
+            item,
+            remoteURL: direct.url,
+            authorization: auth,
+            folderPath: direct.label ?? "direct link"
+        )
+        result.sourcePath = direct.url.redactedForLog
+        return result
+    }
+
     private static func measureOnce(folderPath: String?) async throws -> ResultSnapshot {
         guard let credentials = CredentialStore().load() else {
             throw ProbeError.notSignedIn
@@ -280,7 +317,12 @@ enum WanSpeedProbe {
             if Task.isCancelled { throw ProbeError.cancelled }
             let label = pick.labels[item.href] ?? pick.folderPath
             do {
-                let result = try await download(item, folderPath: label, credentials: credentials)
+                let result = try await download(
+                    item,
+                    remoteURL: item.mediaURL(credentials: credentials),
+                    authorization: WebDAVAuth.provider(fallback: credentials),
+                    folderPath: label
+                )
                 WanProbeRecentFiles.remember(item, account: credentials.email)
                 return result
             } catch let WebDAVResourceLoaderError.httpStatus(code, _) where pick.fromPool && (code == 404 || code == 410) {
@@ -294,15 +336,15 @@ enum WanSpeedProbe {
         throw lastError
     }
 
-    /// ~30 s of Range GETs on `item` over the probe's WebDAV session.
+    /// ~30 s of Range GETs on `remoteURL` over the probe's session.
     private static func download(
         _ item: WebDAVItem,
-        folderPath: String,
-        credentials: WebDAVCredentials
+        remoteURL: URL,
+        authorization auth: WebDAVAuthorizationProvider,
+        folderPath: String
     ) async throws -> ResultSnapshot {
-        let auth = WebDAVAuth.provider(fallback: credentials)
-        // The item comes from a listing made seconds ago or a recent successful download: no HEAD / rename repair.
-        let remoteURL = item.mediaURL(credentials: credentials)
+        // The item comes from a listing made seconds ago, a recent successful download or a link the companion
+        // just checked: no HEAD / rename repair.
         let sizeText = item.contentLength.map { String($0 / (1024 * 1024)) + " MB" } ?? "size ?"
         setStep("downloading \(item.name) (\(sizeText))")
 

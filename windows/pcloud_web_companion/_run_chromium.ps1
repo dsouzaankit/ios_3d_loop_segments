@@ -451,6 +451,13 @@ function Sync-LanConfigFromLoopSegments {
         $password = [string]$settings.webdavPassword
     }
 
+    # pCloud folder the extension crawls for its startup WAN speed test on the iPhone hotspot.
+    $wanSeedFolder = '/p_cld_media'
+    $seedProp = $settings.PSObject.Properties['wanSeedFolder']
+    if ($null -ne $seedProp -and -not [string]::IsNullOrWhiteSpace([string]$seedProp.Value)) {
+        $wanSeedFolder = ([string]$seedProp.Value).Trim()
+    }
+
     $lanConfig = [ordered]@{
         phoneLanHost          = $hostName.Trim()
         lanPort               = $port
@@ -459,6 +466,7 @@ function Sync-LanConfigFromLoopSegments {
         phoneLanHostSource    = $(if ($preferUsb) { 'usb' } else { 'config' })
         preferUsbPhoneLanHost = [bool]$preferUsb
         configPhoneLanHost    = $configHost
+        wanSeedFolder         = $wanSeedFolder
     }
 
     $json = $lanConfig | ConvertTo-Json -Depth 3
@@ -1711,6 +1719,11 @@ function Invoke-WanSpeedProbeIfPhoneLan {
     $hostName = [string]$lan.phoneLanHost
     if ([string]::IsNullOrWhiteSpace($hostName)) {
         Write-Warning "[wan-bw] phoneLanHost empty - skip WAN probe"
+        return
+    }
+    if ($hostName.Trim() -match '^172\.20\.10\.\d{1,3}$') {
+        # iPhone hotspot: the extension runs the test by pCloud direct link (no WebDAV), once LAN is up.
+        Write-Host "[wan-bw] iPhone hotspot - the companion extension runs the WAN test by pCloud direct link"
         return
     }
     $port = 8765

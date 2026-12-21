@@ -2425,6 +2425,296 @@ async function pumpDirectLinkQueue() {
   }
 }
 
+// ---- Startup WAN speed test by direct link (iPhone hotspot only) ----
+// Once per browser start: crawl a remembered seed folder (default /p_cld_media) with pCloud's API,
+// pick a random video of at least 375 MB, get a fresh direct link (getfilelink), check its size on
+// the content server, and give it to the phone's /wan_throughput.json (build 496+), so the speed
+// test runs without pCloud WebDAV. Off the hotspot the launcher's WebDAV test runs instead.
+const WAN_SEED_FOLDER_KEY = "wanSeedFolder";
+const WAN_SEED_FOLDER_DEFAULT = "/p_cld_media";
+const WAN_STARTUP_STATE_KEY = "wanStartupProbe";
+const WAN_STARTUP_ALARM = "wan-startup-probe";
+const WAN_STARTUP_MAX_TRIES = 20;
+const WAN_MIN_BYTES = 375 * 1024 * 1024;
+const WAN_CRAWL_MAX_LISTINGS = 12;
+const WAN_CRAWL_ENOUGH = 25;
+let wanStartupBusy = false;
+
+/** `wanSeedFolder` from lan_config.json (the launcher copies it from loop-segments-windows.json), else /p_cld_media. */
+async function loadWanSeedFolder() {
+  try {
+    const res = await fetch(chrome.runtime.getURL("lan_config.json"), { cache: "no-store" });
+    const raw = (await res.text()).replace(/^\uFEFF/, "").trim();
+    const v = String(JSON.parse(raw)[WAN_SEED_FOLDER_KEY] || "").trim();
+    if (v) return v.startsWith("/") ? v : `/${v}`;
+  } catch {
+    // ignore
+  }
+  return WAN_SEED_FOLDER_DEFAULT;
+}
+
+/** listfolder (one level, with files) by path or folder id; contents or null. */
+async function pcloudListFolderContents({ path, folderId }, auth, host) {
+  const where =
+    folderId != null
+      ? `folderid=${encodeURIComponent(folderId)}`
+      : `path=${encodeURIComponent(path)}`;
+  const res = await fetch(
+    `https://${host}/listfolder?${where}&recursive=0&noshares=1&auth=${encodeURIComponent(auth)}`
+  );
+  const j = await res.json();
+  if (j?.result !== 0 || !j.metadata) throw new Error(`listfolder result=${j?.result}${j?.error ? ` ${j.error}` : ""}`);
+  return { path: j.metadata.path || path || null, contents: j.metadata.contents || [] };
+}
+
+function shuffleInPlace(list) {
+  for (let i = list.length - 1; i > 0; i--) {
+    const k = Math.floor(Math.random() * (i + 1));
+    [list[i], list[k]] = [list[k], list[i]];
+  }
+  return list;
+}
+
+/**
+ * Breadth-first through the seed folder, subfolders in random order, at most 12 listings:
+ * videos of at least 375 MB as { fileId, name, size, path }.
+ */
+async function crawlSeedFolderForBigVideos(seedPath) {
+  const authCandidates = await readAuthCandidatesFromCookies();
+  if (!authCandidates.length) throw new Error("no pCloud web session (sign in to my.pcloud.com)");
+  let auth = null;
+  let host = null;
+  let first = null;
+  const errors = [];
+  for (const cand of authCandidates.slice(0, 4)) {
+    for (const h of pcloudApiHosts(cand.apiHost, null)) {
+      try {
+        first = await pcloudListFolderContents({ path: seedPath }, cand.auth, h);
+        auth = cand.auth;
+        host = h;
+        rememberGoodPcloudApiHost(h);
+        break;
+      } catch (err) {
+        errors.push(`${h}: ${err.message || err}`);
+      }
+    }
+    if (first) break;
+  }
+  if (!first) throw new Error(`cannot list ${seedPath}: ${errors.slice(0, 3).join("; ")}`);
+
+  const videos = [];
+  const queue = [];
+  let listings = 0;
+  const take = (folder) => {
+    listings += 1;
+    const subfolders = [];
+    for (const e of folder.contents) {
+      if (e.isfolder) {
+        subfolders.push({ folderId: e.folderid, path: folder.path ? `${folder.path.replace(/\/+$/, "")}/${e.name}` : null });
+      } else if (isLikelyVideoName(e.name) && Number(e.size) >= WAN_MIN_BYTES && e.fileid != null) {
+        videos.push({
+          fileId: String(e.fileid),
+          name: e.name,
+          size: Number(e.size),
+          path: folder.path ? `${folder.path.replace(/\/+$/, "")}/${e.name}` : e.name,
+        });
+      }
+    }
+    queue.push(...shuffleInPlace(subfolders));
+  };
+  take(first);
+  while (queue.length && listings < WAN_CRAWL_MAX_LISTINGS && videos.length < WAN_CRAWL_ENOUGH) {
+    const next = queue.shift();
+    try {
+      take(await pcloudListFolderContents({ folderId: next.folderId }, auth, host));
+    } catch {
+      // skip that folder
+    }
+  }
+  return { videos, listings, host };
+}
+
+/** Total size the content server reports for `url` (1-byte Range GET), or null. */
+async function directLinkTotalBytes(url) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+  try {
+    const res = await fetch(url, { headers: { Range: "bytes=0-0" }, signal: ctrl.signal });
+    const range = res.headers.get("content-range") || "";
+    const m = range.match(/\/(\d+)\s*$/);
+    try {
+      await res.body?.cancel();
+    } catch {
+      // ignore
+    }
+    if (m) return Number(m[1]);
+    const len = Number(res.headers.get("content-length"));
+    return res.status === 200 && len > 1 ? len : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function scheduleStartupWanProbe() {
+  try {
+    const data = await chrome.storage.session.get(WAN_STARTUP_STATE_KEY);
+    if (data[WAN_STARTUP_STATE_KEY]?.done) return;
+    await chrome.alarms.create(WAN_STARTUP_ALARM, { delayInMinutes: 0.5, periodInMinutes: 1 });
+  } catch {
+    // ignore
+  }
+}
+
+async function finishStartupWanProbe(state) {
+  state.done = true;
+  try {
+    await chrome.storage.session.set({ [WAN_STARTUP_STATE_KEY]: state });
+    await chrome.alarms.clear(WAN_STARTUP_ALARM);
+  } catch {
+    // ignore
+  }
+}
+
+/** One try of the startup speed test; retried by alarm until it runs (or 20 tries). */
+async function runStartupWanProbe() {
+  if (wanStartupBusy) return;
+  wanStartupBusy = true;
+  let state = { done: false, tries: 0 };
+  try {
+    try {
+      state = (await chrome.storage.session.get(WAN_STARTUP_STATE_KEY))[WAN_STARTUP_STATE_KEY] || state;
+    } catch {
+      // ignore
+    }
+    if (state.done) return;
+    state.tries = (state.tries || 0) + 1;
+    try {
+      await chrome.storage.session.set({ [WAN_STARTUP_STATE_KEY]: state });
+    } catch {
+      // ignore
+    }
+    if (state.tries > WAN_STARTUP_MAX_TRIES) {
+      await appendRestLog({ phase: "wan_startup", ok: false, message: "gave up: phone not ready or busy for 20 min" });
+      await finishStartupWanProbe(state);
+      return;
+    }
+
+    let cfg;
+    try {
+      cfg = await loadLanConfig();
+    } catch {
+      return;
+    }
+    if (!isIosHotspotHost(cfg.phoneLanHost)) {
+      // Not tethered: nothing to do this browser session (the launcher's WebDAV test covers it).
+      await finishStartupWanProbe(state);
+      return;
+    }
+    if (!(await probePhoneLanReady())) return; // retry next minute
+    const src = await readPhoneExportSource(cfg);
+    if (String(src?.phase || "").toLowerCase() === "running") return; // don't measure over an export
+
+    const seed = await loadWanSeedFolder();
+    let crawl;
+    try {
+      crawl = await crawlSeedFolderForBigVideos(seed);
+    } catch (err) {
+      await appendRestLog({ phase: "wan_startup", ok: false, seedFolder: seed, error: String(err.message || err) });
+      return; // pCloud session may not be ready yet: retry
+    }
+    const picks = shuffleInPlace(crawl.videos.slice());
+    if (!picks.length) {
+      await appendRestLog({
+        phase: "wan_startup",
+        ok: false,
+        seedFolder: seed,
+        message: `no video of 375 MB or more in ${crawl.listings} folder(s) under ${seed}`,
+      });
+      await finishStartupWanProbe(state);
+      return;
+    }
+
+    let chosen = null;
+    for (const v of picks.slice(0, 4)) {
+      const link = await pcloudGetFileLink(v.fileId, crawl.host);
+      if (!link.url) continue;
+      const total = await directLinkTotalBytes(link.url);
+      if (total == null || total < WAN_MIN_BYTES || Math.abs(total - v.size) > 1) {
+        await appendRestLog({
+          phase: "wan_startup",
+          ok: false,
+          message: `size check failed for ${v.name}: listing ${v.size}, content server ${total}`,
+        });
+        continue;
+      }
+      chosen = { ...v, url: link.url, total };
+      break;
+    }
+    if (!chosen) {
+      await appendRestLog({ phase: "wan_startup", ok: false, seedFolder: seed, message: "no file passed getfilelink + size check" });
+      return;
+    }
+
+    await appendRestLog({
+      phase: "wan_startup",
+      ok: true,
+      seedFolder: seed,
+      message: `WAN speed test by direct link: ${chosen.path} (${Math.round(chosen.total / 1048576)} MB, ${crawl.videos.length} candidate(s) in ${crawl.listings} folder(s))`,
+    });
+    const endpoint = `${lanBaseUrl(cfg)}/wan_throughput.json`;
+    const started = Date.now();
+    try {
+      const res = await fetchPhoneLan(endpoint, {
+        method: "POST",
+        headers: {
+          Authorization: basicAuthHeader(cfg.webdavUser, cfg.webdavPassword),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          url: chosen.url,
+          displayName: chosen.name,
+          contentLength: chosen.total,
+          label: `direct link: ${seed}`,
+        }),
+      });
+      const raw = await res.text();
+      let j = null;
+      try {
+        j = raw ? JSON.parse(raw) : null;
+      } catch {
+        j = null;
+      }
+      if (j?.running) return; // another test is under way on the phone: try again next minute
+      await appendRestLog({
+        phase: "wan_startup",
+        ok: j?.ok === true,
+        httpStatus: res.status,
+        ms: Date.now() - started,
+        measuredMbps: j?.measuredMbps ?? null,
+        transferredBytes: j?.transferredBytes ?? null,
+        displayName: chosen.name,
+        error: j?.ok === true ? null : j?.error || raw.slice(0, 300),
+        message:
+          j?.ok === true
+            ? `WAN ${Number(j.measuredMbps).toFixed(1)} Mbps (direct link, no WebDAV)`
+            : "WAN speed test by direct link failed",
+      });
+      await finishStartupWanProbe(state);
+    } catch (err) {
+      await appendRestLog({
+        phase: "wan_startup",
+        ok: false,
+        endpoint,
+        error: formatLanFetchError(err),
+      });
+    }
+  } finally {
+    wanStartupBusy = false;
+  }
+}
+
 const ACK_IN_PROGRESS = new Set(["queued", "resolving"]);
 
 async function waitForExportAck({
@@ -4059,6 +4349,9 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm?.name === DIRECT_LINK_PUMP_ALARM) {
     void pumpDirectLinkQueue();
   }
+  if (alarm?.name === WAN_STARTUP_ALARM) {
+    void runStartupWanProbe();
+  }
 });
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -4080,6 +4373,7 @@ chrome.runtime.onStartup.addListener(() => {
   void cancelAllInFlightPcloudDownloads("onStartup");
   void schedulePendingLanFlush();
   void flushPendingLanExports();
+  void scheduleStartupWanProbe();
 });
 
 async function logServiceWorkerBoot(reason) {
@@ -4110,4 +4404,5 @@ void logServiceWorkerBoot("service_worker_eval");
 void cancelAllInFlightPcloudDownloads("service_worker_eval");
 void schedulePendingLanFlush();
 void flushPendingLanExports();
+void scheduleStartupWanProbe();
 // Startup LAN tab: _run_chromium CLI only.
