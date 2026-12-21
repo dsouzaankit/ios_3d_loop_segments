@@ -365,6 +365,7 @@ Reports MB transferred and Mbps (default caps at **64 MB**), then recommends a *
 | `skipWinFspCheck` | `true` if Koofr mount already proves WinFsp works |
 | `webdavUser` / `webdavPassword` | Phone LAN WebDAV (defaults match app) |
 | `ipaInstallWifiProfile` | **Empty** = each saved Windows Wi‑Fi profile in turn, those in range first (Windows' in-range list is often stale), until one gives an address off the `phoneLanHost` /24. `deploy.ps1`'s USB install moves the PC there when the phone's network after the phone LAN bounce is not already the PC's (SideStore needs www over Wi‑Fi) |
+| `wanSeedFolder` | `"/p_cld_media"` (default): on the iPhone hotspot, the companion extension looks for a 375 MB+ video in this pCloud folder (up to 12 folders below it, through the pCloud API) for its startup WAN speed test by direct link ([pcloud_web_companion README](pcloud_web_companion/README.md)) |
 | `iCloudDownloads` | **Empty** = `%USERPROFILE%\iCloudDrive\Downloads` — target for repo-root **`copy-to-icloud.ps1`** (also used by **`deploy.ps1`**) |
 | `zsignExe` | **Empty** = auto: `..\env_setup\zsign\zsign.exe` next to the repo, else `zsign` on `PATH` (PC-signed USB install; `setup\Set-LoopSegmentsSigning.ps1` downloads it when none is found). Set it only when zsign lives elsewhere on this PC |
 | `dlnaFolder` | Optional legacy note / junction target (Explorer); Quest uses `rclone serve dlna` instead |

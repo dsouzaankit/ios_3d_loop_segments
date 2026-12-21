@@ -2124,23 +2124,13 @@ async function rememberDirectLinkSent(saveName) {
 
 /** The phone's status.json shows this file as the export now running (or starting). */
 async function phoneIsExportingName(cfg, saveName) {
-  try {
-    const res = await fetchPhoneLan(`${lanBaseUrl(cfg)}/status.json`, {
-      method: "GET",
-      headers: { Authorization: basicAuthHeader(cfg.webdavUser, cfg.webdavPassword) },
-    });
-    if (!res.ok) return false;
-    const s = JSON.parse(await res.text());
-    const src = s && s.exportSource;
-    if (!src) return false;
-    const phase = String(src.phase || "").toLowerCase();
-    return (
-      directLinkNameKey(src.displayName) === directLinkNameKey(saveName) &&
-      (phase === "running" || phase === "resolving" || phase === "starting")
-    );
-  } catch {
-    return false;
-  }
+  const src = await readPhoneExportSource(cfg);
+  if (!src) return false;
+  const phase = String(src.phase || "").toLowerCase();
+  return (
+    directLinkNameKey(src.displayName) === directLinkNameKey(saveName) &&
+    (phase === "running" || phase === "resolving" || phase === "starting")
+  );
 }
 
 /**
@@ -4091,8 +4081,8 @@ async function handleCdnFileNavigation(tabId, url) {
     }
     return;
   }
-  // Leave the tab open (Open Original / inline play). Still queue Loop Segments
-  // unless this exact signed URL was already posted this Chromium session.
+  // A Download that pCloud showed in a tab (or inline play): leave the tab open and still queue
+  // Loop Segments, unless this exact signed URL was already posted this Chromium session.
   if (await hasPostedExactHref(url)) {
     await appendRestLog({
       phase: "cdn_tab",

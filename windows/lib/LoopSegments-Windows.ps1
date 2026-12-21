@@ -72,6 +72,9 @@ function Get-DefaultLoopSegmentsWindowsSettings {
         # deploy.ps1 USB install: Windows Wi-Fi profile to move the PC to while SideStore installs (off the
         # phoneLanHost subnet, with www). Empty = first saved profile in range that is off that subnet.
         ipaInstallWifiProfile   = ''
+        # Companion extension, iPhone hotspot only: pCloud folder it crawls (pCloud API) for a 375 MB+ video
+        # for its startup WAN speed test by direct link. Copied into lan_config.json at start.
+        wanSeedFolder           = '/p_cld_media'
                 questSendLanLogin       = $true
         # Companion startup: keep Quest Browser's insecure-origin chrome://flags entry on the phone LAN origin(s).
         questEnsureInsecureOriginFlag = $true
