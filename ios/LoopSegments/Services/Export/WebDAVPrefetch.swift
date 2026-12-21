@@ -151,6 +151,37 @@ enum WebDAVPrefetch {
         throw WebDAVResourceLoaderError.missingContentLength
     }
 
+    /// External HTTP(S) source (pCloud direct link): does a 1-byte Range GET come back as 206?
+    /// Sparse `_working.mp4` + 60 s segments need byte ranges; a server that answers 200 would
+    /// send the whole file for every range. Streams the response so a 200 is cancelled after headers.
+    static func serverHonorsByteRanges(
+        remoteURL: URL,
+        authorization: String,
+        log: ((String) -> Void)? = nil
+    ) async -> Bool {
+        var request = rangeRequest(
+            remoteURL: remoteURL,
+            authorization: authorization,
+            offset: 0,
+            endInclusive: 0
+        )
+        request.timeoutInterval = 30
+        do {
+            let (bytes, response) = try await URLSession.shared.bytes(for: request)
+            bytes.task.cancel()
+            guard let http = response as? HTTPURLResponse else {
+                log?("Range check: no HTTP response")
+                return false
+            }
+            if http.statusCode == 206 { return true }
+            log?("Range check: HTTP \(http.statusCode) for bytes=0-0 (no byte ranges)")
+            return false
+        } catch {
+            log?("Range check failed — \(error.localizedDescription)")
+            return false
+        }
+    }
+
     private static func rangeRequest(
         remoteURL: URL,
         authorization: String,

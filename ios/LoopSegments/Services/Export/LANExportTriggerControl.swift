@@ -730,7 +730,7 @@ enum LANExportTriggerControl {
             writeAck(
                 command: trigger.command.rawValue,
                 status: "accepted",
-                message: "Starting export \(saveName) from URL (vanilla → segments)",
+                message: "Starting export \(saveName) from URL (60 s segments if the link allows byte ranges, else vanilla → segments)",
                 triggerId: trigger.id
             )
             await prepareForFreshStart()

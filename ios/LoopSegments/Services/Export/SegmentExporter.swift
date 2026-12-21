@@ -87,24 +87,58 @@ final class SegmentExporter {
         let containerFormat = MediaContainerFormat.from(filename: item.name)
         let vanillaOnlyContainer = containerFormat.usesVanillaOnlyOnDevice
         let isExternalHTTP = item.isExternalHTTPMedia(credentials: credentials)
+        // Direct links (pCloud CDN on the iPhone hotspot) take the same sparse → 60 s segment path as
+        // WebDAV when the server honours byte ranges; otherwise (or if the probe fails) vanilla download.
+        var externalVanillaOnly = false
+        if isExternalHTTP, !vanillaOnlyContainer {
+            let honorsRanges = await WebDAVPrefetch.serverHonorsByteRanges(
+                remoteURL: inputURL,
+                authorization: authorizationProvider(),
+                log: logHandler
+            )
+            externalVanillaOnly = !honorsRanges
+            logHandler(
+                honorsRanges
+                    ? "External HTTP(S) supports byte ranges — trying sparse 60 s segments (vanilla download if the probe fails)"
+                    : "External HTTP(S) without byte ranges — vanilla download only"
+            )
+        }
+        let prefetchHeadOnly = vanillaOnlyContainer || (isExternalHTTP && externalVanillaOnly)
         logHandler(
-            isExternalHTTP
+            prefetchHeadOnly && isExternalHTTP
                 ? "Prefetching external HTTP(S) (file size)…"
                 : vanillaOnlyContainer
-                ? "Prefetching from pCloud (file size only — \(containerFormat.displayName) is vanilla-only on device)…"
+                ? "Prefetching (file size only — \(containerFormat.displayName) is vanilla-only on device)…"
                 : containerFormat.needsMP4IndexAtEOF
-                    ? "Prefetching from pCloud (size + MP4 index)…"
-                    : "Prefetching from pCloud (size + \(containerFormat.displayName) header)…"
+                    ? "Prefetching (size + MP4 index)…"
+                    : "Prefetching (size + \(containerFormat.displayName) header)…"
         )
-        try await WebDAVPrefetch.warmUp(
-            remoteURL: inputURL,
-            authorization: authorizationProvider(),
-            cache: rangeCache,
-            container: containerFormat,
-            catalogContentLength: catalogContentLength,
-            headOnly: vanillaOnlyContainer || isExternalHTTP,
-            log: logHandler
-        )
+        do {
+            try await WebDAVPrefetch.warmUp(
+                remoteURL: inputURL,
+                authorization: authorizationProvider(),
+                cache: rangeCache,
+                container: containerFormat,
+                catalogContentLength: catalogContentLength,
+                headOnly: prefetchHeadOnly,
+                log: logHandler
+            )
+        } catch where isExternalHTTP && !prefetchHeadOnly && !(error is CancellationError) {
+            try checkCancelled()
+            logHandler("External HTTP(S) header/index prefetch failed — \(error.localizedDescription); vanilla download")
+            externalVanillaOnly = true
+            if rangeCache.contentLengthValue() == nil {
+                try await WebDAVPrefetch.warmUp(
+                    remoteURL: inputURL,
+                    authorization: authorizationProvider(),
+                    cache: rangeCache,
+                    container: containerFormat,
+                    catalogContentLength: catalogContentLength,
+                    headOnly: true,
+                    log: logHandler
+                )
+            }
+        }
 
         let cancelCheck: () -> Bool = { [weak self] in
             guard let self else { return true }
@@ -122,10 +156,9 @@ final class SegmentExporter {
             log: logHandler
         )
 
-        if isExternalHTTP {
+        if isExternalHTTP, externalVanillaOnly || vanillaOnlyContainer {
             logHandler(
-                "External HTTP(S) — same export pipeline as browse Export " +
-                    "(vanilla download → segments; no sparse probe / pCloud HLS)"
+                "External HTTP(S) — vanilla download → segments (no sparse probe / pCloud HLS)"
             )
             return try await attemptRecoveryExport(
                 probeError: SegmentExporterError.containerProbeFailed(containerFormat),
@@ -230,12 +263,13 @@ final class SegmentExporter {
                     rangeCache: rangeCache,
                     isCancelled: cancelCheck,
                     logHandler: logHandler,
-                    onMediaProgress: onMediaProgress
+                    onMediaProgress: onMediaProgress,
+                    allowPCloudHLSFallback: !isExternalHTTP
                 )
             }
         } else {
             logHandler(
-                "Probing \(containerFormat.displayName) via pCloud before sparse temp — " +
+                "Probing \(containerFormat.displayName) \(isExternalHTTP ? "via the direct link" : "via pCloud") before sparse temp — " +
                     "skips _working.mp4 shell when vanilla/HLS recovery will run"
             )
             do {
@@ -261,7 +295,8 @@ final class SegmentExporter {
                     rangeCache: rangeCache,
                     isCancelled: cancelCheck,
                     logHandler: logHandler,
-                    onMediaProgress: onMediaProgress
+                    onMediaProgress: onMediaProgress,
+                    allowPCloudHLSFallback: !isExternalHTTP
                 )
             }
             downloader = try WebDAVTempFileDownload(
