@@ -277,14 +277,16 @@ enum WanSpeedProbe {
         var lastError: Error = ProbeError.noVideos
         for item in pick.candidates {
             if Task.isCancelled { throw ProbeError.cancelled }
+            let label = pick.labels[item.href] ?? pick.folderPath
             do {
-                let result = try await download(item, folderPath: pick.folderPath, credentials: credentials)
+                let result = try await download(item, folderPath: label, credentials: credentials)
                 WanProbeRecentFiles.remember(item, account: credentials.email)
                 return result
             } catch let WebDAVResourceLoaderError.httpStatus(code, _) where pick.fromPool && (code == 404 || code == 410) {
-                // A remembered file was moved or deleted since: drop it and try the next one.
-                ExportRuntimeLog.mirror("WAN probe: recent file gone (HTTP \(code)), dropping \(item.name)")
+                // A remembered or cached file was moved or deleted since: drop it and try the next one.
+                ExportRuntimeLog.mirror("WAN probe: \(label) file gone (HTTP \(code)), dropping \(item.name)")
                 WanProbeRecentFiles.forget(item, account: credentials.email)
+                SearchLocationCache.removeStaleFile(name: item.name, href: item.href)
                 lastError = WebDAVResourceLoaderError.httpStatus(code)
             }
         }
@@ -360,18 +362,35 @@ enum WanSpeedProbe {
         )
     }
 
-    /// Files to try in order, and where they came from.
+    /// Files to try in order, and where they came from (`labels[href]`, else `folderPath`).
     private struct Pick: Sendable {
         var candidates: [WebDAVItem]
         var folderPath: String
         var fromPool: Bool
+        var labels: [String: String] = [:]
     }
 
     /// Label on the page / in `folderPath` when the file came from `WanProbeRecentFiles`.
     static let recentPoolLabel = "recent downloads"
+    /// Label when the file came from the in-app search cache (`SearchLocationCache`).
+    static let searchCacheLabel = "search cache"
     /// pCloud's WebDAV host can sit on a folder listing for a minute while single-file reads still work: after this
-    /// long without a listing, the probe downloads one of its recent successful files instead.
+    /// long without a listing, the probe downloads a known file instead.
     static let poolFallbackDelay: TimeInterval = 8
+
+    /// Known large files, no listing needed: recent successful downloads first (shuffled), then the search cache's
+    /// big videos (shuffled). The search cache comes from listings, not downloads, so it may hold files gone since.
+    private static func fallbackPick(credentials: WebDAVCredentials) -> Pick {
+        let recent = WanProbeRecentFiles.items(account: credentials.email).shuffled()
+        var seen = Set(recent.map(\.href))
+        let cached = SearchLocationCache.videos(atLeast: minCandidateBytes)
+            .shuffled()
+            .filter { seen.insert($0.href).inserted }
+        var labels: [String: String] = [:]
+        for item in recent { labels[item.href] = recentPoolLabel }
+        for item in cached { labels[item.href] = searchCacheLabel }
+        return Pick(candidates: recent + cached, folderPath: recentPoolLabel, fromPool: true, labels: labels)
+    }
 
     private enum PickEvent: Sendable {
         case listed(Result<Pick, Error>)
@@ -379,10 +398,10 @@ enum WanSpeedProbe {
     }
 
     /// Lists the folder (or bookmarks) as before. When the listing fails, or has not answered after
-    /// `poolFallbackDelay`, and a recent successful file is remembered, uses those instead.
+    /// `poolFallbackDelay`, and a known large file exists (`fallbackPick`), uses those instead.
     private static func pickVideo(folderPath: String?, credentials: WebDAVCredentials) async throws -> Pick {
-        let pool = WanProbeRecentFiles.items(account: credentials.email)
-        if pool.isEmpty {
+        let fallback = fallbackPick(credentials: credentials)
+        if fallback.candidates.isEmpty {
             return try await pickFromListing(folderPath: folderPath, credentials: credentials)
         }
 
@@ -419,9 +438,13 @@ enum WanSpeedProbe {
         case nil:
             reason = "no listing after \(Int(poolFallbackDelay)) s"
         }
-        ExportRuntimeLog.mirror("WAN probe: \(reason), using \(pool.count) recent download(s)")
-        setStep("using a recent download (\(reason))")
-        return Pick(candidates: pool.shuffled(), folderPath: recentPoolLabel, fromPool: true)
+        let recentCount = fallback.labels.values.filter { $0 == recentPoolLabel }.count
+        let cachedCount = fallback.candidates.count - recentCount
+        ExportRuntimeLog.mirror(
+            "WAN probe: \(reason), using \(recentCount) recent download(s) and \(cachedCount) search-cache video(s)"
+        )
+        setStep("using a known file (\(reason))")
+        return fallback
     }
 
     private static func pickFromListing(folderPath: String?, credentials: WebDAVCredentials) async throws -> Pick {

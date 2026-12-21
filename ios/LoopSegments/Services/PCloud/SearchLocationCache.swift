@@ -108,6 +108,13 @@ enum SearchLocationCache {
         return WebDAVRenameReconcile.matchResumeEntry(entry, in: videos)
     }
 
+    /// Cached videos of at least `minBytes` (no network). The WAN speed test's last fallback when listings stall.
+    static func videos(atLeast minBytes: Int64) -> [WebDAVItem] {
+        loadStore().files
+            .map { $0.webDAVItem() }
+            .filter { $0.isVideo && ($0.contentLength ?? 0) >= minBytes }
+    }
+
     /// Drop a moved/renamed file so exact-name cache cannot keep returning the old href.
     static func removeStaleFile(name: String, href: String?) {
         let needle = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

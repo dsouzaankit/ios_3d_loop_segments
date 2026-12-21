@@ -14,6 +14,8 @@
 
 Build **1.0.6+** uses **AVFoundation** stream copy to `op_00.mp4` / `op_01.mp4` (no embedded ffmpeg). Required on **iOS 26.x** (ffmpeg-kit crashes at launch).
 
+**Build 493 (1.3.1):** WAN speed test falls back to the in-app search cache (`pcld_ios_media/logs/search_cache.json`) too. When the folder listing fails or has no answer after **8 s**, it tries the recent-downloads pool first, then the search cache's videos of at least **375 MB**, each list shuffled. The search cache comes from folder listings, not downloads, so a file can be gone: one that answers HTTP 404 / 410 is dropped from both lists and the next one is tried. The page shows the folder as *recent downloads* or *search cache*; the runtime log says `WAN probe: no listing after 8 s, using N recent download(s) and M search-cache video(s)`.
+
 **Build 492 (1.3.1):** Quest /xr: the gun shape also switches the headset's Wi-Fi off. New inverted gun (hand rolled over, index side down, any thumb) held 2 s leaves VR / AR and closes our tabs; proximity sensor and Wi-Fi unchanged. Volume poses: the other fingers wrapped, thumb folded over them.
 
 **Build 491 (1.3.1):** Quest /xr: volume poses (two fingers down, Spider-Man up) now need the other fingers wrapped tight and the thumb folded, so relaxed hands no longer show the cyan volume ring. The inverted gun (thumb down) leaves VR / AR and closes our pages only.
