@@ -71,8 +71,9 @@ enum WebDAVMediaSession {
         return URLSession(configuration: config, delegate: sessionDelegate, delegateQueue: nil)
     }()
 
-    /// Own connection pool (ephemeral: no shared keep-alive connections with export), fast-fail.
-    private static func makeProbeSession() -> URLSession {
+    /// Own connection pool (ephemeral: no shared keep-alive connections with export), fast-fail. Used by the
+    /// WAN probe, folder listings and file checks.
+    private static func makeFastFailSession() -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = listingTimeout // Range requests pin `probeRequestTimeout` themselves.
         config.timeoutIntervalForResource = 60
@@ -92,7 +93,7 @@ enum WebDAVMediaSession {
         probeLock.lock()
         defer { probeLock.unlock() }
         if let probeSession { return probeSession }
-        let session = makeProbeSession()
+        let session = makeFastFailSession()
         probeSession = session
         return session
     }
@@ -238,7 +239,7 @@ enum WebDAVMediaSession {
             maxAttempts: listingMaxAttempts,
             stagger: listingStagger
         ) { attempt -> (Data, URLResponse, URLSession) in
-            let session = makeProbeSession()
+            let session = makeFastFailSession()
             do {
                 let (data, response) = try await listingTry(
                     attempt, request: request, session: session, startedAt: startedAt, log: .wanProbe
@@ -261,7 +262,7 @@ enum WebDAVMediaSession {
             maxAttempts: listingMaxAttempts,
             stagger: listingStagger
         ) { attempt -> (Data, URLResponse) in
-            let session = attempt == 1 ? listing : makeProbeSession()
+            let session = attempt == 1 ? listing : makeFastFailSession()
             defer { if attempt > 1 { session.finishTasksAndInvalidate() } }
             return try await listingTry(
                 attempt, request: request, session: session, startedAt: startedAt, log: .folder
@@ -276,7 +277,7 @@ enum WebDAVMediaSession {
             maxAttempts: listingMaxAttempts,
             stagger: fileCheckStagger
         ) { attempt -> URLResponse in
-            let session = attempt == 1 ? listing : makeProbeSession()
+            let session = attempt == 1 ? listing : makeFastFailSession()
             defer { if attempt > 1 { session.finishTasksAndInvalidate() } }
             var timed = request
             timed.timeoutInterval = max(2, fileCheckTimeout - Date().timeIntervalSince(startedAt))
@@ -286,7 +287,7 @@ enum WebDAVMediaSession {
 
     /// Fails when pCloud is down: the export session's `waitsForConnectivity` can hold one request for its whole
     /// resource timeout (1 h), leaving the app on "Starting…".
-    private static let listing = makeProbeSession()
+    private static let listing = makeFastFailSession()
 
     private static func session(for profile: Profile) -> URLSession {
         switch profile {
