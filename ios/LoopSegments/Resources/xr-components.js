@@ -2141,15 +2141,18 @@
       return dir;
     },
     // "gun" = gun shape: index and middle finger out and level, thumb up, ring and little finger curled.
-    // "inverted" = the same with the thumb pointing down (hand rolled over); "" = neither.
+    // "inverted" = the same with the hand rolled over (index side down, thumb pointing down); "" = neither.
     // The two-finger volume-down pose overlaps it, so tick checks the gun first and it wins; a
-    // thumbs up / down needs the index curled, so it never overlaps. Out = window.__xrHandPointRatio (1.45 hand sizes from
-    // the wrist), level = at most window.__xrHandGunTilt (0.9) along +/-y, thumb up = as in handPose
+    // thumbs up / down needs the index curled, so it never overlaps. Out = window.__xrHandPointRatio
+    // (1.45 hand sizes from the wrist), level = at most window.__xrHandGunTilt (0.9) along +/-y,
+    // thumb up = as in handPose
     // (window.__xrHandThumbRatio), curled = window.__xrHandGunCurlRatio (1.35; looser than the other
     // poses). Measured on a Quest 3 (2026-12-20): index 1.8-1.9, middle 1.9-2.0, ring and little
     // 0.65-1.0, thumb height 0.4-0.6, tilt 0.3-0.81 (0.7 was too tight: holds restarted).
-    // Inverted: the thumb limits mirrored (direction below -0.5, height at most -__xrHandThumbRatio);
-    // not measured yet (2026-12-21). hand-power logs the kind, the four fingers and the thumb height.
+    // Inverted: the hand rolled over, index side down (see roll below), any thumb; not measured yet
+    // (2026-12-21). hand-power logs the kind,
+    // the four fingers, the thumb height and direction and the roll; hand-volume logs the last gun
+    // check's thumb and roll (gun), to tune the inverted gun against volume down.
     gunPose: function (frame, refSpace, hand) {
       var pos = handJointReader(frame, refSpace, hand);
       var wrist = pos("wrist");
@@ -2167,7 +2170,18 @@
       var dirY = (thumb.y - thumbBase.y) / thumbLen;
       var height = (thumb.y - indexBase.y) / size;
       var thumbLimit = Number(window.__xrHandThumbRatio) > 0 ? Number(window.__xrHandThumbRatio) : 0.3;
-      var kind = dirY > 0.5 && height >= thumbLimit ? "gun" : dirY < -0.5 && height <= -thumbLimit ? "inverted" : "";
+      // Roll = (little-finger knuckle y - index knuckle y) / hand size: + when the hand is rolled over
+      // (index side down), about 0.6 when fully rolled over. The inverted gun is told by the roll alone
+      // (window.__xrHandInvertedRoll, 0.4), whatever the thumb does (not pinching): it used to need the
+      // thumb pointing well down (the gun's limits mirrored), and a left-hand inverted gun kept its thumb
+      // near the curled fingers, missed that and fell through to volume down (2026-12-21). That thumb
+      // test also matched a palm-down volume down with the thumb tucked under. A volume-down hand
+      // (palm down, up or sideways) keeps the two knuckles about level or the index side up.
+      var pinkyBase = pos("pinky-finger-phalanx-proximal");
+      var roll = pinkyBase ? (pinkyBase.y - indexBase.y) / size : 0;
+      var rollLimit = Number(window.__xrHandInvertedRoll) > 0 ? Number(window.__xrHandInvertedRoll) : 0.4;
+      this._gunProbe = { dirY: Math.round(dirY * 100) / 100, thumb: Math.round(height * 100) / 100, roll: Math.round(roll * 100) / 100 };
+      var kind = roll >= rollLimit ? "inverted" : dirY > 0.5 && height >= thumbLimit ? "gun" : "";
       if (!kind) return "";
       var reach = Number(window.__xrHandPointRatio) > 0 ? Number(window.__xrHandPointRatio) : 1.45;
       var curl = Number(window.__xrHandGunCurlRatio) > 0 ? Number(window.__xrHandGunCurlRatio) : 1.35;
@@ -2188,7 +2202,7 @@
         var len = jointDist(tip, base);
         if (!(len > 0.02) || Math.abs(tip.y - base.y) / len > tilt) return "";
       }
-      this._lastGun = { kind: kind, fingers: dists, thumb: Math.round(height * 100) / 100 };
+      this._lastGun = { kind: kind, fingers: dists, thumb: Math.round(height * 100) / 100, dirY: Math.round(dirY * 100) / 100, roll: Math.round(roll * 100) / 100 };
       return kind;
     },
     // Current volume 0-1 (0 when muted), from the page's slider, else the <video>.
@@ -2223,7 +2237,7 @@
         }
       }
       var after = this.readVolume();
-      try { xrLog("hand-volume", { dir: delta > 0 ? "up" : "down", from: before, to: after, fingers: this._lastFingers }); } catch (eL) {}
+      try { xrLog("hand-volume", { dir: delta > 0 ? "up" : "down", from: before, to: after, fingers: this._lastFingers, gun: this._gunProbes }); } catch (eL) {}
       return after;
     },
     showVolume: function (v) {
@@ -2389,11 +2403,11 @@
         try { if (session) session.end(); } catch (eEnd2) {}
       }
     },
-    // Asks the PC to close our pages and turn the proximity sensor on. false = no watcher is reading this page, nothing asked.
+    // Asks the PC to close our pages and, for kind "gun", turn the proximity sensor on and Wi-Fi off;
+    // "inverted" closes the pages only. The kind is left in window.__xrPowerKind for the watcher.
+    // false = no watcher is reading this page, nothing asked.
     // Date.now(), not performance.now(): the watcher drops a request older than 10 s by it, so one
     // left while adb was away cannot close the pages later.
-    // kind: "gun" (sensor on + Wi-Fi off) or "inverted" (tabs closed only: sensor and Wi-Fi unchanged), left in
-    // window.__xrPowerKind for the watcher.
     requestPower: function (kind) {
       var seen = Number(window.__xrPowerSeen) || 0;
       var heard = seen > 0 && Date.now() - seen < 20000;
@@ -2401,7 +2415,8 @@
         window.__xrPowerKind = kind === "inverted" ? "inverted" : "gun";
         window.__xrPowerRequest = Date.now();
       }
-      try { xrLog("hand-power", { kind: kind, sent: heard, fingers: this._lastGun && this._lastGun.fingers, thumb: this._lastGun && this._lastGun.thumb }); } catch (eL) {}
+      var g = this._lastGun || {};
+      try { xrLog("hand-power", { kind: kind, sent: heard, fingers: g.fingers, thumb: g.thumb, dirY: g.dirY, roll: g.roll }); } catch (eL) {}
       return heard;
     },
     tick: function () {
@@ -2435,11 +2450,14 @@
         thumbs[src.handedness] = pose === "up";
         if (!pose) {
           // Gun first: it is two fingers out too, so it must not count as volume down.
-          var isGun = "";
-          try { isGun = this.gunPose(frame, refSpace, src.hand); } catch (eT) {}
-          if (isGun) {
+          var gunKind = "";
+          this._gunProbe = null;
+          try { gunKind = this.gunPose(frame, refSpace, src.hand); } catch (eT) {}
+          if (!this._gunProbes) this._gunProbes = {};
+          this._gunProbes[src.handedness] = this._gunProbe;
+          if (gunKind) {
             // A gun on one hand and an inverted gun on the other = neither.
-            gun = gun && gun !== isGun ? "both" : isGun;
+            gun = gun && gun !== gunKind ? "both" : gunKind;
           } else {
             var pt = 0;
             try { pt = this.volumePose(frame, refSpace, src.hand); } catch (eP) {}
