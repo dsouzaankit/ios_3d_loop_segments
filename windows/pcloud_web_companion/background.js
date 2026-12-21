@@ -2207,8 +2207,10 @@ async function tryTetheredDirectLinkExport({ url, saveName }) {
 // export of the previous one ends. A user Pause on the phone holds the list.
 const DIRECT_LINK_QUEUE_KEY = "directLinkQueue";
 const DIRECT_LINK_PUMP_ALARM = "direct-link-queue-pump";
-const DIRECT_LINK_QUEUE_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 const DIRECT_LINK_START_GRACE_MS = 3 * 60 * 1000;
+// Same cap as the phone's own FIFO (PendingExportQueue.maxItems): a new selection goes in front,
+// and what falls past the end (oldest waiting files) is dropped.
+const DIRECT_LINK_QUEUE_MAX_ITEMS = 50;
 let directLinkPumpBusy = false;
 // Popup edits (Remove / Clear). The pump keeps its own copy of the list across network calls, so the
 // edits live here and every save applies them; the pump's last step (or the popup's own call when the
@@ -2301,6 +2303,8 @@ async function enqueueDirectLinkItems(items) {
   const names = new Set(fresh.map((i) => directLinkNameKey(i.displayName)));
   for (const name of names) directLinkRemovedKeys.delete(name); // picked again: no longer removed
   q.items = [...fresh, ...q.items.filter((i) => !names.has(directLinkNameKey(i.displayName)))];
+  const overflow = q.items.slice(DIRECT_LINK_QUEUE_MAX_ITEMS);
+  q.items = q.items.slice(0, DIRECT_LINK_QUEUE_MAX_ITEMS);
   q.current = null; // the new selection's first item replaces whatever runs now
   q.startNow = true;
   await saveDirectLinkQueue(q);
@@ -2315,25 +2319,24 @@ async function enqueueDirectLinkItems(items) {
     message: `iPhone hotspot: ${fresh.length} selected file(s) on the companion's direct-link list (${q.items.length} in all)`,
     items: fresh.map((i) => i.displayName),
   });
+  if (overflow.length) {
+    await appendRestLog({
+      phase: "direct_link_queue",
+      ok: false,
+      message: `list is capped at ${DIRECT_LINK_QUEUE_MAX_ITEMS}: dropped ${overflow.length} file(s) from the end`,
+      items: overflow.map((i) => i.displayName),
+    });
+  }
   await pumpDirectLinkQueue();
 }
 
 /** Send the next listed file when the phone is free (or at once for a new selection). */
 async function pumpDirectLinkQueue() {
-  if (directLinkPumpBusy) return;
+  if (directLinkPumpBusy) return "the list is already being checked";
   directLinkPumpBusy = true;
   try {
     const q = await loadDirectLinkQueue();
     const now = Date.now();
-    const before = q.items.length;
-    q.items = q.items.filter((i) => now - (i.addedAt || 0) < DIRECT_LINK_QUEUE_MAX_AGE_MS);
-    if (q.items.length !== before) {
-      await appendRestLog({
-        phase: "direct_link_queue",
-        ok: false,
-        message: `dropped ${before - q.items.length} item(s) older than 6 h`,
-      });
-    }
     if (!q.items.length && !q.current) {
       await saveDirectLinkQueue({ items: [], current: null });
       try {
@@ -2341,22 +2344,22 @@ async function pumpDirectLinkQueue() {
       } catch {
         // ignore
       }
-      return;
+      return "the list is empty";
     }
 
     let cfg;
     try {
       cfg = await loadLanConfig();
     } catch {
-      return;
+      return "no LAN config (lan_config.json)";
     }
     if (!isIosHotspotHost(cfg.phoneLanHost)) {
       await saveDirectLinkQueue(q);
-      return; // hold until the PC is back on the hotspot
+      return "waiting: this PC is not on the iPhone hotspot"; // hold until it is
     }
     if (!(await probePhoneLanReady())) {
       await saveDirectLinkQueue(q);
-      return;
+      return "waiting: the phone does not answer on the LAN";
     }
 
     const src = await readPhoneExportSource(cfg);
@@ -2368,25 +2371,25 @@ async function pumpDirectLinkQueue() {
       if (ours && phase === "running") {
         q.current.seenRunning = true;
         await saveDirectLinkQueue(q);
-        return;
+        return `waiting: the phone is exporting ${q.current.displayName}`;
       }
       if (ours && phase === "paused" && q.current.seenRunning) {
         await saveDirectLinkQueue(q); // user Pause holds the list, as the phone's own FIFO does
-        return;
+        return `waiting: ${q.current.displayName} is paused on the phone (resume or stop it there)`;
       }
       if (!q.current.seenRunning && now - (q.current.sentAt || 0) < DIRECT_LINK_START_GRACE_MS) {
         await saveDirectLinkQueue(q); // still starting on the phone
-        return;
+        return `waiting: ${q.current.displayName} is still starting on the phone`;
       }
       q.current = null; // finished, failed or never started: next item
     }
     if (!q.startNow && !q.current && phase === "running") {
       await saveDirectLinkQueue(q); // something else is exporting; wait for it
-      return;
+      return `waiting: the phone is exporting ${src?.displayName || "another file"}`;
     }
     if (!q.items.length) {
       await saveDirectLinkQueue(q);
-      return;
+      return "no files waiting";
     }
 
     const item = q.items.shift();
@@ -2413,7 +2416,9 @@ async function pumpDirectLinkQueue() {
           // logged by postLanExportNow
         }
       }
-      return;
+      return q.current
+        ? `no direct link: sent ${item.displayName} as a WebDAV folder export`
+        : `no direct link for ${item.displayName}: ${link.error}`;
     }
 
     q.current = { displayName: item.displayName, sentAt: Date.now(), seenRunning: false };
@@ -2440,6 +2445,9 @@ async function pumpDirectLinkQueue() {
         ? `sent by direct link; ${q.items.length} left on the companion's list`
         : `not started; ${q.items.length} left`,
     });
+    return q.current
+      ? `sent ${item.displayName}; ${q.items.length} left`
+      : `${item.displayName} was not started; ${q.items.length} left`;
   } finally {
     try {
       await writeBackDirectLinkEdits();
@@ -2458,6 +2466,30 @@ async function writeBackDirectLinkEdits() {
     await saveDirectLinkQueue(await loadDirectLinkQueue());
     if (gen === directLinkEditGen) return;
   }
+}
+
+/**
+ * Popup Resume: the list does not restart by itself after a Chromium restart or an extension Reload
+ * (Chrome drops the alarm). Start the 30 s check again and run it once now. Nothing is re-added or
+ * re-sent: the file last sent counts as done unless the phone is still exporting (or has paused) it.
+ */
+async function resumeDirectLinkQueue() {
+  const q = await loadDirectLinkQueue();
+  if (!q.items.length) {
+    return { ok: false, message: "no files waiting" };
+  }
+  try {
+    await chrome.alarms.create(DIRECT_LINK_PUMP_ALARM, { periodInMinutes: 0.5 });
+  } catch {
+    // ignore
+  }
+  await appendRestLog({
+    phase: "direct_link_queue",
+    ok: true,
+    message: `popup: resume (${q.items.length} waiting)`,
+  });
+  const message = await pumpDirectLinkQueue();
+  return { ok: true, message: message || "checked" };
 }
 
 /** Popup: { remove: displayName } or { clear: true }. Only waiting files; the one on the phone keeps going. */
@@ -4285,6 +4317,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     void appendRestLog({ ok: true, ...(message.entry || {}) });
     sendResponse({ ok: true });
     return;
+  }
+  if (message?.type === "direct-link-queue-resume") {
+    void (async () => {
+      try {
+        sendResponse(await resumeDirectLinkQueue());
+      } catch (err) {
+        sendResponse({ ok: false, message: String(err) });
+      }
+    })();
+    return true;
   }
   if (message?.type === "direct-link-queue-edit") {
     void (async () => {

@@ -122,6 +122,7 @@ void load();
 // iPhone hotspot multi-select: background.js keeps the list in storage key directLinkQueue and sends
 // one file at a time. Remove / Clear only touch files not sent yet.
 const DLQ_KEY = "directLinkQueue";
+const DLQ_MAX = 50; // background.js DIRECT_LINK_QUEUE_MAX_ITEMS
 
 function dlqAge(ms) {
   const min = Math.max(0, Math.round((Date.now() - ms) / 60000));
@@ -153,7 +154,7 @@ function renderDlq(q) {
   const box = document.getElementById("dlq");
   box.hidden = !items.length && !current;
   document.getElementById("dlqHeading").textContent =
-    `Waiting on the companion (direct link) · ${items.length}`;
+    `Waiting on the companion (direct link) · ${items.length} / ${DLQ_MAX}`;
   const rows = document.getElementById("dlqRows");
   rows.replaceChildren();
   if (current) {
@@ -165,6 +166,7 @@ function renderDlq(q) {
     rows.appendChild(dlqRow(item.displayName, `added ${dlqAge(item.addedAt || Date.now())} ago`, true));
   }
   document.getElementById("dlqClear").hidden = !items.length;
+  document.getElementById("dlqResume").hidden = !items.length;
 }
 
 async function loadDlq() {
@@ -190,6 +192,21 @@ async function dlqEdit(edit, btn) {
   }
 }
 
+document.getElementById("dlqResume").addEventListener("click", async (ev) => {
+  const btn = ev.currentTarget;
+  const meta = document.getElementById("meta");
+  btn.disabled = true;
+  meta.textContent = "Resuming the direct-link list…";
+  try {
+    const result = await chrome.runtime.sendMessage({ type: "direct-link-queue-resume" });
+    meta.textContent = `Resume: ${result?.message || (result?.ok ? "checked" : "failed")}`;
+  } catch (err) {
+    meta.textContent = `Resume: ${err && err.message ? err.message : err}`;
+  } finally {
+    btn.disabled = false;
+    void loadDlq();
+  }
+});
 document.getElementById("dlqClear").addEventListener("click", (ev) => {
   void dlqEdit({ clear: true }, ev.currentTarget);
 });
