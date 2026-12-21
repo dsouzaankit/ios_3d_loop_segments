@@ -465,7 +465,8 @@ enum WanSpeedProbe {
     }
 }
 
-/// The last `capacity` files a WAN speed test downloaded successfully over WebDAV, newest first, per account.
+/// The last `capacity` large files (≥ `minCandidateBytes`) a WAN speed test or an export downloaded successfully over
+/// WebDAV, newest first, per account.
 /// Used when a folder listing stalls: pCloud's WebDAV answers single-file reads long after listings stop.
 enum WanProbeRecentFiles {
     static let capacity = 10

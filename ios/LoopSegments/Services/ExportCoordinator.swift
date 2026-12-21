@@ -162,6 +162,10 @@ final class ExportCoordinator {
             } onCancel: {
                 self.exporter.cancel()
             }
+            // WebDAV served this file: the WAN speed test can read it when a folder listing stalls.
+            if !resolvedItem.isExternalHTTPMedia(credentials: credentials) {
+                WanProbeRecentFiles.remember(resolvedItem, account: credentials.email)
+            }
             if result.reachedEnd {
                 WorkingSourceSparseCatalog.clearLANPlaybackStartHintAfterExportFinished(
                     fileURL: ExportPaths.workingSourceURL
