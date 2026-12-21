@@ -14,6 +14,8 @@
 
 Build **1.0.6+** uses **AVFoundation** stream copy to `op_00.mp4` / `op_01.mp4` (no embedded ffmpeg). Required on **iOS 26.x** (ffmpeg-kit crashes at launch).
 
+**Build 490 (1.3.1):** Quest /xr: volume up = Spider-Man pose (index and little finger out, middle and ring curled, thumb folded); volume down stays two fingers out (index, middle).
+
 **Build 489 (1.3.1):** A single PC companion click that hits a pCloud WebDAV outage (*pCloud WebDAV is not responding*) now joins the front of the **Queued exports** list and starts by itself once pCloud answers, tried again every **2 min** like a queued batch video (before, it was dropped and had to be clicked again; clicking the same file again while it waits does not queue it twice). Remove it from Queued exports to stop the retries. The LAN pages (`/` and `/browse`) show the phone's answer to the last export request above Queued exports, in red when it did not start (for example *Last export request … at 13:28: NOT started (pCloud WebDAV is not responding …)*); **Refresh status** updates it. `export_trigger.ack.json` now also carries `displayName`.
 
 **Build 488 (1.3.1):** Quest /xr: volume up = three fingers out (index, middle, ring), volume down = two fingers out (index, middle).
