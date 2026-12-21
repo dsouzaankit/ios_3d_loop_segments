@@ -1942,6 +1942,8 @@
     var dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
     return Math.sqrt(dx * dx + dy * dy + dz * dz);
   }
+  // Two decimals, for the measurements the gestures log.
+  function round2(v) { return Math.round(v * 100) / 100; }
 
   /*
    * Hand tracking in Enter VR / Enter AR (Quest hands, no controllers).
@@ -2069,7 +2071,7 @@
       var thumbBase = pos("thumb-phalanx-proximal");
       if (!midJoint || !indexKnuckle || !thumbBase) return "";
       var reach = jointDist(thumb, midJoint) / size;
-      this._lastReach = Math.round(reach * 100) / 100;
+      this._lastReach = round2(reach);
       var reachLimit = Number(window.__xrHandThumbReach) > 0 ? Number(window.__xrHandThumbReach) : 0.6;
       if (reach < reachLimit) return "";
       // Height = (thumb tip y - index knuckle y) / hand size, + above / - below; the thumb's
@@ -2078,7 +2080,7 @@
       // window.__xrHandThumbRatio tunes the height (0.3); hand-exit and hand-pinch-only log it
       // as thumb, and the reach as reach.
       var height = (thumb.y - indexKnuckle.y) / size;
-      this._lastThumb = Math.round(height * 100) / 100;
+      this._lastThumb = round2(height);
       var thumbLimit = Number(window.__xrHandThumbRatio) > 0 ? Number(window.__xrHandThumbRatio) : 0.3;
       var len = jointDist(thumb, thumbBase);
       if (!(len > 0.01)) return "";
@@ -2118,7 +2120,7 @@
         var tip = pos(fingers[i] + "-tip");
         if (!tip) return 0;
         var far = jointDist(tip, wrist) / size;
-        dists.push(Math.round(far * 100) / 100);
+        dists.push(round2(far));
         if (far >= (i === 3 ? pinkyReach : reach)) out.push(true);
         else if (far <= curl) out.push(false);
         else return 0; // half-bent: neither
@@ -2136,7 +2138,7 @@
       }
       var foldLimit = Number(window.__xrHandThumbReach) > 0 ? Number(window.__xrHandThumbReach) : 0.6;
       if (!(fold < foldLimit)) return 0;
-      dists.push(Math.round(fold * 100) / 100);
+      dists.push(round2(fold));
       this._lastFingers = dists;
       return dir;
     },
@@ -2150,9 +2152,9 @@
     // poses). Measured on a Quest 3 (2026-12-20): index 1.8-1.9, middle 1.9-2.0, ring and little
     // 0.65-1.0, thumb height 0.4-0.6, tilt 0.3-0.81 (0.7 was too tight: holds restarted).
     // Inverted: the hand rolled over, index side down (see roll below), any thumb; not measured yet
-    // (2026-12-21). hand-power logs the kind,
-    // the four fingers, the thumb height and direction and the roll; hand-volume logs the last gun
-    // check's thumb and roll (gun), to tune the inverted gun against volume down.
+    // (2026-12-21). hand-power logs the kind, the four fingers, the thumb height and direction and
+    // the roll; hand-volume logs the last gun check's thumb and roll (gun), to tune the inverted gun
+    // against volume down.
     gunPose: function (frame, refSpace, hand) {
       var pos = handJointReader(frame, refSpace, hand);
       var wrist = pos("wrist");
@@ -2180,7 +2182,8 @@
       var pinkyBase = pos("pinky-finger-phalanx-proximal");
       var roll = pinkyBase ? (pinkyBase.y - indexBase.y) / size : 0;
       var rollLimit = Number(window.__xrHandInvertedRoll) > 0 ? Number(window.__xrHandInvertedRoll) : 0.4;
-      this._gunProbe = { dirY: Math.round(dirY * 100) / 100, thumb: Math.round(height * 100) / 100, roll: Math.round(roll * 100) / 100 };
+      var probe = { dirY: round2(dirY), thumb: round2(height), roll: round2(roll) };
+      this._gunProbe = probe;
       var kind = roll >= rollLimit ? "inverted" : dirY > 0.5 && height >= thumbLimit ? "gun" : "";
       if (!kind) return "";
       var reach = Number(window.__xrHandPointRatio) > 0 ? Number(window.__xrHandPointRatio) : 1.45;
@@ -2192,7 +2195,7 @@
         var tip = pos(fingers[i] + "-tip");
         if (!tip) return "";
         var far = jointDist(tip, wrist) / size;
-        dists.push(Math.round(far * 100) / 100);
+        dists.push(round2(far));
         if (i > 1) {
           if (far > curl) return "";
           continue;
@@ -2202,7 +2205,7 @@
         var len = jointDist(tip, base);
         if (!(len > 0.02) || Math.abs(tip.y - base.y) / len > tilt) return "";
       }
-      this._lastGun = { kind: kind, fingers: dists, thumb: Math.round(height * 100) / 100, dirY: Math.round(dirY * 100) / 100, roll: Math.round(roll * 100) / 100 };
+      this._lastGun = { kind: kind, fingers: dists, thumb: probe.thumb, dirY: probe.dirY, roll: probe.roll };
       return kind;
     },
     // Current volume 0-1 (0 when muted), from the page's slider, else the <video>.
