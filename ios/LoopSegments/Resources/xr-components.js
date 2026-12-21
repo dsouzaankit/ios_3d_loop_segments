@@ -1970,8 +1970,8 @@
    *   gesture, which the new session needs (a hand pose is not). Controller triggers, pinch-only
    *   and window.__xrHandSwitch = false pass pinches straight through. If the browser refuses the
    *   new session, the 2D page is left, where a double / triple pinch enters AR / VR.
-   * - Three fingers out (index, middle, ring; little finger curled) / two fingers out (index, middle;
-   *   ring and little curled), any direction, either hand = volume up / down by 0.1. A gun shape
+   * - Spider-Man (index and little finger out, middle and ring curled, thumb folded) / two fingers out (index,
+   *   middle; ring and little curled), any direction, either hand = volume up / down by 0.1. A gun shape
    *   (two out, thumb up, level) is power instead. The first step comes after window.__xrHandVolumeHoldMs (400 ms), then one
    *   every window.__xrHandVolumeRepeatMs (400 ms) while held. The ring shows the level in cyan
    *   (red, full = muted) and stays ~0.8 s after the last step. Goes through the page's
@@ -2082,13 +2082,18 @@
       if (dirY < -0.5 && height <= -thumbLimit) return "down";
       return "";
     },
-    // +1 (three fingers out: index, middle, ring), -1 (two out: index, middle) or 0. Out = tip at
-    // least window.__xrHandPointRatio (1.45) hand sizes from the wrist; the rest curled = within
-    // window.__xrHandGunCurlRatio (1.35, the same looser limit as the gun: a curled ring finger
-    // next to an extended middle stays ~1.0). Any direction, and not a pinch (thumb-index 30 mm).
-    // A gun shape (two out, thumb up, level) is checked first in tick and wins; a thumbs up / down
-    // curls the index, so it never matches. hand-volume logs the four fingertip distances.
-    fingerCountPose: function (frame, refSpace, hand) {
+    // +1 (Spider-Man: index and little finger out, middle and ring curled, thumb folded over them),
+    // -1 (two out: index, middle; ring and little curled) or 0. Out = tip at least window.__xrHandPointRatio (1.45)
+    // hand sizes from the wrist, the little finger window.__xrHandPinkyRatio (1.4: it is shorter);
+    // curled = within window.__xrHandGunCurlRatio (1.35, the same looser limit as the gun: a curled
+    // ring finger next to an extended middle stays ~1.0). Spider-Man's thumb is folded: its tip
+    // within window.__xrHandThumbReach (0.6, as in handPose: fists measured 0.33-0.49, a thumb
+    // sticking out 0.65+) hand sizes of the middle or ring finger's middle joint, so a thumb-out
+    // "I love you" hand does nothing. Two fingers: thumb anywhere but on the index tip (not a pinch,
+    // 30 mm). Any direction. A gun shape (two out, thumb up, level) is checked
+    // first in tick and wins; a thumbs up / down curls the index, so it never matches. hand-volume
+    // logs the four fingertip distances.
+    volumePose: function (frame, refSpace, hand) {
       var pos = handJointReader(frame, refSpace, hand);
       var wrist = pos("wrist");
       var knuckle = pos("middle-finger-phalanx-proximal");
@@ -2100,6 +2105,7 @@
       if (!thumb || !indexTip || jointDist(thumb, indexTip) < 0.03) return 0;
       var reach = Number(window.__xrHandPointRatio) > 0 ? Number(window.__xrHandPointRatio) : 1.45;
       var curl = Number(window.__xrHandGunCurlRatio) > 0 ? Number(window.__xrHandGunCurlRatio) : 1.35;
+      var pinkyReach = Number(window.__xrHandPinkyRatio) > 0 ? Number(window.__xrHandPinkyRatio) : 1.4;
       var tips = ["index-finger-tip", "middle-finger-tip", "ring-finger-tip", "pinky-finger-tip"];
       var out = [];
       var dists = [];
@@ -2108,13 +2114,21 @@
         if (!tip) return 0;
         var far = jointDist(tip, wrist) / size;
         dists.push(Math.round(far * 100) / 100);
-        if (far >= reach) out.push(true);
+        if (far >= (i === 3 ? pinkyReach : reach)) out.push(true);
         else if (far <= curl) out.push(false);
         else return 0; // half-bent: neither
       }
       var dir = 0;
       if (out[0] && out[1] && !out[2] && !out[3]) dir = -1;
-      else if (out[0] && out[1] && out[2] && !out[3]) dir = 1;
+      else if (out[0] && !out[1] && !out[2] && out[3]) {
+        var midJoint = pos("middle-finger-phalanx-intermediate");
+        var ringJoint = pos("ring-finger-phalanx-intermediate");
+        if (!midJoint || !ringJoint) return 0;
+        var fold = Math.min(jointDist(thumb, midJoint), jointDist(thumb, ringJoint)) / size;
+        var foldLimit = Number(window.__xrHandThumbReach) > 0 ? Number(window.__xrHandThumbReach) : 0.6;
+        dists.push(Math.round(fold * 100) / 100);
+        if (fold < foldLimit) dir = 1;
+      }
       if (dir) this._lastFingers = dists;
       return dir;
     },
@@ -2204,7 +2218,7 @@
       if (v <= 0) this.showProgress(1, 0xff4040);
       else this.showProgress(v, 0x40c8ff);
     },
-    // Three / two fingers held = volume steps. true while the gesture (or its level display) owns the ring.
+    // Spider-Man / two fingers held = volume steps. true while the gesture (or its level display) owns the ring.
     volumeTick: function (dir, now) {
       if (window.__xrHandVolume === false || !dir) {
         this._volDir = 0;
@@ -2410,8 +2424,8 @@
             gun = true;
           } else {
             var pt = 0;
-            try { pt = this.fingerCountPose(frame, refSpace, src.hand); } catch (eP) {}
-            // One hand two fingers, the other three = no volume change.
+            try { pt = this.volumePose(frame, refSpace, src.hand); } catch (eP) {}
+            // One hand two fingers, the other Spider-Man = no volume change.
             if (pt) point = point && point !== pt ? 2 : pt;
           }
         }
@@ -2477,7 +2491,7 @@
         this.showProgress(0);
         return;
       }
-      // Three / two fingers = volume up / down, unless a thumbs down is filling the exit ring.
+      // Spider-Man / two fingers = volume up / down, unless a thumbs down is filling the exit ring.
       if (best > 0) {
         this._volDir = 0;
         this._volShowUntil = 0;
