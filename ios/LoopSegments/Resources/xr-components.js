@@ -1958,11 +1958,15 @@
    * - Gun shape (index and middle finger forward, thumb up, the rest curled) held on either hand
    *   (window.__xrHandPowerHoldMs, default 2000 ms) = leave VR / AR, close our tabs and
    *   turn the headset's proximity sensor on (it then sleeps when taken off; off again at the next
-   *   wake-up). A page cannot do that, so it leaves window.__xrPowerRequest ("power": it used to press
-   *   the power button) for quest_tools' Watch-QuestXrLock.ps1, which reads it over DevTools.
+   *   wake-up) and switch its Wi-Fi off. A page cannot do that, so it leaves window.__xrPowerRequest
+   *   ("power": it used to press the power button) and window.__xrPowerKind ("gun") for quest_tools'
+   *   Watch-QuestXrLock.ps1, which reads them over DevTools.
    *   The ring fills purple, then flashes purple (asked) or red (no watcher has looked at this page
    *   for 20 s, window.__xrPowerSeen: nothing sent). A thumbs down on the other hand (exit) wins.
    *   Off in pinch-only, or with window.__xrHandPower = false. Logged as hand-power.
+   * - Inverted gun (the same, hand rolled over: thumb pointing down), same hold = leave VR / AR,
+   *   close our tabs; the proximity sensor and Wi-Fi are left as they are
+   *   (window.__xrPowerKind = "inverted"). The ring is blue instead of purple.
    * - Double pinch = Enter AR, triple pinch = Enter VR, as on the 2D page: the session ends and the
    *   other mode starts (the mode you are in does nothing). Hand pinches are held back from the
    *   pages until none follows within window.__xrMultiPinchMs (600 ms), so a single pinch's play /
@@ -1970,9 +1974,10 @@
    *   gesture, which the new session needs (a hand pose is not). Controller triggers, pinch-only
    *   and window.__xrHandSwitch = false pass pinches straight through. If the browser refuses the
    *   new session, the 2D page is left, where a double / triple pinch enters AR / VR.
-   * - Spider-Man (index and little finger out, middle and ring curled, thumb folded) / two fingers out (index,
-   *   middle; ring and little curled), any direction, either hand = volume up / down by 0.1. A gun shape
-   *   (two out, thumb up, level) is power instead. The first step comes after window.__xrHandVolumeHoldMs (400 ms), then one
+   * - Spider-Man (index and little finger out, middle and ring wrapped) / two fingers out (index,
+   *   middle; ring and little wrapped), the thumb folded over the wrapped fingers in both, any
+   *   direction, either hand = volume up / down by 0.1. A thumb sticking out (gun, relaxed hand)
+   *   never matches. The first step comes after window.__xrHandVolumeHoldMs (400 ms), then one
    *   every window.__xrHandVolumeRepeatMs (400 ms) while held. The ring shows the level in cyan
    *   (red, full = muted) and stays ~0.8 s after the last step. Goes through the page's
    *   window.__xrStepVolume, else its #xr-volume slider (input event, so it is saved), else the
@@ -2082,17 +2087,17 @@
       if (dirY < -0.5 && height <= -thumbLimit) return "down";
       return "";
     },
-    // +1 (Spider-Man: index and little finger out, middle and ring curled, thumb folded over them),
-    // -1 (two out: index, middle; ring and little curled) or 0. Out = tip at least window.__xrHandPointRatio (1.45)
-    // hand sizes from the wrist, the little finger window.__xrHandPinkyRatio (1.4: it is shorter);
-    // curled = within window.__xrHandGunCurlRatio (1.35, the same looser limit as the gun: a curled
-    // ring finger next to an extended middle stays ~1.0). Spider-Man's thumb is folded: its tip
-    // within window.__xrHandThumbReach (0.6, as in handPose: fists measured 0.33-0.49, a thumb
-    // sticking out 0.65+) hand sizes of the middle or ring finger's middle joint, so a thumb-out
-    // "I love you" hand does nothing. Two fingers: thumb anywhere but on the index tip (not a pinch,
-    // 30 mm). Any direction. A gun shape (two out, thumb up, level) is checked
-    // first in tick and wins; a thumbs up / down curls the index, so it never matches. hand-volume
-    // logs the four fingertip distances.
+    // +1 (Spider-Man: index and little finger out, middle and ring wrapped), -1 (two fingers: index
+    // and middle out, ring and little wrapped) or 0; in both the thumb is folded over the wrapped
+    // fingers. Out = tip at least window.__xrHandPointRatio (1.45) hand sizes from the wrist, the
+    // little finger window.__xrHandPinkyRatio (1.4: it is shorter). Wrapped = within
+    // window.__xrHandVolumeCurlRatio (1.15, tighter than the gun's 1.35: curled fingers measured
+    // 0.65-1.0 on a Quest 3, and a relaxed hand's ring / little finger, about 1.2-1.4, no longer
+    // passes). A finger between the two limits matches neither. Thumb folded = its tip within
+    // window.__xrHandThumbReach (0.6, as in handPose: fists measured 0.33-0.49, a thumb sticking out
+    // 0.65+) hand sizes of a wrapped finger's middle joint, so a thumb-out hand ("I love you", a
+    // gun, a relaxed hand) does nothing. Any direction. A thumbs up / down curls the index, so it
+    // never matches. hand-volume logs the four fingertip distances and the thumb's fold distance.
     volumePose: function (frame, refSpace, hand) {
       var pos = handJointReader(frame, refSpace, hand);
       var wrist = pos("wrist");
@@ -2104,13 +2109,13 @@
       var indexTip = pos("index-finger-tip");
       if (!thumb || !indexTip || jointDist(thumb, indexTip) < 0.03) return 0;
       var reach = Number(window.__xrHandPointRatio) > 0 ? Number(window.__xrHandPointRatio) : 1.45;
-      var curl = Number(window.__xrHandGunCurlRatio) > 0 ? Number(window.__xrHandGunCurlRatio) : 1.35;
+      var curl = Number(window.__xrHandVolumeCurlRatio) > 0 ? Number(window.__xrHandVolumeCurlRatio) : 1.15;
       var pinkyReach = Number(window.__xrHandPinkyRatio) > 0 ? Number(window.__xrHandPinkyRatio) : 1.4;
-      var tips = ["index-finger-tip", "middle-finger-tip", "ring-finger-tip", "pinky-finger-tip"];
+      var fingers = ["index-finger", "middle-finger", "ring-finger", "pinky-finger"];
       var out = [];
       var dists = [];
-      for (var i = 0; i < tips.length; i++) {
-        var tip = pos(tips[i]);
+      for (var i = 0; i < fingers.length; i++) {
+        var tip = pos(fingers[i] + "-tip");
         if (!tip) return 0;
         var far = jointDist(tip, wrist) / size;
         dists.push(Math.round(far * 100) / 100);
@@ -2120,43 +2125,50 @@
       }
       var dir = 0;
       if (out[0] && out[1] && !out[2] && !out[3]) dir = -1;
-      else if (out[0] && !out[1] && !out[2] && out[3]) {
-        var midJoint = pos("middle-finger-phalanx-intermediate");
-        var ringJoint = pos("ring-finger-phalanx-intermediate");
-        if (!midJoint || !ringJoint) return 0;
-        var fold = Math.min(jointDist(thumb, midJoint), jointDist(thumb, ringJoint)) / size;
-        var foldLimit = Number(window.__xrHandThumbReach) > 0 ? Number(window.__xrHandThumbReach) : 0.6;
-        dists.push(Math.round(fold * 100) / 100);
-        if (fold < foldLimit) dir = 1;
+      else if (out[0] && !out[1] && !out[2] && out[3]) dir = 1;
+      if (!dir) return 0;
+      // The thumb must lie on one of the wrapped fingers.
+      var fold = Infinity;
+      for (var j = 1; j < fingers.length; j++) {
+        if (out[j]) continue;
+        var joint = pos(fingers[j] + "-phalanx-intermediate");
+        if (joint) fold = Math.min(fold, jointDist(thumb, joint) / size);
       }
-      if (dir) this._lastFingers = dists;
+      var foldLimit = Number(window.__xrHandThumbReach) > 0 ? Number(window.__xrHandThumbReach) : 0.6;
+      if (!(fold < foldLimit)) return 0;
+      dists.push(Math.round(fold * 100) / 100);
+      this._lastFingers = dists;
       return dir;
     },
-    // true = gun shape: index and middle finger out and level, thumb up, ring and little finger curled.
+    // "gun" = gun shape: index and middle finger out and level, thumb up, ring and little finger curled.
+    // "inverted" = the same with the thumb pointing down (hand rolled over); "" = neither.
     // The two-finger volume-down pose overlaps it, so tick checks the gun first and it wins; a
     // thumbs up / down needs the index curled, so it never overlaps. Out = window.__xrHandPointRatio (1.45 hand sizes from
     // the wrist), level = at most window.__xrHandGunTilt (0.9) along +/-y, thumb up = as in handPose
     // (window.__xrHandThumbRatio), curled = window.__xrHandGunCurlRatio (1.35; looser than the other
     // poses). Measured on a Quest 3 (2026-12-20): index 1.8-1.9, middle 1.9-2.0, ring and little
     // 0.65-1.0, thumb height 0.4-0.6, tilt 0.3-0.81 (0.7 was too tight: holds restarted).
-    // hand-power logs the four fingers and the thumb height.
+    // Inverted: the thumb limits mirrored (direction below -0.5, height at most -__xrHandThumbRatio);
+    // not measured yet (2026-12-21). hand-power logs the kind, the four fingers and the thumb height.
     gunPose: function (frame, refSpace, hand) {
       var pos = handJointReader(frame, refSpace, hand);
       var wrist = pos("wrist");
       var knuckle = pos("middle-finger-phalanx-proximal");
-      if (!wrist || !knuckle) return false;
+      if (!wrist || !knuckle) return "";
       var size = jointDist(wrist, knuckle);
-      if (size < 0.05 || size > 0.16) return false;
+      if (size < 0.05 || size > 0.16) return "";
       var thumb = pos("thumb-tip");
       var thumbBase = pos("thumb-phalanx-proximal");
       var indexTip = pos("index-finger-tip");
       var indexBase = pos("index-finger-phalanx-proximal");
-      if (!thumb || !thumbBase || !indexTip || !indexBase || jointDist(thumb, indexTip) < 0.03) return false;
+      if (!thumb || !thumbBase || !indexTip || !indexBase || jointDist(thumb, indexTip) < 0.03) return "";
       var thumbLen = jointDist(thumb, thumbBase);
-      if (!(thumbLen > 0.01) || (thumb.y - thumbBase.y) / thumbLen <= 0.5) return false;
+      if (!(thumbLen > 0.01)) return "";
+      var dirY = (thumb.y - thumbBase.y) / thumbLen;
       var height = (thumb.y - indexBase.y) / size;
       var thumbLimit = Number(window.__xrHandThumbRatio) > 0 ? Number(window.__xrHandThumbRatio) : 0.3;
-      if (height < thumbLimit) return false;
+      var kind = dirY > 0.5 && height >= thumbLimit ? "gun" : dirY < -0.5 && height <= -thumbLimit ? "inverted" : "";
+      if (!kind) return "";
       var reach = Number(window.__xrHandPointRatio) > 0 ? Number(window.__xrHandPointRatio) : 1.45;
       var curl = Number(window.__xrHandGunCurlRatio) > 0 ? Number(window.__xrHandGunCurlRatio) : 1.35;
       var tilt = Number(window.__xrHandGunTilt) > 0 ? Number(window.__xrHandGunTilt) : 0.9;
@@ -2164,20 +2176,20 @@
       var dists = [];
       for (var i = 0; i < fingers.length; i++) {
         var tip = pos(fingers[i] + "-tip");
-        if (!tip) return false;
+        if (!tip) return "";
         var far = jointDist(tip, wrist) / size;
         dists.push(Math.round(far * 100) / 100);
         if (i > 1) {
-          if (far > curl) return false;
+          if (far > curl) return "";
           continue;
         }
         var base = pos(fingers[i] + "-phalanx-proximal");
-        if (!base || far < reach) return false;
+        if (!base || far < reach) return "";
         var len = jointDist(tip, base);
-        if (!(len > 0.02) || Math.abs(tip.y - base.y) / len > tilt) return false;
+        if (!(len > 0.02) || Math.abs(tip.y - base.y) / len > tilt) return "";
       }
-      this._lastGun = { fingers: dists, thumb: Math.round(height * 100) / 100 };
-      return true;
+      this._lastGun = { kind: kind, fingers: dists, thumb: Math.round(height * 100) / 100 };
+      return kind;
     },
     // Current volume 0-1 (0 when muted), from the page's slider, else the <video>.
     readVolume: function () {
@@ -2380,11 +2392,16 @@
     // Asks the PC to close our pages and turn the proximity sensor on. false = no watcher is reading this page, nothing asked.
     // Date.now(), not performance.now(): the watcher drops a request older than 10 s by it, so one
     // left while adb was away cannot close the pages later.
-    requestPower: function () {
+    // kind: "gun" (sensor on + Wi-Fi off) or "inverted" (tabs closed only: sensor and Wi-Fi unchanged), left in
+    // window.__xrPowerKind for the watcher.
+    requestPower: function (kind) {
       var seen = Number(window.__xrPowerSeen) || 0;
       var heard = seen > 0 && Date.now() - seen < 20000;
-      if (heard) window.__xrPowerRequest = Date.now();
-      try { xrLog("hand-power", { sent: heard, fingers: this._lastGun && this._lastGun.fingers, thumb: this._lastGun && this._lastGun.thumb }); } catch (eL) {}
+      if (heard) {
+        window.__xrPowerKind = kind === "inverted" ? "inverted" : "gun";
+        window.__xrPowerRequest = Date.now();
+      }
+      try { xrLog("hand-power", { kind: kind, sent: heard, fingers: this._lastGun && this._lastGun.fingers, thumb: this._lastGun && this._lastGun.thumb }); } catch (eL) {}
       return heard;
     },
     tick: function () {
@@ -2407,7 +2424,7 @@
       var thumbs = { left: false, right: false };
       var best = 0;
       var point = 0;
-      var gun = false;
+      var gun = "";
       var sources = session.inputSources || [];
       for (var i = 0; i < sources.length; i++) {
         var src = sources[i];
@@ -2418,10 +2435,11 @@
         thumbs[src.handedness] = pose === "up";
         if (!pose) {
           // Gun first: it is two fingers out too, so it must not count as volume down.
-          var isGun = false;
+          var isGun = "";
           try { isGun = this.gunPose(frame, refSpace, src.hand); } catch (eT) {}
           if (isGun) {
-            gun = true;
+            // A gun on one hand and an inverted gun on the other = neither.
+            gun = gun && gun !== isGun ? "both" : isGun;
           } else {
             var pt = 0;
             try { pt = this.volumePose(frame, refSpace, src.hand); } catch (eP) {}
@@ -2447,6 +2465,7 @@
         if (down.left || down.right || thumbs.left || thumbs.right || gun) return;
         this._waitOpen = false;
       }
+      if (gun === "both") gun = "";
       // Both thumbs up = pinch-only on / off (pinches play / pause, a thumbs down does not exit).
       if (thumbs.left && thumbs.right) {
         if (!this._thumbs) this._thumbs = now;
@@ -2464,27 +2483,32 @@
         return;
       }
       this._thumbs = 0;
-      // Gun shape = proximity sensor on, unless a thumbs down is filling the exit ring. A
-      // pose lost for under 200 ms (a tracking flicker) does not restart the hold.
+      // Gun shape = proximity sensor on + Wi-Fi off; inverted gun = close tabs only. Not while a
+      // thumbs down is filling the exit ring. A pose lost for under 200 ms (a tracking flicker)
+      // does not restart the hold; switching between gun and inverted does.
       if (gun) this._powerLast = now;
-      else if (this._power && now - this._powerLast < 200) gun = true;
+      else if (this._power && now - this._powerLast < 200) gun = this._powerKind;
       if (gun && !(best > 0) && !window.__xrHandPinchOnly && window.__xrHandPower !== false) {
         this._volDir = 0;
         this._volShowUntil = 0;
+        if (gun !== this._powerKind) this._power = 0;
+        this._powerKind = gun;
         if (!this._power) this._power = now;
+        var powerColor = gun === "inverted" ? 0x4060ff : 0xc060ff;
         var powerMs = Number(window.__xrHandPowerHoldMs) > 0 ? Number(window.__xrHandPowerHoldMs) : 2000;
         var pPower = (now - this._power) / powerMs;
         if (pPower < 1) {
-          this.showProgress(pPower, 0xc060ff);
+          this.showProgress(pPower, powerColor);
           return;
         }
         this._power = 0;
         this._waitOpen = true;
         this._flashUntil = now + 700;
-        this.showProgress(1, this.requestPower() ? 0xc060ff : 0xff4040);
+        this.showProgress(1, this.requestPower(gun) ? powerColor : 0xff4040);
         return;
       }
       this._power = 0;
+      this._powerKind = "";
       if (window.__xrHandPinchOnly) {
         this._volDir = 0;
         this._volShowUntil = 0;
