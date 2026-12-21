@@ -4,7 +4,8 @@ import Foundation
 /// Uses its own fast-fail URLSession (`WebDAVMediaSession.Profile.probe`, cellular allowed), never the
 /// export session: export's 180 s / wait-for-connectivity / 8-retry requests could hold a probe for many minutes.
 /// The whole run (listing + download) is capped at `overallTimeoutSeconds`. Temp bytes are discarded.
-/// When the folder listing stalls or fails, it downloads one of its last 10 successful files (`WanProbeRecentFiles`).
+/// When the folder listing stalls or fails, it downloads a known file instead: one of its last 10 successful files
+/// (`WanProbeRecentFiles`), else a big video from the search cache (`SearchLocationCache`).
 enum WanSpeedProbe {
     static let durationSeconds: TimeInterval = 30
     /// Hard cap for one run: bookmark listing + download. Ends a stuck run with an error and clears `running`.
