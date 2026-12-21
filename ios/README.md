@@ -14,6 +14,8 @@
 
 Build **1.0.6+** uses **AVFoundation** stream copy to `op_00.mp4` / `op_01.mp4` (no embedded ffmpeg). Required on **iOS 26.x** (ffmpeg-kit crashes at launch).
 
+**Build 488 (1.3.1):** Quest /xr: volume up = three fingers out (index, middle, ring), volume down = two fingers out (index, middle).
+
 **Build 487 (1.3.1):** Exports fill the WAN speed test's pool of recent downloads too: when an export finishes without an error, its video goes into the pool if it is at least **375 MB** and on pCloud (not *Export from URL*). Exports started from the PC companion now fill it in normal use, so the speed test can skip a stalled folder listing without first having succeeded through one.
 
 **Build 486 (1.3.1):** WAN speed test remembers the last **10** videos it downloaded successfully (per account, newest first) and uses them when the folder listing fails or has no answer after **8 s**: it downloads one of them at random, and drops one that is gone (HTTP 404 / 410) for the next. pCloud's WebDAV host can sit on a listing for a minute while it still serves file reads. The page then shows the folder as *recent downloads*; the runtime log says `WAN probe: no listing after 8 s, using N recent download(s)`. The list fills from successful tests, so the first test after installing still needs a listing. Replaces build 485's pCloud API listing fallback, which needed an API token this account does not get.
