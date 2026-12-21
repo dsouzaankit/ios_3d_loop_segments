@@ -13,8 +13,104 @@ final class ExportCoordinator {
         return active
     }
 
+    /// Ends the start-of-export file check (HEAD) early; set only while that check runs.
+    private var abortFileCheck: (() -> Void)?
+
+    /// The start-of-export file check (HEAD, plus a folder re-list after a rename) gives up after this long.
+    /// The export network session waits up to an hour per try, so without this cap a pCloud WebDAV outage
+    /// left the export silent at "Verifying file access (HEAD)…" and blocked every later start.
+    static let fileCheckDeadline: TimeInterval = 60
+
     func cancel() {
+        lock.lock()
+        let abort = abortFileCheck
+        lock.unlock()
+        abort?()
         exporter.cancel()
+    }
+
+    private enum FileCheckError: LocalizedError {
+        case noAnswer(seconds: Int)
+
+        var errorDescription: String? {
+            switch self {
+            case .noAnswer(let seconds):
+                return "pCloud WebDAV is not responding (no answer to the file check in \(seconds) s)"
+            }
+        }
+    }
+
+    private final class FileCheckGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var resumed = false
+
+        @discardableResult
+        func resume(
+            _ continuation: CheckedContinuation<(URL, WebDAVItem), Error>,
+            with result: Result<(URL, WebDAVItem), Error>
+        ) -> Bool {
+            lock.lock()
+            if resumed {
+                lock.unlock()
+                return false
+            }
+            resumed = true
+            lock.unlock()
+            continuation.resume(with: result)
+            return true
+        }
+    }
+
+    /// `WebDAVAccessProbe.resolveMediaURL`, ended by `fileCheckDeadline` or by Pause / Stop (`cancel()`),
+    /// even while the request is still waiting on pCloud.
+    private func resolveMediaURLWithDeadline(
+        for item: WebDAVItem,
+        credentials: WebDAVCredentials,
+        authorization: @escaping WebDAVAuthorizationProvider,
+        log: @escaping (String) -> Void
+    ) async throws -> (URL, WebDAVItem) {
+        let gate = FileCheckGate()
+        let deadline = Self.fileCheckDeadline
+        defer {
+            lock.lock()
+            abortFileCheck = nil
+            lock.unlock()
+        }
+        return try await withCheckedThrowingContinuation { continuation in
+            let work = Task {
+                do {
+                    let value = try await WebDAVAccessProbe.resolveMediaURL(
+                        for: item,
+                        credentials: credentials,
+                        authorization: authorization,
+                        log: log
+                    )
+                    gate.resume(continuation, with: .success(value))
+                } catch {
+                    gate.resume(continuation, with: .failure(error))
+                }
+            }
+            let timer = Task {
+                try? await Task.sleep(nanoseconds: UInt64(deadline * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                if gate.resume(continuation, with: .failure(FileCheckError.noAnswer(seconds: Int(deadline)))) {
+                    work.cancel()
+                }
+            }
+            let abort = {
+                if gate.resume(continuation, with: .failure(CancellationError())) {
+                    work.cancel()
+                    timer.cancel()
+                }
+            }
+            lock.lock()
+            abortFileCheck = abort
+            lock.unlock()
+            // Pause / Stop that landed before the hook was set.
+            if userRequestedPause || userRequestedCancel {
+                abort()
+            }
+        }
     }
 
     func run(
@@ -122,12 +218,29 @@ final class ExportCoordinator {
             authProvider = WebDAVAuth.provider(fallback: credentials)
         }
         logHandler("Verifying file access (HEAD)…")
-        let (resolvedURL, resolvedItem) = try await WebDAVAccessProbe.resolveMediaURL(
-            for: item,
-            credentials: credentials,
-            authorization: authProvider,
-            log: logHandler
-        )
+        let resolvedURL: URL
+        let resolvedItem: WebDAVItem
+        do {
+            (resolvedURL, resolvedItem) = try await resolveMediaURLWithDeadline(
+                for: item,
+                credentials: credentials,
+                authorization: authProvider,
+                log: logHandler
+            )
+        } catch is CancellationError where userRequestedPause {
+            logHandler("Export paused during the file check — checkpoint and pcld_ios_media media kept")
+            logWriter.finish(status: "paused")
+            throw SegmentExporterError.paused
+        } catch is CancellationError where userRequestedCancel {
+            logHandler("Export stopped during the file check")
+            await SegmentCleanup.performStopCleanup(log: logHandler)
+            logWriter.finish(status: "cancelled")
+            throw SegmentExporterError.cancelled
+        } catch {
+            logHandler("Export not started — \(error.localizedDescription); checkpoint and pcld_ios_media media kept")
+            logWriter.finish(status: "failed", error: error)
+            throw error
+        }
         logHandler("Media URL: \(resolvedURL.redactedForLog)")
         if resolvedItem.fileKey != item.fileKey || resolvedItem.href != item.href {
             logHandler("pCloud path updated after rename — exporting \(resolvedItem.name)")

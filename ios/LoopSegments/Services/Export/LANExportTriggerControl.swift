@@ -425,7 +425,8 @@ enum LANExportTriggerControl {
                             triggerId: trigger.id,
                             displayName: fileName
                         )
-                        resumeAfterFailedResolve("pCloud WebDAV not responding")
+                        // No resume of the export this request paused: it reads from the same WebDAV,
+                        // so it would only hang at its file check. It stays paused at its checkpoint.
                         return "Trigger rejected — \(message)"
                     }
                     SearchDebugLog.log(
