@@ -2005,6 +2005,124 @@ async function postLanExportNow({ saveName, folderPath }) {
   return { endpoint, status: res.status, payload, cfg, mode: "folder" };
 }
 
+/** The PC is on the iPhone's Personal Hotspot: iOS always gives the phone 172.20.10.1 there. */
+function isIosHotspotHost(host) {
+  return /^172\.20\.10\.\d{1,3}$/.test(String(host || "").trim());
+}
+
+/**
+ * Send the signed pCloud CDN link (Open Original / download) to export_from_url.json.
+ * Only while tethered: the link is tied to the IP that asked for it, and on the hotspot
+ * the phone's internet IP is the PC's, so the phone can read it without pCloud WebDAV.
+ */
+async function postLanUrlExportNow({ url, saveName, cfg }) {
+  const endpoint = `${lanBaseUrl(cfg)}/export_from_url.json`;
+  const bodyObj = { url, saveName, id: crypto.randomUUID() };
+  const started = Date.now();
+  await appendRestLog({
+    phase: "request",
+    ok: true,
+    endpoint,
+    mode: "url",
+    saveName,
+    message: "iPhone hotspot: sending the pCloud direct link (not WebDAV)",
+    host: cfg.phoneLanHost,
+    port: cfg.lanPort,
+  });
+
+  let res;
+  try {
+    res = await fetchPhoneLan(endpoint, {
+      method: "POST",
+      headers: {
+        Authorization: basicAuthHeader(cfg.webdavUser, cfg.webdavPassword),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(bodyObj),
+    });
+  } catch (err) {
+    const error = formatLanFetchError(err);
+    await appendRestLog({
+      phase: "response",
+      ok: false,
+      endpoint,
+      mode: "url",
+      saveName,
+      ms: Date.now() - started,
+      error,
+    });
+    throw new Error(error);
+  }
+
+  const rawText = await res.text();
+  let payload = null;
+  try {
+    payload = rawText ? JSON.parse(rawText) : null;
+  } catch {
+    payload = null;
+  }
+  const ok = res.ok;
+  await appendRestLog({
+    phase: "response",
+    ok,
+    endpoint,
+    mode: "url",
+    saveName,
+    ms: Date.now() - started,
+    httpStatus: res.status,
+    via: res.via || null,
+    responseText: rawText.slice(0, 2000),
+    payload,
+    error: ok ? null : `HTTP ${res.status}: ${rawText.slice(0, 500)}`,
+    triggerId: payload?.triggerId || null,
+  });
+  if (!ok) {
+    throw new Error(`Loop Segments API ${res.status}: ${rawText.slice(0, 500)}`);
+  }
+  return { endpoint, status: res.status, payload, cfg, mode: "url" };
+}
+
+/**
+ * Tethered and the capture is a pCloud CDN file link: post it as a URL export, ahead of WebDAV.
+ * Returns the accepted post, or null when the folder (WebDAV) route should run instead.
+ */
+async function tryTetheredDirectLinkExport({ url, saveName }) {
+  if (!isPcloudCdnFileUrl(url)) return null;
+  let cfg;
+  try {
+    cfg = await loadLanConfig();
+  } catch {
+    return null;
+  }
+  if (!isIosHotspotHost(cfg.phoneLanHost)) return null;
+  // Links expire, so never park one for later: phone not up → the folder route (which defers).
+  if (!(await probePhoneLanReady())) return null;
+  try {
+    const posted = await postLanUrlExportNow({ url, saveName, cfg });
+    const ack = await maybeWaitForExportAck(posted, { saveName });
+    const st = String(ack?.status || "").toLowerCase();
+    if (ack && st !== "accepted") {
+      await appendRestLog({
+        phase: "direct_link",
+        ok: false,
+        saveName,
+        message: `URL export ${st || "not accepted"} — falling back to WebDAV folder export`,
+      });
+      return null;
+    }
+    return posted;
+  } catch (err) {
+    await appendRestLog({
+      phase: "direct_link",
+      ok: false,
+      saveName,
+      error: String(err && err.message ? err.message : err),
+      message: "falling back to WebDAV folder export",
+    });
+    return null;
+  }
+}
+
 const ACK_IN_PROGRESS = new Set(["queued", "resolving"]);
 
 async function waitForExportAck({
@@ -3146,15 +3264,22 @@ async function runCapturePipeline({ url, filename, referrer, downloadId }) {
   let apiError = null;
   let lanCfg = null;
 
-  try {
-    api = await postLanExport({
-      saveName: filename,
-      folderPath: folder.folderPath,
-    });
-    lanCfg = api.cfg || null;
-  } catch (err) {
-    apiError = String(err && err.message ? err.message : err);
-    await forgetPostedExactHref(url);
+  // On the iPhone hotspot the signed link beats WebDAV (works through WebDAV outages).
+  const directApi = await tryTetheredDirectLinkExport({ url, saveName: filename });
+  if (directApi) {
+    api = directApi;
+    lanCfg = directApi.cfg || null;
+  } else {
+    try {
+      api = await postLanExport({
+        saveName: filename,
+        folderPath: folder.folderPath,
+      });
+      lanCfg = api.cfg || null;
+    } catch (err) {
+      apiError = String(err && err.message ? err.message : err);
+      await forgetPostedExactHref(url);
+    }
   }
 
   if (!lanCfg) {
@@ -3173,7 +3298,7 @@ async function runCapturePipeline({ url, filename, referrer, downloadId }) {
     await openLanBrowse(lanCfg);
   }
 
-  if (api && !api.deferred) {
+  if (api && !api.deferred && api.mode !== "url") {
     await maybeWaitForExportAck(api, {
       saveName: filename,
       folderPath: folder.folderPath,
