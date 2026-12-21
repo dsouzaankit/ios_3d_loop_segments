@@ -14,6 +14,8 @@
 
 Build **1.0.6+** uses **AVFoundation** stream copy to `op_00.mp4` / `op_01.mp4` (no embedded ffmpeg). Required on **iOS 26.x** (ffmpeg-kit crashes at launch).
 
+**Build 485 (1.3.1):** WAN speed test lists its folder through pCloud's JSON API when WebDAV is slow. pCloud's WebDAV host could sit on a folder listing for a minute (every try timed out: *The request timed out. (while listing bookmark 1/1)*) while `api.pcloud.com` answered in about 1 s. Now, when the WebDAV listing has no answer after **8 s**, a `listfolder` call on the API starts beside it and the first answer wins; the download still goes over WebDAV. The runtime log shows `WAN probe: listed via pCloud API (N videos)`.
+
 **Build 484 (1.3.1):** Quest /xr: the gun shape no longer puts the headset to sleep. It leaves VR / AR, closes our tabs and turns the proximity sensor on, so the headset sleeps when taken off; the sensor goes off again when the headset wakes. The PC companion does the work (restart it to get the change); only the Gestures help differs on the phone.
 
 **Build 483 (1.3.1):** Quest /xr: a gun shape (index and middle finger forward, thumb up) held 2 s in VR / AR leaves VR / AR, closes our Quest Browser tabs (history kept) and puts the headset to sleep. It needs the PC companion running with the headset on adb (quest_tools' `Watch-QuestXrLock.ps1` does the work); the ring flashes red when the PC is not listening. The Gestures help lists it.

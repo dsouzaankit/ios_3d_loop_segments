@@ -4,6 +4,7 @@ import Foundation
 /// Uses its own fast-fail URLSession (`WebDAVMediaSession.Profile.probe`, cellular allowed), never the
 /// export session: export's 180 s / wait-for-connectivity / 8-retry requests could hold a probe for many minutes.
 /// The whole run (listing + download) is capped at `overallTimeoutSeconds`. Temp bytes are discarded.
+/// A slow WebDAV folder listing gets a pCloud API `listfolder` beside it (`listVideos`); the download stays on WebDAV.
 enum WanSpeedProbe {
     static let durationSeconds: TimeInterval = 30
     /// Hard cap for one run: bookmark listing + download. Ends a stuck run with an error and clears `running`.
@@ -337,6 +338,98 @@ enum WanSpeedProbe {
         )
     }
 
+    /// pCloud's WebDAV host can sit on a PROPFIND for a minute while its JSON API answers in about 1 s.
+    /// The WebDAV listing starts first; when it has not answered after `apiFallbackDelay`, a `listfolder` call on
+    /// the API starts beside it. First answer wins; both failing throws the WebDAV error.
+    static let apiFallbackDelay: TimeInterval = 8
+
+    private enum ListingSource: Sendable {
+        case webDAV
+        case api
+    }
+
+    private static func listVideos(in folder: String, credentials: WebDAVCredentials) async throws -> [WebDAVItem] {
+        try await withThrowingTaskGroup(of: (ListingSource, Result<[WebDAVItem], Error>).self) { group in
+            group.addTask {
+                do {
+                    let videos = try await AlternateExportFilePicker.listVideos(
+                        in: folder,
+                        credentials: credentials,
+                        context: .wanProbe
+                    )
+                    return (.webDAV, .success(videos))
+                } catch {
+                    return (.webDAV, .failure(error))
+                }
+            }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(apiFallbackDelay * 1_000_000_000))
+                ExportRuntimeLog.mirror("WAN probe: no WebDAV listing after \(Int(apiFallbackDelay)) s, also listing via pCloud API")
+                do {
+                    return (.api, .success(try await apiListVideos(in: folder, credentials: credentials)))
+                } catch {
+                    ExportRuntimeLog.mirror("WAN probe: API listing failed: \(error.localizedDescription)")
+                    return (.api, .failure(error))
+                }
+            }
+            defer { group.cancelAll() }
+
+            var webDAVError: Error?
+            var apiError: Error?
+            while let (source, result) = try await group.next() {
+                switch result {
+                case .success(let videos):
+                    if source == .api {
+                        ExportRuntimeLog.mirror("WAN probe: listed via pCloud API (\(videos.count) videos)")
+                    }
+                    return videos
+                case .failure(let error):
+                    if source == .webDAV {
+                        webDAVError = error
+                    } else {
+                        apiError = error
+                    }
+                }
+            }
+            throw webDAVError ?? apiError ?? URLError(.timedOut)
+        }
+    }
+
+    /// Same items a WebDAV listing of `folder` gives (href, name, size), from pCloud `listfolder`.
+    private static func apiListVideos(in folder: String, credentials: WebDAVCredentials) async throws -> [WebDAVItem] {
+        let listingPath = WebDAVURLBuilder.directoryListingPath(folder)
+        // `remote.php/dav/...` WebDAV paths do not map one-to-one onto pCloud paths.
+        guard !listingPath.lowercased().contains("remote.php") else { throw URLError(.unsupportedURL) }
+        let decoded = listingPath.removingPercentEncoding ?? listingPath
+        let apiPath = decoded == "/" ? "/" : String(decoded.dropLast())
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = WebDAVMediaSession.probeRequestTimeout
+        config.timeoutIntervalForResource = 30
+        config.waitsForConnectivity = false
+        config.allowsCellularAccess = true
+        config.allowsExpensiveNetworkAccess = true
+        config.allowsConstrainedNetworkAccess = true
+        config.urlCache = nil
+        let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
+        let rows = try await PCloudAPIClient(credentials: credentials, session: session)
+            .listFolderContents(apiPath: apiPath)
+        return rows.compactMap { row -> WebDAVItem? in
+            guard let name = row["name"] as? String, !name.isEmpty else { return nil }
+            let isFolder = (row["isfolder"] as? Bool) ?? ((row["isfolder"] as? NSNumber)?.boolValue ?? false)
+            guard !isFolder else { return nil }
+            let size = (row["size"] as? NSNumber)?.int64Value
+            let item = WebDAVItem(
+                href: WebDAVURLBuilder.encodedFileHref(name: name, inFolder: listingPath),
+                name: name,
+                isDirectory: false,
+                contentLength: size
+            )
+            return item.isVideo ? item : nil
+        }
+        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
     private static func pickRandomVideo(
         folderPath: String?,
         credentials: WebDAVCredentials
@@ -348,11 +441,7 @@ enum WanSpeedProbe {
             let folder = WebDAVURLBuilder.directoryListingPath(raw)
             usedFolder = folder
             setStep("listing \(folder)")
-            candidates = try await AlternateExportFilePicker.listVideos(
-                in: folder,
-                credentials: credentials,
-                context: .wanProbe
-            )
+            candidates = try await listVideos(in: folder, credentials: credentials)
         } else {
             setStep("reading bookmarks")
             let bookmarks = await MainActor.run { FolderBookmarkStore.shared.bookmarks() }
@@ -361,11 +450,7 @@ enum WanSpeedProbe {
                 for (index, bookmark) in bookmarks.enumerated() {
                     if Task.isCancelled { throw ProbeError.cancelled }
                     setStep("listing bookmark \(index + 1)/\(bookmarks.count)")
-                    let videos = try await AlternateExportFilePicker.listVideos(
-                        in: bookmark.listingPath,
-                        credentials: credentials,
-                        context: .wanProbe
-                    )
+                    let videos = try await listVideos(in: bookmark.listingPath, credentials: credentials)
                     for video in videos where seen.insert(video.fileKey).inserted {
                         candidates.append(video)
                     }
@@ -374,11 +459,7 @@ enum WanSpeedProbe {
             } else {
                 usedFolder = "/"
                 setStep("listing /")
-                candidates = try await AlternateExportFilePicker.listVideos(
-                    in: "/",
-                    credentials: credentials,
-                    context: .wanProbe
-                )
+                candidates = try await listVideos(in: "/", credentials: credentials)
             }
         }
 

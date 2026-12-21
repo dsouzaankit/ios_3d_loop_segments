@@ -118,6 +118,11 @@ enum WebDAVURLBuilder {
         return url
     }
 
+    /// `folderPath` + percent-encoded `name`: any file name (also with `%` or `?`) makes a working `fileURL`.
+    static func encodedFileHref(name: String, inFolder folderPath: String) -> String {
+        directoryListingPath(folderPath) + encodeSegment(name)
+    }
+
     private static func encodeSegment(_ segment: String) -> String {
         segment.addingPercentEncoding(withAllowedCharacters: segmentAllowed) ?? segment
     }
