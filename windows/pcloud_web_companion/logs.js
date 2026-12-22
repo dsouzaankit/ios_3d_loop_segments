@@ -149,7 +149,7 @@ function inboxRow(request) {
   if (request.posted) line("already sent directly; the phone deletes this file once its WebDAV works", "sub");
   const btn = document.createElement("button");
   btn.textContent = "Resend";
-  btn.addEventListener("click", () => void resendInbox([request.file]));
+  btn.addEventListener("click", () => void resendInbox([request.file], btn));
   row.append(files, btn);
   return row;
 }
@@ -171,7 +171,7 @@ async function readInbox() {
   document.getElementById("inboxRows").replaceChildren(...requests.map(inboxRow));
   const all = document.getElementById("inboxResendAll");
   all.hidden = requests.length < 2;
-  all.onclick = () => void resendInbox(requests.map((r) => r.file));
+  all.onclick = () => void resendInbox(requests.map((r) => r.file), all);
   return total ? `${total} request(s) waiting for the phone` : "No requests waiting for the phone";
 }
 
@@ -189,13 +189,20 @@ async function withInbox(startText, action) {
   }
 }
 
-function resendInbox(files) {
-  return withInbox("Resending to the phone (up to 2 min)…", async () => {
+/** Only one resend runs at a time, so all buttons are off meanwhile; the clicked one says "Sending…". */
+async function resendInbox(files, btn) {
+  if (inboxBusy) return;
+  const label = btn.textContent;
+  btn.textContent = "Sending…";
+  btn.classList.add("sending");
+  await withInbox(`Resending ${files.length} request(s) to the phone (up to 2 min)…`, async () => {
     const result = await chrome.runtime.sendMessage({ type: "phone-inbox-resend", files });
     if (result?.ok) await new Promise((r) => setTimeout(r, 2000)); // the phone deletes the file just after taking it
     await readInbox().catch(() => {});
     return `Resend: ${result?.message || "failed"}`;
   });
+  btn.textContent = label;
+  btn.classList.remove("sending");
 }
 
 document.getElementById("inboxShow").addEventListener("click", () => {
