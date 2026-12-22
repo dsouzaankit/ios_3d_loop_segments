@@ -64,6 +64,7 @@ struct RootView: View {
                 LaunchURLOpener.openIfRequested(canQuit: !session.isExportSessionActive)
             }
             syncLANServices()
+            if scenePhase == .active { PCloudInbox.shared.scan() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .appearanceNightModeDidChange)) { _ in
             nightModeEnabled = AppearanceSettings.isNightModeEnabled
@@ -84,6 +85,7 @@ struct RootView: View {
                 LaunchURLOpener.openIfRequested(canQuit: !session.isExportSessionActive)
             }
             syncLANServices()
+            if phase == .active { PCloudInbox.shared.scan() }
         }
         .onChange(of: session.isExportSessionActive) { _, _ in
             syncLANServices()

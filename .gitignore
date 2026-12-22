@@ -51,6 +51,9 @@ windows/pcloud_web_companion/chromium-profile.zip
 windows/pcloud_web_companion/rest.log
 windows/pcloud_web_companion/logs/
 
+# Export requests for the phone (clip names and signed pCloud links)
+phone_inbox/
+
 windows/rclone/loopsegments-rclone-mount.log
 
 # Debug logs pulled from the phone. They list private clip names, and this repo is public.

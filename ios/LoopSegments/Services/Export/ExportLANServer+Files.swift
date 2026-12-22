@@ -560,6 +560,16 @@ extension ExportLANServer {
             )
             return
         }
+        if normalized == "inbox_nudge.json" {
+            guard enforceLANProxyAuth(requestHeaders: requestHeaders, connection: connection, done: done) else { return }
+            handleInboxNudge(
+                requestHeaders: requestHeaders,
+                bodyPrefix: bodyPrefix,
+                connection: connection,
+                done: done
+            )
+            return
+        }
         if normalized == "export_queue.json" {
             guard enforceLANProxyAuth(requestHeaders: requestHeaders, connection: connection, done: done) else { return }
             handleExportQueueWrite(
@@ -708,7 +718,7 @@ extension ExportLANServer {
             connection: connection,
             status: 405,
             contentType: "text/plain",
-            body: Data("POST is only supported for /export_from_url.json, /export_from_folder.json, /export_queue.json, /paused_exports.json, /wifi_www_probe.json, /wan_throughput.json, /keep_alive.json, /open_url.json, /lan_throughput.json, /xr_tunnel.json, and /xr_debug.json".utf8),
+            body: Data("POST is only supported for /export_from_url.json, /export_from_folder.json, /export_queue.json, /inbox_nudge.json, /paused_exports.json, /wifi_www_probe.json, /wan_throughput.json, /keep_alive.json, /open_url.json, /lan_throughput.json, /xr_tunnel.json, and /xr_debug.json".utf8),
             done: done
         )
     }

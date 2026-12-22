@@ -125,15 +125,18 @@ final class AppSession: ObservableObject {
             }
             do {
                 verified = try await WebDAVSignIn.verify(credentials: verified)
+                PCloudInbox.shared.noteWebDAVWorks()
                 SearchDebugLog.log("sign-in: WebDAV OK — opening browser")
             } catch let webdav as WebDAVError {
                 if case .httpStatus(401, _) = webdav {
                     throw webdav
                 }
+                PCloudInbox.shared.noteWebDAVFailure(webdav)
                 SearchDebugLog.log(
                     "sign-in: WebDAV failed — \(webdav.localizedDescription); opening Browse anyway (browser GET 404 on webdav.pcloud.com is normal)"
                 )
             } catch {
+                PCloudInbox.shared.noteWebDAVFailure(error)
                 SearchDebugLog.log(
                     "sign-in: WebDAV failed — \(error.localizedDescription); opening Browse anyway"
                 )
@@ -146,6 +149,7 @@ final class AppSession: ObservableObject {
             credentials = verified
             WebDAVMediaSession.setActiveCredentials(verified)
             UserDefaults.standard.set(verified.region.rawValue, forKey: "pcloud_region_last_sign_in")
+            PCloudInbox.shared.scan()
             let snapshot = verified
             Task { @MainActor in
                 await self.finishSignInAPIEnrichment(snapshot)
@@ -282,6 +286,9 @@ final class AppSession: ObservableObject {
         itemSoftPausedForResolve = nil
         exportGeneration += 1
         let generation = exportGeneration
+        // Resumed by hand from Paused while also waiting in the queue: run it once.
+        let directLink = ExportLinkStore.link(forHref: item.href)
+        if let directLink { PendingExportQueue.shared.remove(id: directLink.id) }
 
         userRequestedExportCancel = false
         userRequestedExportPause = false
@@ -343,6 +350,7 @@ final class AppSession: ObservableObject {
             ResumeStore.shared.saveSeekMs(resumeMs, for: item)
             ResumeStore.shared.finishExport(for: item, reachedEnd: result.reachedEnd)
             ResumeStore.shared.pinCompletedExportIfMediaOnDisk(for: item)
+            if let directLink, result.reachedEnd { ExportLinkStore.remove(id: directLink.id) }
             if generation == exportGeneration {
                 LANExportSourceDisplay.setFinished(item.name)
             }
@@ -360,6 +368,9 @@ final class AppSession: ObservableObject {
                 LANExportSourceDisplay.clearActive()
                 // Stop may have raced ahead of coordinator idle — keep trying to start the next queued item.
                 schedulePendingQueueDrain()
+            } else if let directLink, pausedGeneration != generation, !(error is CancellationError) {
+                LANExportSourceDisplay.clearActive()
+                queuePathExport(insteadOf: directLink, error: error)
             } else if ResumeStore.shared.exportWasInterrupted(for: item) {
                 LANExportSourceDisplay.setPaused(item.name)
             } else {
@@ -367,10 +378,27 @@ final class AppSession: ObservableObject {
             }
             if userRequestedExportCancel {
                 ResumeStore.shared.finishExport(for: item)
+                if let directLink { ExportLinkStore.remove(id: directLink.id) }
             }
             // Pause / interrupt: checkpoint + exportInProgress stay until next Start export.
             throw error
         }
+    }
+
+    /// The export that `pauseExport` last stopped: its error is a pause, not a failed link.
+    private var pausedGeneration = -1
+
+    /// A direct-link export failed part-way: export the same file from its pCloud path, from 0, next.
+    private func queuePathExport(insteadOf link: ExportLink, error: Error) {
+        ExportLinkStore.forget(link)
+        ExportRuntimeLog.mirror(
+            "Direct link failed for \(link.displayName) (\(error.localizedDescription)) — exporting from the pCloud path"
+        )
+        PendingExportQueue.shared.enqueue(
+            [PendingExportItem(folderPath: link.folderPath, displayName: link.displayName)],
+            mode: .prepend
+        )
+        schedulePendingQueueDrain()
     }
 
     private func clearActiveExportItemWhenIdle(generation: Int) {
@@ -536,6 +564,7 @@ final class AppSession: ObservableObject {
     /// Pause export: saves checkpoint, keeps export marked paused, keeps media on disk.
     func pauseExport() {
         guard isExportRunning else { return }
+        pausedGeneration = exportGeneration
         exportAutoPauseTask?.cancel()
         exportAutoPauseTask = nil
         userRequestedExportPause = true
@@ -581,6 +610,13 @@ final class AppSession: ObservableObject {
         // failed resolve (or the rest of the FIFO) can drain. startExport clears these again on success.
         userRequestedExportPause = false
         exportCoordinator.userRequestedPause = false
+        // A link expires, so do not leave it on Paused: it runs again right behind the new request.
+        if let item = itemSoftPausedForResolve, let link = ExportLinkStore.link(forHref: item.href) {
+            itemSoftPausedForResolve = nil
+            PendingExportQueue.shared.requeuePreempted(
+                PendingExportItem(id: link.id, folderPath: link.folderPath, displayName: link.displayName)
+            )
+        }
     }
 
     /// The export `pauseRunningExportForResolve` paused for a new request; cleared when any export starts.

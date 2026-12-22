@@ -186,7 +186,7 @@ final class ResumeStore: ObservableObject {
         let oldestFirst = Array(paused.reversed())
         let queueItems: [PendingExportItem] = oldestFirst.map { entry in
             PendingExportItem(
-                folderPath: entry.folderPath,
+                folderPath: ExportLinkStore.link(forHref: entry.href)?.folderPath ?? entry.folderPath,
                 displayName: entry.resolvedDisplayName,
                 seekMs: nil
             )

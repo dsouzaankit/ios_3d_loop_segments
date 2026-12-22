@@ -849,6 +849,38 @@ function Write-MediaListFileSafe {
     return @{ ok = $false; attempts = 3; actualBytes = $actual }
 }
 
+# --- pCloud inbox: export requests the phone picks up over WebDAV (PCloudInbox.swift) ---
+# The PC only creates files here and the phone only deletes them.
+function Get-PhoneInboxFolder {
+    # <repo>\phone_inbox, plus its path inside pCloud. The repo must be on pCloud Drive.
+    $repo = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
+    $drive = Get-PCloudDriveRoot
+    if (-not $repo.StartsWith($drive, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "This project is not on pCloud Drive ($drive), so the phone cannot see its phone_inbox folder"
+    }
+    $dir = Join-Path $repo 'phone_inbox'
+    return @{
+        dir        = $dir
+        pcloudPath = '/' + $dir.Substring($drive.Length).Replace('\', '/').Trim('/') + '/'
+    }
+}
+
+function Write-PhoneInboxRequest {
+    param([string]$JsonBody)
+    $obj = $JsonBody | ConvertFrom-Json
+    $id = [string]$obj.id
+    if ($id -notmatch '^[A-Za-z0-9-]{8,64}$') { throw 'id is missing or not valid' }
+    if (@($obj.items).Count -lt 1) { throw 'items[] is empty' }
+    $inbox = Get-PhoneInboxFolder
+    New-Item -ItemType Directory -Force -Path $inbox.dir | Out-Null
+    $name = "$((Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss'))-$id.json"
+    # The body as received: a ConvertFrom/ConvertTo round trip could change values.
+    $w = Write-MediaListFileSafe -Path (Join-Path $inbox.dir $name) -Text $JsonBody
+    if (-not $w.ok) { throw "$name did not read back correctly (pCloud Drive)" }
+    Write-LogLine "$(Get-Date -Format o) PHONE_INBOX_WRITE $name items=$(@($obj.items).Count)"
+    return @{ ok = $true; file = $name; folderPath = $inbox.pcloudPath }
+}
+
 function Clear-WebCompanionHybridMediaList {
     # Empty media_files.txt (session start, or the popup's Clear button). No file = nothing to clear.
     param([string]$Reason = 'request')
@@ -1059,6 +1091,20 @@ while ($true) {
                 if ($msg -match 'not mounted|is not available') { $status = 503 }
                 $payload = (@{ ok = $false; error = $msg } | ConvertTo-Json -Compress)
                 Write-HttpResponse -Stream $req.Stream -StatusCode $status -Body $payload
+            }
+        } elseif ($line -match '^POST\s+/write-phone-inbox\b') {
+            # Starts exports on the phone: extension only.
+            if (-not (Test-CompanionHeader -HeaderText $req.HeaderText)) {
+                Write-HttpResponse -Stream $req.Stream -StatusCode 400 -Body '{"ok":false,"error":"missing X-LoopSegments-Companion header"}'
+            } else {
+                try {
+                    $result = Write-PhoneInboxRequest -JsonBody $req.Body
+                    Write-HttpResponse -Stream $req.Stream -StatusCode 200 -Body ($result | ConvertTo-Json -Compress)
+                } catch {
+                    $msg = "$_"
+                    Write-LogLine "$(Get-Date -Format o) PHONE_INBOX_ERROR $msg"
+                    Write-HttpResponse -Stream $req.Stream -StatusCode 400 -Body (@{ ok = $false; error = $msg } | ConvertTo-Json -Compress)
+                }
             }
         } elseif ($line -match '^POST\s+/clear-hybrid-media-list\b') {
             # Destructive: extension only (a web page cannot send this header without a preflight).

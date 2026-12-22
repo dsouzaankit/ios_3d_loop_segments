@@ -5,10 +5,17 @@ struct QueuedExportsView: View {
     @EnvironmentObject private var session: AppSession
     @ObservedObject private var pendingQueue = PendingExportQueue.shared
     @ObservedObject private var lanResolve = LANExportResolveState.shared
+    @ObservedObject private var inbox = PCloudInbox.shared
 
     var body: some View {
         NavigationStack {
             List {
+                if inbox.state == .outage || inbox.state == .login {
+                    Section {
+                        Label(inbox.message, systemImage: "exclamationmark.triangle")
+                            .font(.footnote)
+                    }
+                }
                 if pendingQueue.count > 0 {
                     Section {
                         Button("Clear queue", role: .destructive) {

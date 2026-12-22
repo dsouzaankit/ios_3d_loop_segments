@@ -883,6 +883,92 @@ extension ExportLANServer {
         }
     }
 
+    /// `{ "files": ["….json"], "folderPath"?: "/…/phone_inbox/" }`: the companion wrote these to the pCloud inbox.
+    /// Answers at once; progress is `pcloudInbox` in `status.json`.
+    static func handleInboxNudge(
+        requestHeaders: String,
+        bodyPrefix: Data,
+        connection: NWConnection,
+        done: @escaping () -> Void
+    ) {
+        receiveRequestBody(
+            on: connection,
+            requestHeaders: requestHeaders,
+            bodyPrefix: bodyPrefix,
+            maxBytes: 16_384
+        ) { result in
+            switch result {
+            case .failure(.missingContentLength):
+                sendResponse(connection: connection, status: 411, contentType: "text/plain", body: Data("Content-Length required".utf8), done: done)
+            case .failure(.payloadTooLarge):
+                sendResponse(connection: connection, status: 413, contentType: "text/plain", body: Data("Body too large".utf8), done: done)
+            case .failure(.readFailed):
+                connection.cancel()
+                done()
+            case .success(let body):
+                let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+                let files = (object?["files"] as? [String] ?? []).filter(PCloudInbox.isSafeFileName)
+                guard !files.isEmpty else {
+                    sendJSONPayload(
+                        ["status": "rejected", "message": "files[] required — inbox file names ending in .json"],
+                        connection: connection,
+                        done: done,
+                        status: 400
+                    )
+                    return
+                }
+                let folderPath = object?["folderPath"] as? String
+                Task { @MainActor in
+                    PCloudInbox.shared.nudge(files: files, folderPath: folderPath)
+                    sendJSONPayload(
+                        ["status": "checking", "pcloudInbox": PCloudInbox.statusPayload()],
+                        connection: connection,
+                        done: done,
+                        status: 202
+                    )
+                }
+            }
+        }
+    }
+
+    /// `export_queue.json` with `"inbox": true`: items the companion also left in the pCloud inbox (WebDAV outage).
+    /// They keep their ids and links, so the inbox copy is only deleted later, not exported again.
+    static func handleInboxItemsPosted(
+        _ body: Data,
+        connection: NWConnection,
+        done: @escaping () -> Void
+    ) {
+        guard let batch = try? JSONDecoder().decode(PCloudInboxBatch.self, from: body) else {
+            sendJSONPayload(
+                ["status": "rejected", "message": "inbox items need id, createdAt and items[{id, displayName, …}]"],
+                connection: connection,
+                done: done,
+                status: 400
+            )
+            return
+        }
+        let busy = ExportPlaybackState.shared.isLANExportActive
+        Task { @MainActor in
+            let inbox = PCloudInbox.shared
+            let rows = inbox.queueItems(inbox.takeNew(batch.items), batchId: batch.id)
+            guard !rows.isEmpty else {
+                sendJSONPayload(
+                    ["status": "duplicate", "accepted": 0, "message": "These exports were already received"],
+                    connection: connection,
+                    done: done
+                )
+                return
+            }
+            let queued = PendingExportQueue.queueFromREST(
+                items: rows,
+                mode: .prepend,
+                startFirst: true,
+                sessionIsBusy: busy
+            )
+            sendJSONPayload(queued.payload, connection: connection, done: done, status: queued.httpStatus)
+        }
+    }
+
     static func handleExportQueueWrite(
         requestHeaders: String,
         bodyPrefix: Data,
@@ -912,6 +998,10 @@ extension ExportLANServer {
                         body: Data("Expected JSON { \"mode\"?, \"startFirst\"?, \"items\":[{displayName, folderPath?, …}] } or { \"action\": \"remove|clear\", \"id\"? }".utf8),
                         done: done
                     )
+                    return
+                }
+                if object["inbox"] as? Bool == true {
+                    handleInboxItemsPosted(body, connection: connection, done: done)
                     return
                 }
                 if let action = (object["action"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -1085,6 +1175,7 @@ extension ExportLANServer {
             payload["exportSource"] = exportSource
         }
         payload["pendingExportQueue"] = pendingExportQueueStatusPayload()
+        payload["pcloudInbox"] = PCloudInbox.statusPayload()
         payload["pausedExports"] = pausedExportsStatusPayload()
         payload["wifiWwwProbe"] = WifiWwwProbe.currentSnapshot().statusJSON()
         payload["wanThroughput"] = WanSpeedProbe.currentSnapshot().statusJSON()

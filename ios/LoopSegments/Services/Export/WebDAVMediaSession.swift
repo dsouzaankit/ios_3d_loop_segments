@@ -47,6 +47,7 @@ enum WebDAVMediaSession {
     /// Single-file check before an export; a listing follows if it fails, so both must fit the 90 s ack wait.
     static let fileCheckStagger: TimeInterval = 3
     static let fileCheckTimeout: TimeInterval = 10
+    static let smallRequestTimeout: TimeInterval = 15
 
     static let shared: URLSession = {
         let config = URLSessionConfiguration.default
@@ -282,6 +283,21 @@ enum WebDAVMediaSession {
             var timed = request
             timed.timeoutInterval = max(2, fileCheckTimeout - Date().timeIntervalSince(startedAt))
             return try await session.data(for: timed).1
+        }
+    }
+
+    /// Small WebDAV request (inbox file GET / DELETE): fails within `smallRequestTimeout` when pCloud is down.
+    static func smallRequest(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        let startedAt = Date()
+        return try await overlappingTries(
+            maxAttempts: listingMaxAttempts,
+            stagger: fileCheckStagger
+        ) { attempt -> (Data, URLResponse) in
+            let session = attempt == 1 ? listing : makeFastFailSession()
+            defer { if attempt > 1 { session.finishTasksAndInvalidate() } }
+            var timed = request
+            timed.timeoutInterval = max(2, smallRequestTimeout - Date().timeIntervalSince(startedAt))
+            return try await session.data(for: timed)
         }
     }
 

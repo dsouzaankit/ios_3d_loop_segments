@@ -6,12 +6,21 @@ struct PendingExportItem: Codable, Identifiable, Equatable {
     var folderPath: String?
     var displayName: String
     var seekMs: Int64?
+    /// The companion request it came in with; a preempted export goes back right behind the new request.
+    var batchId: String?
 
-    init(id: String = UUID().uuidString, folderPath: String?, displayName: String, seekMs: Int64? = nil) {
+    init(
+        id: String = UUID().uuidString,
+        folderPath: String?,
+        displayName: String,
+        seekMs: Int64? = nil,
+        batchId: String? = nil
+    ) {
         self.id = id.isEmpty ? UUID().uuidString : id
         self.folderPath = folderPath
         self.displayName = displayName
         self.seekMs = seekMs
+        self.batchId = batchId
     }
 }
 
@@ -129,6 +138,38 @@ final class PendingExportQueue: ObservableObject {
         return true
     }
 
+    /// A direct-link export was paused for a new request: queue it again right behind that request's files.
+    func requeuePreempted(_ item: PendingExportItem) {
+        let newRequest = lastPopped
+        // The new request is the same file: one export is enough.
+        if let newRequest, newRequest.displayName == item.displayName { return }
+        guard !items.contains(where: { $0.id == item.id }) else { return }
+        items.insert(item, at: Self.insertIndex(in: items, behindBatch: newRequest?.batchId))
+        if items.count > Self.maxItems { items = Array(items.prefix(Self.maxItems)) }
+        persist()
+    }
+
+    nonisolated static func insertIndex(in items: [PendingExportItem], behindBatch batchId: String?) -> Int {
+        guard let batchId else { return 0 }
+        return items.firstIndex { $0.batchId != batchId } ?? items.count
+    }
+
+    /// Hand the front item to the trigger file so the runner starts it (soft-pauses a running export).
+    @discardableResult
+    func startFront() -> (httpStatus: Int, payload: [String: Any])? {
+        guard let first = popFront() else { return nil }
+        return Self.writeTrigger(for: first)
+    }
+
+    private static func writeTrigger(for item: PendingExportItem) -> (httpStatus: Int, payload: [String: Any]) {
+        LANExportTriggerControl.queueStartExportFromFolder(
+            folderPath: item.folderPath ?? "",
+            displayName: item.displayName,
+            seekMs: item.seekMs,
+            triggerId: item.id
+        )
+    }
+
     func remove(id: String) {
         let before = items.count
         items.removeAll { $0.id == id }
@@ -214,17 +255,18 @@ final class PendingExportQueue: ObservableObject {
         // Folder resolve / startExport handoff still idle — do not pop the rest of a companion batch.
         if LANExportResolveState.shared.blocksPendingDrain { return }
         if let hold = drainHoldUntil {
-            if Date() < hold { return }
-            drainHoldUntil = nil
+            if Date() < hold {
+                // pCloud WebDAV is down, but a direct link does not need it. A link that fails its check is
+                // forgotten, so the same item cannot come round again here.
+                guard let index = items.firstIndex(where: { ExportLinkStore.hasLink(id: $0.id) }) else { return }
+                let linked = items.remove(at: index)
+                items.insert(linked, at: 0)
+            } else {
+                drainHoldUntil = nil
+            }
         }
         guard let next = popFront() else { return }
-        let folder = next.folderPath ?? ""
-        let queued = LANExportTriggerControl.queueStartExportFromFolder(
-            folderPath: folder,
-            displayName: next.displayName,
-            seekMs: next.seekMs,
-            triggerId: next.id
-        )
+        let queued = Self.writeTrigger(for: next)
         SearchDebugLog.log(
             "Pending queue drain → \(next.displayName) status=\(queued.httpStatus)"
         )
@@ -277,14 +319,7 @@ final class PendingExportQueue: ObservableObject {
 
         if startFirst {
             // Pop front and write export_trigger so Runner starts it (soft-pauses if busy).
-            if let first = shared.popFront() {
-                let folder = first.folderPath ?? ""
-                let started = LANExportTriggerControl.queueStartExportFromFolder(
-                    folderPath: folder,
-                    displayName: first.displayName,
-                    seekMs: first.seekMs,
-                    triggerId: first.id
-                )
+            if let started = shared.startFront() {
                 payload["started"] = started.payload
                 payload["pendingCount"] = shared.count
                 payload["message"] = sessionIsBusy

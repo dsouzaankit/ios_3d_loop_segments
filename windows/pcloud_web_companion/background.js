@@ -18,6 +18,7 @@ const QUEST_OPEN_POLL_MS = 1000;
 const QUEST_OPEN_TIMEOUT_MS = 60000;
 const LOCAL_WRITE_HYBRID_MEDIA_LIST_URL =
   "http://127.0.0.1:18765/write-hybrid-media-list";
+const LOCAL_WRITE_PHONE_INBOX_URL = "http://127.0.0.1:18765/write-phone-inbox";
 const LOCAL_CLEAR_HYBRID_MEDIA_LIST_URL =
   "http://127.0.0.1:18765/clear-hybrid-media-list";
 /** Coalesce Ctrl+L when both chrome.commands and the page hook fire. */
@@ -2190,7 +2191,227 @@ async function tryTetheredDirectLinkExport({ url, saveName }) {
   }
 }
 
+// ---- pCloud inbox: every export request goes to the phone as a file in pCloud ----
+// The sink writes <repo>/phone_inbox/<time>-<id>.json (PCloudInbox.swift reads it over WebDAV and deletes it).
+// Each item has its pCloud path plus a direct link and the internet IP the link was signed for; the phone uses
+// the link while it has that same IP, else the path. If the phone's LAN server is up, a nudge makes it look now;
+// otherwise it looks at its next foreground. Only when the phone reports a WebDAV outage are the items POSTed.
+const PHONE_INBOX_SEEN_KEY = "phoneInboxSupported";
+const PHONE_INBOX_MAX_ITEMS = 50; // PendingExportQueue.maxItems
+const PHONE_INBOX_WAIT_MS = 100 * 1000;
+const PHONE_INBOX_LINK_WORKERS = 4;
+
+function phoneAuthHeaders(cfg) {
+  return {
+    Authorization: basicAuthHeader(cfg.webdavUser, cfg.webdavPassword),
+    "Content-Type": "application/json",
+  };
+}
+
+/**
+ * "inbox": the app is up and reads the pCloud inbox. "legacy": it is up but older than build 498 (or refuses the
+ * LAN login, which the POST route reports). "offline": no Loop Segments server there. The iPhone SOCKS server's
+ * debug page also uses port 8765, so any other answer counts as offline.
+ */
+async function phoneInboxMode(cfg) {
+  try {
+    const res = await fetchPhoneLan(`${lanBaseUrl(cfg)}/status.json`, {
+      method: "GET",
+      headers: phoneAuthHeaders(cfg),
+    });
+    if (res.status === 401 || res.status === 403) return "legacy";
+    if (!res.ok) return "offline";
+    const s = JSON.parse(await res.text());
+    if (s?.pcloudInbox) {
+      await chrome.storage.local.set({ [PHONE_INBOX_SEEN_KEY]: true });
+      return "inbox";
+    }
+    return s?.pendingExportQueue ? "legacy" : "offline";
+  } catch {
+    return "offline";
+  }
+}
+
+/** The internet IP pCloud sees for this browser (through its proxy, like the links), or null. */
+async function pcloudSeenWanIp() {
+  for (const host of ["api.pcloud.com", "eapi.pcloud.com"]) {
+    try {
+      const j = await (await fetch(`https://${host}/getip`, { cache: "no-store" })).json();
+      if (j?.result === 0 && j.ip) return String(j.ip);
+    } catch {
+      // next host
+    }
+  }
+  return null;
+}
+
+/** Inbox rows for export items ({ displayName, folderPath, fileId?, url? }), each with a direct link when possible. */
+async function buildPhoneInboxItems(items) {
+  const wanIp = await pcloudSeenWanIp();
+  const rows = items.map((it) => ({
+    id: it.id || crypto.randomUUID(),
+    displayName: it.displayName,
+    folderPath: listingFolderPath(it.folderPath),
+  }));
+  let next = 0;
+  const work = async () => {
+    while (next < items.length) {
+      const i = next++;
+      const link = items[i].url
+        ? { url: items[i].url, expiresAt: null }
+        : items[i].fileId
+          ? await pcloudGetFileLink(items[i].fileId, null)
+          : {};
+      if (!link.url) continue; // path only
+      rows[i].url = link.url;
+      if (link.expiresAt) rows[i].urlExpiresAt = link.expiresAt;
+      if (wanIp) rows[i].urlWanIP = wanIp;
+    }
+  };
+  // Without the IP the phone cannot tell whether a link is for it, and would skip it.
+  if (wanIp) await Promise.all(Array.from({ length: PHONE_INBOX_LINK_WORKERS }, work));
+  return rows;
+}
+
+async function writePhoneInboxFile(batch) {
+  const res = await fetch(LOCAL_WRITE_PHONE_INBOX_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-LoopSegments-Companion": "1" },
+    body: JSON.stringify(batch),
+    cache: "no-store",
+  });
+  const j = await res.json().catch(() => null);
+  if (!j?.ok) throw new Error(j?.error || `HTTP ${res.status}`);
+  return j;
+}
+
+/** Nudge the phone and wait until it took the batch: "imported", or why not (its `pcloudInbox.state`). */
+async function nudgePhoneInbox(cfg, batch, written) {
+  try {
+    const res = await fetchPhoneLan(`${lanBaseUrl(cfg)}/inbox_nudge.json`, {
+      method: "POST",
+      headers: phoneAuthHeaders(cfg),
+      body: JSON.stringify({ files: [written.file], folderPath: written.folderPath }),
+    });
+    if (!res.ok) return { state: "failed", message: `HTTP ${res.status}` };
+  } catch {
+    return { state: "offline_app", message: "the app stopped answering" };
+  }
+  const started = Date.now();
+  let last = null;
+  while (Date.now() - started < PHONE_INBOX_WAIT_MS) {
+    await new Promise((r) => setTimeout(r, 2000));
+    try {
+      const res = await fetchPhoneLan(`${lanBaseUrl(cfg)}/status.json`, {
+        method: "GET",
+        headers: phoneAuthHeaders(cfg),
+      });
+      last = JSON.parse(await res.text())?.pcloudInbox || last;
+    } catch {
+      continue; // relay/direct may flap
+    }
+    if (last?.importedBatchIds?.includes(batch.id)) return { state: "imported", message: last.message };
+    if (last && !["checking", "ok", "idle"].includes(last.state)) return last;
+  }
+  return { state: "timeout", message: last?.message || "no answer" };
+}
+
+/** WebDAV outage on the phone: send the same items, same ids, straight to its queue. */
+async function postPhoneInboxBatch(cfg, batch) {
+  const endpoint = `${lanBaseUrl(cfg)}/export_queue.json`;
+  const res = await fetchPhoneLan(endpoint, {
+    method: "POST",
+    headers: phoneAuthHeaders(cfg),
+    body: JSON.stringify(batch),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`Loop Segments API ${res.status}: ${text.slice(0, 300)}`);
+  return res.status;
+}
+
+/**
+ * Hand export items to the phone through the pCloud inbox. Returns null when the older POST routes must be used
+ * (app older than build 498, or never seen with inbox support), else an api result for the capture flow.
+ */
+async function sendViaPhoneInbox(items) {
+  let cfg;
+  try {
+    cfg = await loadLanConfig();
+  } catch {
+    return null;
+  }
+  const mode = await phoneInboxMode(cfg);
+  if (mode === "legacy") return null;
+  if (mode === "offline") {
+    const seen = await chrome.storage.local.get(PHONE_INBOX_SEEN_KEY);
+    if (!seen[PHONE_INBOX_SEEN_KEY]) return null;
+  }
+
+  const kept = items.slice(0, PHONE_INBOX_MAX_ITEMS);
+  const batch = {
+    version: 1,
+    inbox: true,
+    id: crypto.randomUUID(),
+    createdAt: Date.now() / 1000,
+    items: await buildPhoneInboxItems(kept),
+  };
+  const label = kept.length === 1 ? kept[0].displayName : `${kept.length} files`;
+  const log = (ok, message, extra = {}) =>
+    appendRestLog({
+      phase: "phone_inbox",
+      ok,
+      silent: true,
+      batchId: batch.id,
+      saveName: label,
+      itemCount: kept.length,
+      withLink: batch.items.filter((i) => i.url).length,
+      message,
+      ...extra,
+    });
+  if (kept.length < items.length) {
+    await log(false, `the phone's queue holds ${PHONE_INBOX_MAX_ITEMS}: left out ${items.length - kept.length} file(s)`);
+  }
+
+  let written = null;
+  try {
+    written = await writePhoneInboxFile(batch);
+    await log(true, `written to pCloud: ${written.file}`);
+  } catch (err) {
+    await log(false, "could not write the inbox file", { error: String(err?.message || err) });
+    if (mode === "offline") return null; // the local pending list retries for a few minutes
+  }
+
+  let outcome = { state: "offline_app" };
+  if (mode === "inbox") {
+    outcome = written ? await nudgePhoneInbox(cfg, batch, written) : { state: "outage" };
+  }
+  if (outcome.state === "outage") {
+    try {
+      const status = await postPhoneInboxBatch(cfg, batch);
+      await log(true, "pCloud WebDAV is not used now: items POSTed to the phone", { httpStatus: status });
+      outcome = { state: "imported" };
+    } catch (err) {
+      await log(false, "POST to the phone failed", { error: String(err?.message || err) });
+      if (!written) throw err;
+    }
+  }
+  if (outcome.state === "imported") {
+    await log(true, "the phone took the request");
+    // The first item starts at once under its own id, so the usual ack wait applies.
+    return { cfg, status: 202, mode: "inbox", payload: { triggerId: batch.items[0].id } };
+  }
+  await log(outcome.state === "offline_app", `waiting in pCloud (${outcome.state})`, { detail: outcome.message });
+  await notifyUser(
+    "Loop Segments: saved to pCloud",
+    outcome.state === "login"
+      ? `${label}: sign in to pCloud in the phone app, then it starts.`
+      : `${label}: starts when you next open the phone app.`
+  );
+  return { cfg, status: 202, mode: "inbox", deferred: true, payload: null };
+}
+
 // ---- Multi-select on the iPhone hotspot: companion-side queue of direct-link exports ----
+// Only for phone apps older than build 498 (no pCloud inbox).
 // The phone's own FIFO only holds WebDAV (folder) items, and signed links expire, so the companion
 // keeps the list and asks pCloud for a fresh link (getfilelink, the call behind Open Original)
 // only when it sends the next item: the first at once, each next one after the phone's
@@ -2257,7 +2478,11 @@ async function pcloudGetFileLink(fileId, preferredHost) {
         const j = await res.json();
         if (j?.result === 0 && Array.isArray(j.hosts) && j.hosts.length && j.path) {
           rememberGoodPcloudApiHost(host);
-          return { url: `https://${j.hosts[0]}${j.path}` };
+          const expires = Date.parse(j.expires || "");
+          return {
+            url: `https://${j.hosts[0]}${j.path}`,
+            expiresAt: Number.isFinite(expires) ? expires / 1000 : null,
+          };
         }
         errors.push(`${host} result=${j?.result}${j?.error ? ` ${j.error}` : ""}`);
       } catch (err) {
@@ -3808,10 +4033,20 @@ async function runArchiveQueuePipeline({ url, filename, referrer, downloadId }) 
     return;
   }
 
-  // iPhone hotspot: the companion keeps the list and sends each file by direct link (no WebDAV).
+  let api = null;
+  let apiError = null;
+  let lanCfg = null;
+  try {
+    api = await sendViaPhoneInbox(items);
+    lanCfg = api?.cfg || null;
+  } catch (err) {
+    apiError = String(err && err.message ? err.message : err);
+  }
+
+  // App without the inbox, iPhone hotspot: the companion keeps the list and sends each file by direct link.
   try {
     const tetherCfg = await loadLanConfig();
-    if (isIosHotspotHost(tetherCfg.phoneLanHost) && items.every((i) => i.fileId)) {
+    if (!api && !apiError && isIosHotspotHost(tetherCfg.phoneLanHost) && items.every((i) => i.fileId)) {
       await enqueueDirectLinkItems(items);
       await openLanBrowse(tetherCfg);
       try {
@@ -3840,14 +4075,13 @@ async function runArchiveQueuePipeline({ url, filename, referrer, downloadId }) 
     // no LAN config: the WebDAV queue below reports it
   }
 
-  let api = null;
-  let apiError = null;
-  let lanCfg = null;
-  try {
-    api = await postLanExportQueue(items, { mode: "prepend", startFirst: true });
-    lanCfg = api.cfg || null;
-  } catch (err) {
-    apiError = String(err && err.message ? err.message : err);
+  if (!api && !apiError) {
+    try {
+      api = await postLanExportQueue(items, { mode: "prepend", startFirst: true });
+      lanCfg = api.cfg || null;
+    } catch (err) {
+      apiError = String(err && err.message ? err.message : err);
+    }
   }
 
   if (!lanCfg) {
@@ -3975,8 +4209,40 @@ async function runCapturePipeline({ url, filename, referrer, downloadId }) {
   let apiError = null;
   let lanCfg = null;
 
-  // On the iPhone hotspot the signed link beats WebDAV (works through WebDAV outages).
-  const directApi = await tryTetheredDirectLinkExport({ url, saveName: filename });
+  // A repeat Download signs a new link; sending it again would restart the file.
+  const sentMinutesAgo = await directLinkSentMinutesAgo(filename);
+  if (sentMinutesAgo !== null) {
+    lanCfg = await loadLanConfig().catch(() => null);
+    if (sentMinutesAgo < 3 || (lanCfg && (await phoneIsExportingName(lanCfg, filename)))) {
+      await appendRestLog({
+        phase: "phone_inbox",
+        ok: true,
+        saveName: filename,
+        message: `skipped — ${filename} was sent ${sentMinutesAgo} min ago`,
+      });
+      return;
+    }
+  }
+  let directApi = null;
+  try {
+    directApi = await sendViaPhoneInbox([
+      {
+        displayName: filename,
+        folderPath: folder.folderPath,
+        url: isPcloudCdnFileUrl(url) ? url : null,
+      },
+    ]);
+    if (directApi) await rememberDirectLinkSent(filename);
+  } catch (err) {
+    await appendRestLog({
+      phase: "phone_inbox",
+      ok: false,
+      saveName: filename,
+      error: String(err && err.message ? err.message : err),
+    });
+  }
+  // App without the inbox: on the iPhone hotspot the signed link beats WebDAV (works through WebDAV outages).
+  if (!directApi) directApi = await tryTetheredDirectLinkExport({ url, saveName: filename });
   if (directApi?.skipped) {
     // Same file already sent by direct link: no repost (URL nor WebDAV folder) that would restart it.
     return;

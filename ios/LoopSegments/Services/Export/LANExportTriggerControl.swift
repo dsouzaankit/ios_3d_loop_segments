@@ -386,7 +386,11 @@ enum LANExportTriggerControl {
             let fileName = startExportFileName(from: trigger)
             let folderRaw = trigger.folderPath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let hrefItem = webDAVItem(from: trigger)
-            if let fileName, !folderRaw.isEmpty {
+            if let credentials,
+               let linkItem = await ExportLinkStore.usableItem(forId: trigger.id, region: credentials.region) {
+                item = linkItem
+                resolveNote = "direct link"
+            } else if let fileName, !folderRaw.isEmpty {
                 guard let credentials else {
                     writeAck(
                         command: trigger.command.rawValue,
@@ -403,8 +407,10 @@ enum LANExportTriggerControl {
                         credentials: credentials
                     )
                     resolveNote = "folder list"
+                    PCloudInbox.shared.noteWebDAVWorks()
                 } catch {
                     let folderError = error.localizedDescription
+                    PCloudInbox.shared.noteWebDAVFailure(error)
                     if WebDAVMediaSession.isPCloudUnreachable(error) {
                         let kept = PendingExportQueue.shared.holdForPCloudOutage(
                             triggerId: trigger.id,

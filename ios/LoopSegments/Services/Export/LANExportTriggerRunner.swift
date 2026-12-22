@@ -13,6 +13,7 @@ enum LANExportTriggerRunner {
 
     static func setAppActive(_ active: Bool, session: AppSession) {
         sessionRef = session
+        PCloudInbox.shared.session = session
         installKickObserver()
         ExportAutoLockCoordinator.setAppActive(active)
         let shouldRun = active && ExportLANServer.isEnabled && LANExportTriggerControl.isEnabled
@@ -63,6 +64,7 @@ enum LANExportTriggerRunner {
         if tickRunning { return }
         tickRunning = true
         defer { tickRunning = false }
+        PCloudInbox.shared.retryIfDue()
         let reference = LANExportContext.referenceOrActive(from: session)
             ?? WebDAVItem(href: "/", name: "Root", isDirectory: true, contentLength: nil)
         let note = await LANExportTriggerControl.pollAndConsume(
