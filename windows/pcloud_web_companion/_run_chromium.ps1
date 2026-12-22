@@ -2450,7 +2450,15 @@ function Invoke-PauseRunningExportOnFinish {
 
 function Invoke-CompanionPcHolds {
     param([switch] $Hold)
-    Invoke-WindowsToolsSessionHolds -Hold:$Hold -HolderPid $PID `
+    # Windows can join the iPhone hotspot by itself while the companion reaches the phone over a router.
+    # Then no hotspot hold: each change of its file opens Files on the phone. Release always runs.
+    $skipHotspot = ''
+    if ($Hold) {
+        $phoneHost = Get-LanConfigPhoneHost
+        if (-not $phoneHost) { $skipHotspot = 'no phone address' }
+        elseif ($phoneHost -notlike '172.20.*') { $skipHotspot = "phone is at $phoneHost, not on its hotspot" }
+    }
+    Invoke-WindowsToolsSessionHolds -Hold:$Hold -HolderPid $PID -SkipHotspot $skipHotspot `
         -SkipRgbWebcam $(if ($KeepRgbWebcam) { '-KeepRgbWebcam' }) -SkipPcAwake $(if ($AllowPcSleep) { '-AllowPcSleep' })
 }
 

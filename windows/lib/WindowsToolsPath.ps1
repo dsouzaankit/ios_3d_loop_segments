@@ -56,12 +56,13 @@ function Invoke-WindowsToolsSessionHolds {
         [Parameter(Mandatory = $true)][int] $HolderPid,
         [string] $SkipRgbWebcam = '',
         [string] $SkipPcAwake = '',
+        [string] $SkipHotspot = '',
         [string] $Prefix = '[run] '
     )
     try {
         $path = Get-WindowsToolsScript -Name 'Invoke-SessionHolds.ps1'
         if (-not $path) { throw 'windows_tools\Invoke-SessionHolds.ps1 not found (set WINDOWS_TOOLS_REPO)' }
-        $a = @{ HolderPid = $HolderPid; SkipRgbWebcam = $SkipRgbWebcam; SkipPcAwake = $SkipPcAwake; Prefix = $Prefix }
+        $a = @{ HolderPid = $HolderPid; SkipRgbWebcam = $SkipRgbWebcam; SkipPcAwake = $SkipPcAwake; SkipHotspot = $SkipHotspot; Prefix = $Prefix }
         if ($Hold) { $a.Hold = $true; $a.HolderName = 'Loop Segments companion' } else { $a.Release = $true }
         & $path @a
     } catch {
