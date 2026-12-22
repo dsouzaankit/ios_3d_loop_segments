@@ -2836,7 +2836,7 @@ if ($null -eq $verify) {
 Write-Host "[run] Chromium started (fresh tabs + download history; cookies kept)."
 Write-Host "[run] pCloud downloads -> clipboard + Loop Segments export (pCloud inbox)"
 Write-Host "[run] Remaining setup (Virtual Desktop / USB / phone LAN recover / rclone) continues in this window."
-Write-Host "[run] If the app LAN page is down, the extension queues exports (~5 min) then denies them (desktop notification)."
+Write-Host "[run] If the app LAN page is down, exports wait in the pCloud inbox until you next open the phone app (desktop notification)."
 
 $script:CompanionBrowserStarted = $true
 if (-not $DetachChromium) {
