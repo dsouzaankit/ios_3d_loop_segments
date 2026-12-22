@@ -1802,7 +1802,7 @@ async function phoneIsExportingName(cfg, saveName) {
 }
 
 // ---- pCloud inbox: every export request goes to the phone as a file in pCloud ----
-// The request is <repo>/phone_inbox/<time>-<id>.json (PCloudInbox.swift reads it over WebDAV and deletes it),
+// The request is <repo>/phone_inbox/<time>-<id>.json (PCloudInbox.swift reads it over WebDAV; it and this worker both delete it once received),
 // uploaded with the pCloud web login. If that fails, the sink writes it on pCloud Drive, whose own upload can
 // take from half a minute to several minutes.
 // Each item has its pCloud path plus a direct link and the internet IP the link was signed for; the phone uses
@@ -2051,6 +2051,7 @@ async function sendViaPhoneInbox(items) {
   }
   if (outcome.state === "imported") {
     await log(true, "the phone took the request");
+    if (written) await deleteInboxFiles(written.folderPath, [written.file]);
     // The first item starts at once under its own id, so the usual ack wait applies.
     return { cfg, status: 202, mode: "inbox", payload: { triggerId: batch.items[0].id } };
   }
@@ -2070,8 +2071,9 @@ async function sendViaPhoneInbox(items) {
 // Read only when the popup asks. Resend nudges the app with the file names, so it need not list the folder (slow, and
 // it can time out). If the app then reports a WebDAV outage, the items are POSTed with new links. The phone skips ids
 // it already received, so a second Resend does not export twice.
-const INBOX_POSTED_KEY = "phoneInboxPosted"; // batch ids sent by POST; their files stay until the phone's WebDAV works
+const INBOX_POSTED_KEY = "phoneInboxPosted"; // batch ids sent by POST; a file still there could not be deleted
 const INBOX_POPUP_MAX_FILES = 20; // the app reports its last 20 imported batches
+const INBOX_FILE_RE = /^\d{8}-\d{6}-([A-Za-z0-9-]{8,64})\.json$/;
 let inboxResendBusy = false;
 
 async function inboxPostedIds() {
@@ -2100,7 +2102,7 @@ async function listWaitingInboxFiles(folderPath) {
           .map((e) => ({
             file: String(e.name || ""),
             fileId: e.fileid,
-            id: /^\d{8}-\d{6}-([A-Za-z0-9-]{8,64})\.json$/.exec(e.name || "")?.[1],
+            id: INBOX_FILE_RE.exec(e.name || "")?.[1],
           }))
           .filter((f) => !!f.id && f.fileId != null)
           .sort((a, b) => (a.file < b.file ? 1 : -1));
@@ -2108,6 +2110,51 @@ async function listWaitingInboxFiles(folderPath) {
         const text = String(err?.message || err);
         if (text.startsWith("listfolder result=2005")) return []; // no such folder: nothing was ever written
         errors.push(`${host} ${text}`);
+      }
+    }
+  }
+  throw new Error(errors.slice(0, 3).join("; ") || "no pCloud web session");
+}
+
+/**
+ * Delete request files the phone has confirmed (its own WebDAV delete can fail or come much later). Only ever call
+ * this with confirmed ones: the file is the only copy of a request the phone has not taken.
+ */
+async function deleteInboxFiles(folderPath, files) {
+  const failed = [];
+  for (const file of files) {
+    try {
+      await deleteInboxFile(folderPath, file);
+    } catch (err) {
+      failed.push(`${file}: ${err?.message || err}`);
+    }
+  }
+  await appendRestLog({
+    phase: "phone_inbox_delete",
+    ok: !failed.length,
+    silent: true,
+    files,
+    message: `${files.length - failed.length} of ${files.length} received request file(s) deleted from pCloud`,
+    ...(failed.length ? { error: failed.join("; ") } : {}),
+  });
+}
+
+async function deleteInboxFile(folderPath, file) {
+  if (!INBOX_FILE_RE.test(file)) throw new Error("not a request file");
+  const path = `${folderPath.replace(/\/+$/, "")}/${file}`;
+  const errors = [];
+  for (const cand of (await readAuthCandidatesFromCookies()).slice(0, 4)) {
+    for (const host of pcloudApiHosts(cand.apiHost, null)) {
+      try {
+        const res = await fetch(
+          `https://${host}/deletefile?path=${encodeURIComponent(path)}&auth=${encodeURIComponent(cand.auth)}`,
+          { method: "POST", signal: AbortSignal.timeout(10000) }
+        );
+        const j = await res.json();
+        if (j?.result === 0 || j?.result === 2009) return; // 2009: the phone deleted it first
+        errors.push(`${host} result=${j?.result}${j?.error ? ` ${j.error}` : ""}`);
+      } catch (err) {
+        errors.push(`${host} ${err?.name || "error"}`);
       }
     }
   }
@@ -2168,26 +2215,26 @@ async function withNewLinks(items, wanIp) {
   return rows;
 }
 
-/** WebDAV outage: the requests that fit in the phone's queue, in one POST (newest first). Returns how many. */
+/** WebDAV outage: the requests that fit in the phone's queue, in one POST (newest first). Returns the ones sent. */
 async function postWaitingInboxFiles(cfg, waiting) {
   const res = await fetchPhoneLan(`${lanBaseUrl(cfg)}/status.json`, { method: "GET", headers: phoneAuthHeaders(cfg) });
   if (!res.ok) throw new Error(`status.json HTTP ${res.status}`);
   const wanIp = await pcloudSeenWanIp();
   if (!wanIp) throw new Error("this PC's internet IP is unknown, so the phone could not use the links");
   let room = PHONE_INBOX_MAX_ITEMS - (Number(JSON.parse(await res.text())?.pendingExportQueue?.count) || 0);
-  const ids = [];
+  const sent = [];
   const items = [];
   for (const f of waiting) {
     const batch = await readWaitingInboxFile(f.fileId);
     if (batch.items.length > room) break;
     room -= batch.items.length;
-    ids.push(f.id);
+    sent.push(f);
     items.push(...(await withNewLinks(batch.items, wanIp)));
   }
-  if (!ids.length) throw new Error("the phone's queue has no room");
-  await postPhoneInboxBatch(cfg, { version: 1, inbox: true, id: ids[0], createdAt: Date.now() / 1000, items });
-  await rememberInboxPosted(ids);
-  return ids.length;
+  if (!sent.length) throw new Error("the phone's queue has no room");
+  await postPhoneInboxBatch(cfg, { version: 1, inbox: true, id: sent[0].id, createdAt: Date.now() / 1000, items });
+  await rememberInboxPosted(sent.map((f) => f.id));
+  return sent;
 }
 
 /** Popup Resend: hand these waiting files to the phone now. { ok, message } */
@@ -2217,12 +2264,16 @@ async function resendWaitingInboxInner(names) {
     .slice(0, INBOX_POPUP_MAX_FILES);
   if (!waiting.length) return { ok: true, message: "no longer waiting: the phone already took it" };
   const outcome = await nudgePhoneInbox(cfg, waiting.map((f) => f.id), waiting.map((f) => f.file), folderPath);
-  if (outcome.state === "imported") return { ok: true, message: `the phone took ${waiting.length} request(s)` };
+  if (outcome.state === "imported") {
+    await deleteInboxFiles(folderPath, waiting.map((f) => f.file));
+    return { ok: true, message: `the phone took ${waiting.length} request(s)` };
+  }
   if (outcome.state === "outage") {
     const sent = await postWaitingInboxFiles(cfg, waiting);
+    await deleteInboxFiles(folderPath, sent.map((f) => f.file));
     return {
-      ok: sent === waiting.length,
-      message: `pCloud WebDAV is down on the phone: ${sent} of ${waiting.length} request(s) sent directly`,
+      ok: sent.length === waiting.length,
+      message: `pCloud WebDAV is down on the phone: ${sent.length} of ${waiting.length} request(s) sent directly`,
     };
   }
   return { ok: false, message: `still waiting (${outcome.state}): ${outcome.message || "no details"}` };

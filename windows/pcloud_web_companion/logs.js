@@ -178,7 +178,7 @@ function inboxRow(request) {
     }
     line(`requested ${new Date(request.createdAt * 1000).toLocaleString()}`, "sub");
   }
-  if (request.posted) line("already sent directly; the phone deletes this file once its WebDAV works", "sub");
+  if (request.posted) line("already sent directly, but this file could not be deleted; Resend tries again", "sub");
   const btn = document.createElement("button");
   btn.textContent = "Resend";
   btn.addEventListener("click", () => void resendInbox([request.file], btn));
@@ -229,7 +229,6 @@ async function resendInbox(files, btn) {
   btn.classList.add("sending");
   await withInbox(`Resending ${files.length} request(s) to the phone (up to 2 min)…`, async () => {
     const result = await chrome.runtime.sendMessage({ type: "phone-inbox-resend", files });
-    if (result?.ok) await new Promise((r) => setTimeout(r, 2000)); // the phone deletes the file just after taking it
     await readInbox().catch(() => {});
     return `Resend: ${result?.message || "failed"}`;
   });
