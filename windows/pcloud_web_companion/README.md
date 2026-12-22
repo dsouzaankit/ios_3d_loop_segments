@@ -1,6 +1,6 @@
 # Loop Segments PC companion (`pcloud_web_companion`)
 
-Windows **PC companion** for Loop Segments: Chromium + MV3 extension (folder still `pcloud_web_companion`) that intercepts pCloud downloads, cancels the **downloads shelf**, copies the URL + filename, and queues an export on the Loop Segments iOS LAN API, plus Quest control, rclone, and related session hooks. **CDN view tabs stay open** (Open Original / inline play). “Web companion” in older notes means this same module — not a browser on Quest or iOS.
+Windows **PC companion** for Loop Segments: Chromium + MV3 extension (folder still `pcloud_web_companion`) that intercepts pCloud downloads, cancels the **downloads shelf**, copies the URL + filename, and hands the export to the Loop Segments app through a pCloud inbox, plus Quest control, rclone, and related session hooks. **CDN view tabs stay open** (Open Original / inline play). “Web companion” in older notes means this same module — not a browser on Quest or iOS.
 
 ## What it does
 

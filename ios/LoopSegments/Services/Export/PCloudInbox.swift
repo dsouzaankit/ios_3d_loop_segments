@@ -1,7 +1,7 @@
 import Foundation
 
-/// One companion request: a file in the pCloud inbox folder. The PC only creates these files and the phone only
-/// deletes them, so neither can overwrite the other's change.
+/// One companion request: a file in the pCloud inbox folder. Files are never changed after creation, only
+/// deleted once received (by the phone or the companion), so neither side can overwrite the other's change.
 struct PCloudInboxBatch: Decodable {
     struct Item: Decodable {
         var id: String

@@ -1751,39 +1751,39 @@ function isIosHotspotHost(host) {
 
 // Each Download signs a new link for the same file, so the exact-href dedupe misses it, and a second send
 // restarts that file. Skip it by file name.
-const DIRECT_LINK_SENT_KEY = "directLinkSentByName";
-const DIRECT_LINK_DEDUP_MS = 30 * 60 * 1000;
+const SENT_NAMES_KEY = "sentByName";
+const SENT_NAME_DEDUP_MS = 30 * 60 * 1000;
 
-function directLinkNameKey(saveName) {
+function sentNameKey(saveName) {
   return String(saveName || "").trim().toLowerCase();
 }
 
-/** Minutes since this file was last sent (inbox or direct link), or null if not within the dedupe window. */
-async function directLinkSentMinutesAgo(saveName) {
-  const key = directLinkNameKey(saveName);
+/** Minutes since this file was last sent to the phone, or null if not within the dedupe window. */
+async function sentMinutesAgoByName(saveName) {
+  const key = sentNameKey(saveName);
   if (!key) return null;
   try {
-    const data = await chrome.storage.session.get(DIRECT_LINK_SENT_KEY);
-    const at = (data[DIRECT_LINK_SENT_KEY] || {})[key];
-    if (!at || Date.now() - at > DIRECT_LINK_DEDUP_MS) return null;
+    const data = await chrome.storage.session.get(SENT_NAMES_KEY);
+    const at = (data[SENT_NAMES_KEY] || {})[key];
+    if (!at || Date.now() - at > SENT_NAME_DEDUP_MS) return null;
     return Math.max(0, Math.round((Date.now() - at) / 60000));
   } catch {
     return null;
   }
 }
 
-async function rememberDirectLinkSent(saveName) {
-  const key = directLinkNameKey(saveName);
+async function rememberSentName(saveName) {
+  const key = sentNameKey(saveName);
   if (!key) return;
   try {
-    const data = await chrome.storage.session.get(DIRECT_LINK_SENT_KEY);
-    const map = data[DIRECT_LINK_SENT_KEY] || {};
+    const data = await chrome.storage.session.get(SENT_NAMES_KEY);
+    const map = data[SENT_NAMES_KEY] || {};
     const now = Date.now();
     for (const [k, at] of Object.entries(map)) {
-      if (now - at > DIRECT_LINK_DEDUP_MS) delete map[k];
+      if (now - at > SENT_NAME_DEDUP_MS) delete map[k];
     }
     map[key] = now;
-    await chrome.storage.session.set({ [DIRECT_LINK_SENT_KEY]: map });
+    await chrome.storage.session.set({ [SENT_NAMES_KEY]: map });
   } catch {
     // ignore
   }
@@ -1795,18 +1795,19 @@ async function phoneIsExportingName(cfg, saveName) {
   if (!src) return false;
   const phase = String(src.phase || "").toLowerCase();
   return (
-    directLinkNameKey(src.displayName) === directLinkNameKey(saveName) &&
+    sentNameKey(src.displayName) === sentNameKey(saveName) &&
     (phase === "running" || phase === "resolving" || phase === "starting")
   );
 }
 
 // ---- pCloud inbox: every export request goes to the phone as a file in pCloud ----
-// The request is <repo>/phone_inbox/<time>-<id>.json (PCloudInbox.swift reads it over WebDAV; it and this worker both delete it once received),
-// uploaded with the pCloud web login. If that fails, the sink writes it on pCloud Drive, whose own upload can
-// take from half a minute to several minutes.
+// The request is <repo>/phone_inbox/<time>-<id>.json, uploaded with the pCloud web login. If that fails, the sink
+// writes it on pCloud Drive, whose own upload can take from half a minute to several minutes. PCloudInbox.swift
+// reads it over WebDAV; the app and this worker both delete it once received.
 // Each item has its pCloud path plus a direct link and the internet IP the link was signed for; the phone uses
 // the link while it has that same IP, else the path. If the phone's LAN server is up, a nudge makes it look now;
-// otherwise it looks at its next foreground, or when the popup's Resend is clicked. Only when the phone reports a WebDAV outage are the items POSTed.
+// otherwise it looks at its next foreground, or when the popup's Resend is clicked. The items are POSTed only when
+// the phone reports a WebDAV outage or the file could not be written.
 const PHONE_INBOX_MAX_ITEMS = 50; // PendingExportQueue.maxItems
 const PHONE_INBOX_WAIT_MS = 100 * 1000;
 const PHONE_INBOX_LINK_WORKERS = 4;
@@ -2052,7 +2053,7 @@ async function sendViaPhoneInbox(items) {
     await log(true, "the phone took the request");
     if (written) await deleteInboxFiles(written.folderPath, [written.file]);
     // The first item starts at once under its own id, so the usual ack wait applies.
-    return { cfg, status: 202, mode: "inbox", payload: { triggerId: batch.items[0].id } };
+    return { cfg, status: 202, payload: { triggerId: batch.items[0].id } };
   }
   await log(outcome.state === "offline_app", `waiting in pCloud (${outcome.state})`, { detail: outcome.message });
   await notifyUser(
@@ -2063,7 +2064,7 @@ async function sendViaPhoneInbox(items) {
         ? `${label}: starts when you next open the phone app. The phone refused this PC's LAN password (webdavPassword).`
         : `${label}: starts when you next open the phone app, or with Resend in the extension popup.`
   );
-  return { cfg, status: 202, mode: "inbox", deferred: true, payload: null };
+  return { cfg, status: 202, deferred: true, payload: null };
 }
 
 // ---- Popup: requests still waiting in the pCloud inbox, and Resend ----
@@ -2685,18 +2686,6 @@ async function waitForExportAck({
       : "LAN queued but the app did not consume the trigger"
   );
   return last;
-}
-
-async function maybeWaitForExportAck(api, extra = {}) {
-  if (!api || api.deferred || !api.cfg) return null;
-  const triggerId = api.payload && api.payload.triggerId;
-  if (!triggerId) return null;
-  return waitForExportAck({
-    cfg: api.cfg,
-    triggerId,
-    saveName: extra.saveName || api.payload.displayName || null,
-    folderPath: extra.folderPath || api.payload.folderPath || null,
-  });
 }
 
 function isArchiveDownload(filename, url) {
@@ -3538,7 +3527,7 @@ async function runArchiveQueuePipeline({ url, filename, referrer, downloadId }) 
   let lanCfg = null;
   try {
     api = await sendViaPhoneInbox(items);
-    lanCfg = api?.cfg || null;
+    lanCfg = api.cfg;
   } catch (err) {
     apiError = String(err && err.message ? err.message : err);
   }
@@ -3671,7 +3660,7 @@ async function runCapturePipeline({ url, filename, referrer, downloadId }) {
 
   // Repeat of the same file (sent < 3 min ago, or < 30 min ago and the phone is exporting it now): skip it.
   // A re-send after a phone restart or a failed export still goes through.
-  const sentMinutesAgo = await directLinkSentMinutesAgo(filename);
+  const sentMinutesAgo = await sentMinutesAgoByName(filename);
   if (sentMinutesAgo !== null) {
     lanCfg = await loadLanConfig().catch(() => null);
     if (sentMinutesAgo < 3 || (lanCfg && (await phoneIsExportingName(lanCfg, filename)))) {
@@ -3693,7 +3682,7 @@ async function runCapturePipeline({ url, filename, referrer, downloadId }) {
       },
     ]);
     lanCfg = api.cfg;
-    await rememberDirectLinkSent(filename);
+    await rememberSentName(filename);
   } catch (err) {
     apiError = String(err && err.message ? err.message : err);
     await appendRestLog({ phase: "phone_inbox", ok: false, saveName: filename, error: apiError });
@@ -3718,7 +3707,9 @@ async function runCapturePipeline({ url, filename, referrer, downloadId }) {
   }
 
   if (api && !api.deferred) {
-    await maybeWaitForExportAck(api, {
+    await waitForExportAck({
+      cfg: api.cfg,
+      triggerId: api.payload.triggerId,
       saveName: filename,
       folderPath: folder.folderPath,
     });

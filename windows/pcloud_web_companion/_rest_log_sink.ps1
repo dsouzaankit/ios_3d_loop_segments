@@ -850,7 +850,7 @@ function Write-MediaListFileSafe {
 }
 
 # --- pCloud inbox: export requests the phone picks up over WebDAV (PCloudInbox.swift) ---
-# The PC only creates files here and the phone only deletes them.
+# Files are never changed after creation; the phone and the extension delete them once received.
 function Get-PhoneInboxFolder {
     # <repo>\phone_inbox, plus its path inside pCloud. The repo must be on pCloud Drive.
     $repo = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))

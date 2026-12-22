@@ -22,7 +22,8 @@ function Get-LoopSegmentsWindowsExamplePath {
 function Get-DefaultLoopSegmentsWindowsSettings {
     [ordered]@{
         # Empty = the companion looks for the phone on the network this PC is on (Find-LoopSegmentsPhoneOnPcNetwork);
-        # Setup / lan\Discover-LoopSegmentsLanHost.ps1 save it from whichever iPhone is on USB. No built-in phone IP, so a new phone or network is never aimed at an old one.
+        # Setup / lan\Discover-LoopSegmentsLanHost.ps1 save it from whichever iPhone is on USB. No built-in
+        # phone IP, so a new phone or network is never aimed at an old one.
         phoneLanHost            = ''
         phoneLanHosts           = @()
         lanPort                 = 8765
@@ -741,8 +742,8 @@ function Select-LoopSegmentsLanServer {
 
 function Find-LoopSegmentsPhoneOnPcNetwork {
     # The phone's IPv4 on a network this PC is on now (empty phoneLanHost): every address of each PC /24
-    # is asked on the LAN port (Select-LoopSegmentsLanServer). Nothing
-    # answers (app closed): the address over USB, if it is on one of those /24s. '' when not found.
+    # is asked on the LAN port (Select-LoopSegmentsLanServer). Nothing answers (app closed): the address over
+    # USB, if it is on one of those /24s. '' when not found.
     param(
         [int] $Port = 0,
         # Repeat the port scan for up to this long (the app was just opened).

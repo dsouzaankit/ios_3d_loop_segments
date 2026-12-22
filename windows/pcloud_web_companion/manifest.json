@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "pCloud Download → Loop Segments",
   "version": "1.7.75",
-  "description": "Cancels pCloud downloads ASAP and queues Loop Segments; Ctrl+L appends to / Ctrl+Shift+L clears hybrid media_files.txt on pCloud Drive. Leaves CDN view tabs open (Open Original). Downloads reach the phone through a pCloud inbox file (older apps: LAN POST). Phone LAN via local relay (Clash TUN-safe).",
+  "description": "Cancels pCloud downloads ASAP and queues Loop Segments; Ctrl+L appends to / Ctrl+Shift+L clears hybrid media_files.txt on pCloud Drive. Leaves CDN view tabs open (Open Original). Downloads reach the phone through a pCloud inbox file. Phone LAN via local relay (Clash TUN-safe).",
   "permissions": [
     "downloads",
     "offscreen",
