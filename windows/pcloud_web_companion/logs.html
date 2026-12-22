@@ -20,6 +20,8 @@
         border-top: 1px solid #333;
         padding: 4px 0;
       }
+      #logHeading { cursor: pointer; color: #888; }
+      #logHeading.err { color: #f66; }
       .entry summary { cursor: pointer; overflow-wrap: anywhere; }
       .entry pre {
         margin: 4px 0 4px 14px;
@@ -69,7 +71,10 @@
       <div id="inboxRows"></div>
       <button id="inboxResendAll">Resend all</button>
     </div>
-    <div id="list"></div>
+    <details id="log">
+      <summary id="logHeading">Debug log</summary>
+      <div id="list"></div>
+    </details>
     <script src="logs.js"></script>
   </body>
 </html>

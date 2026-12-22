@@ -37,9 +37,14 @@ function entryRow(entry) {
 function render(logs) {
   const shown = logs.filter((entry) => entry.ok === false || !ROUTINE.has(entryName(entry)));
   const hidden = logs.length - shown.length;
-  document.getElementById("meta").textContent =
-    `${shown.length} entries${hidden ? ` (${hidden} routine hidden)` : ""}` +
-    " · click one for details · full log: windows\\pcloud_web_companion\\rest.log";
+  const failed = shown.filter((entry) => entry.ok === false).length;
+  const heading = document.getElementById("logHeading"); // the log stays folded until clicked
+  heading.textContent =
+    `Debug log · ${shown.length} entries` +
+    (failed ? `, ${failed} failed` : "") +
+    (hidden ? ` (${hidden} routine hidden)` : "");
+  heading.className = failed ? "err" : "";
+  document.getElementById("meta").textContent = "Full log: windows\\pcloud_web_companion\\rest.log";
   document.getElementById("list").replaceChildren(...shown.map(entryRow));
 }
 
