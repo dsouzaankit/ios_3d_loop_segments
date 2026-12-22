@@ -60,7 +60,7 @@ sequenceDiagram
 
 ### pCloud inbox (companion → phone)
 
-Used for every companion Download since app build **498** / companion **1.7.67**, whatever the phone's address, so the app does not have to be running when you click (e.g. while the iPhone SOCKS server, which also uses port 8765, is in front).
+Used for every companion Download since app build **498** / companion **1.7.67**, whatever the phone's address, so the app does not have to be running when you click (e.g. it was closed, or iOS suspended it). The iPhone SOCKS server can run at the same time: Loop Segments in the background with Keep Alive on, SOCKS in front ([steps](ios/README.md#running-alongside-the-iphone-socks-server)). Its debug page is on port 8766; copies from before 2026-12-22 used 8765 and could answer in place of the app, which the companion treats as "app not up".
 
 - **One file per request**, `phone_inbox/<time>-<id>.json` in this repo's pCloud folder (git-ignored: it holds signed links), uploaded through the pCloud web login, or written on pCloud Drive if that fails (slower). The PC only creates files and the phone only deletes them, so there are no write conflicts.
 - **Import** (`PCloudInbox.swift`): at each foreground, or at once on a nudge. Items are queued first and the file deleted after; received ids are remembered, so a failed delete does not export twice. The newest request goes in front and preempts the running export. Older files are taken while the 50-item queue has room.

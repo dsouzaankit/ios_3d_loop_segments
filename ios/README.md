@@ -621,6 +621,23 @@ Both modes run the **same silent MP3 loop** (export, **60-minute** foreground se
 
 Implementation: `LoopSegments/Services/Export/SegmentExporter.swift`
 
+### Running alongside the iPhone SOCKS server
+
+Loop Segments and the SOCKS server ([iOS-SOCKS-Server](../../iOS-SOCKS-Server/README.md), run in Pythonista) can serve at the same time. Ports: Loop Segments **8765**; SOCKS **9876**, **9877**, **8088**, and its debug page **8766** (copies from before 2026-12-22 used 8765, so update those).
+
+1. **Open Loop Segments first**, with **Keep Alive** and the LAN server on.
+2. **Then start `socks5.py` and leave Pythonista in front.** By default it quits when you switch apps or lock the screen, so Loop Segments has to be the one in the background.
+3. **Watch the 60 minutes.** Outside an export, Keep Alive stops 60 min after Loop Segments was last in front, and iOS can then suspend it. Opening the app resets the timer but quits SOCKS, so add time from the PC instead (cap 24 h):
+
+```powershell
+curl.exe -u "admin:<password>" -X POST "http://<phone-ip>:8765/keep_alive.json" -H "Content-Type: application/json" -d '{"action":"extend","addSeconds":10800}'
+```
+
+4. **Start the PC companion before SOCKS.** With the iPhone on USB, the companion (when the LAN page is down or pCloud is not signed in), LAN recovery and `deploy.ps1` can bring Loop Segments to the front, which quits SOCKS. Start SOCKS again afterwards.
+5. **Avoid Low Power Mode** and other audio apps; either can end Keep Alive.
+
+**Check:** `http://<phone-ip>:8765/` shows Loop Segments and `http://<phone-ip>:8766/` shows "SOCKS Proxy Debug". If Loop Segments does get suspended, companion Downloads wait in the [pCloud inbox](../DESIGN.md#pcloud-inbox-companion--phone) until you next open it.
+
 ## PC sync (LAN — HTTP + WebDAV)
 
 1. On the phone: **LAN server on Wi‑Fi** (export screen; app open on LAN). **Switch file:** **Export random file** / **Choose file…** (Export tab → **Export another file**, above **Exports folder**) — picks another pCloud video at **0:00** from **this folder** (parent of current file) or **bookmarked folders**; starts a **new** export (not an in-run playlist).

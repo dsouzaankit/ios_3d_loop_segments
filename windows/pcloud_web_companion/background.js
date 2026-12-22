@@ -2214,8 +2214,8 @@ function phoneAuthHeaders(cfg) {
 
 /**
  * "inbox": the app is up and reads the pCloud inbox. "legacy": it is up but older than build 498 (or refuses the
- * LAN login, which the POST route reports). "offline": no Loop Segments server there. The iPhone SOCKS server's
- * debug page also uses port 8765, so any other answer counts as offline.
+ * LAN login, which the POST route reports). "offline": no Loop Segments server there. Old copies of the iPhone
+ * SOCKS server have their debug page on port 8765 too (now 8766), so any other answer counts as offline.
  */
 async function phoneInboxMode(cfg) {
   try {
