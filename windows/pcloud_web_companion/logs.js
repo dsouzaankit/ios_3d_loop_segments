@@ -1,14 +1,46 @@
+// Background noise: left out of the popup unless it failed (rest.log has everything).
+const ROUTINE = new Set([
+  "sw_boot",
+  "selected_fileids",
+  "selection_tray_hidden",
+  "hybrid_buffer",
+  "lan_login_check",
+  "lan_login_retry",
+]);
+const entryName = (entry) => String(entry.phase || entry.type || "log");
+
+/** "8:40 PM · phone inbox · 4 files · the phone took the request" */
+function entryLine(entry) {
+  const at = new Date(entry.at);
+  const time = Number.isNaN(at.getTime())
+    ? ""
+    : at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const count = entry.itemCount;
+  const subject = entry.saveName || (count != null ? `${count} item(s)` : "");
+  const text = entry.error || entry.apiError || entry.message || entry.reason || entry.folderPath || "";
+  const line = [time, entryName(entry).replaceAll("_", " "), subject, text].filter(Boolean).join(" · ");
+  return line.length > 180 ? `${line.slice(0, 179)}…` : line;
+}
+
+/** One short line; a click opens the full JSON. */
+function entryRow(entry) {
+  const row = document.createElement("details");
+  row.className = "entry " + (entry.ok === false ? "err" : "ok");
+  const summary = document.createElement("summary");
+  summary.textContent = entryLine(entry);
+  const json = document.createElement("pre");
+  json.textContent = JSON.stringify(entry, null, 2);
+  row.append(summary, json);
+  return row;
+}
+
 function render(logs) {
-  const list = document.getElementById("list");
-  const meta = document.getElementById("meta");
-  meta.textContent = `${logs.length} entries · disk log: windows\\pcloud_web_companion\\rest.log`;
-  list.replaceChildren();
-  for (const entry of logs) {
-    const div = document.createElement("div");
-    div.className = "entry " + (entry.ok ? "ok" : "err");
-    div.textContent = JSON.stringify(entry, null, 2);
-    list.appendChild(div);
-  }
+  const shown = logs.filter((entry) => entry.ok === false || !ROUTINE.has(entryName(entry)));
+  const hidden = logs.length - shown.length;
+  document.getElementById("meta").textContent =
+    `${shown.length} entries${hidden ? ` (${hidden} routine hidden)` : ""}` +
+    " · click one for details · full log: windows\\pcloud_web_companion\\rest.log";
+  document.getElementById("list").replaceChildren(...shown.map(entryRow));
 }
 
 async function load() {
