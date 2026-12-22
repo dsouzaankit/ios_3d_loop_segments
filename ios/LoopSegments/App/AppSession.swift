@@ -385,14 +385,16 @@ final class AppSession: ObservableObject {
     /// The export that `pauseExport` last stopped: its error is a pause, not a failed link.
     private var pausedGeneration = -1
 
-    /// A direct-link export failed part-way: export the same file from its pCloud path, from 0, next.
+    /// A direct-link export failed part-way: export the same file from its pCloud path next, from the
+    /// link export's checkpoint.
     private func queuePathExport(insteadOf link: ExportLink, error: Error) {
-        ExportLinkStore.forget(link)
+        let checkpointMs = ExportLinkStore.forget(link)
         ExportRuntimeLog.mirror(
-            "Direct link failed for \(link.displayName) (\(error.localizedDescription)) — exporting from the pCloud path"
+            "Direct link failed for \(link.displayName) (\(error.localizedDescription)) — exporting from the pCloud path "
+                + "from \(ResumeTimeFormat.formatMs(checkpointMs ?? 0))"
         )
         PendingExportQueue.shared.enqueue(
-            [PendingExportItem(folderPath: link.folderPath, displayName: link.displayName)],
+            [PendingExportItem(folderPath: link.folderPath, displayName: link.displayName, seekMs: checkpointMs)],
             mode: .prepend
         )
         schedulePendingQueueDrain()

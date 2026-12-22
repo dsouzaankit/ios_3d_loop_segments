@@ -377,8 +377,14 @@ enum LANExportTriggerControl {
             let fileName = startExportFileName(from: trigger)
             let folderRaw = trigger.folderPath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let hrefItem = webDAVItem(from: trigger)
-            if let credentials,
-               let linkItem = await ExportLinkStore.usableItem(forId: trigger.id, region: credentials.region) {
+            var startSeekMs = trigger.seekMs
+            var linkItem: WebDAVItem?
+            if let credentials {
+                let link = await ExportLinkStore.usableItem(forId: trigger.id, region: credentials.region)
+                linkItem = link.item
+                startSeekMs = link.checkpointMs ?? startSeekMs
+            }
+            if let linkItem {
                 item = linkItem
                 resolveNote = "direct link"
             } else if let fileName, !folderRaw.isEmpty {
@@ -408,7 +414,7 @@ enum LANExportTriggerControl {
                             fallback: PendingExportItem(
                                 folderPath: folderRaw,
                                 displayName: fileName,
-                                seekMs: trigger.seekMs
+                                seekMs: startSeekMs
                             )
                         )
                         let next = kept ? "kept in the queue, next try in 2 min" : "try again later"
@@ -501,7 +507,7 @@ enum LANExportTriggerControl {
                 return "LAN trigger — resume paused \(pausedItem.name)"
             }
             await prepareForFreshStart()
-            let seek = ResumeSeek.clampMs(max(0, trigger.seekMs ?? 0), sourceDurationMs: nil)
+            let seek = ResumeSeek.clampMs(max(0, startSeekMs ?? 0), sourceDurationMs: nil)
             let via = resolveNote.isEmpty ? "" : " via \(resolveNote)"
             writeAck(
                 command: trigger.command.rawValue,

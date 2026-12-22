@@ -12,6 +12,17 @@ struct PausedExportDestinationView: View {
     @State private var searchStatusLine = ""
     @State private var resolveError: String?
 
+    /// A direct-link export resumes from its link: no folder listing, so it works while pCloud WebDAV is down
+    /// and keeps its checkpoint (the listed file is another `fileKey`). If the link no longer works,
+    /// `startExport` falls back to the pCloud path. Set once: the link is dropped when the export ends.
+    @MainActor
+    init(entry: ResumeEntry, browsing: [WebDAVItem]) {
+        self.entry = entry
+        self.browsing = browsing
+        let hasLink = ExportLinkStore.link(forHref: entry.href) != nil
+        _searchItem = State(initialValue: hasLink ? ResumeStore.shared.webDAVItem(for: entry) : nil)
+    }
+
     private var liveEntry: ResumeEntry {
         resumeStore.snapshotEntries().first { $0.fileKey == entry.fileKey } ?? entry
     }
@@ -56,6 +67,7 @@ struct PausedExportDestinationView: View {
         .navigationTitle(liveEntry.resolvedDisplayName.isEmpty ? "Paused export" : liveEntry.resolvedDisplayName)
         .navigationBarTitleDisplayMode(.inline)
         .task {
+            if searchItem != nil { return }
             resumeStore.reconcilePausedWithWorkingSource()
             if liveEntry.isSourceUnavailable { return }
             if !browsing.isEmpty, resumeStore.resolveItem(for: liveEntry, browsing: browsing) != nil {

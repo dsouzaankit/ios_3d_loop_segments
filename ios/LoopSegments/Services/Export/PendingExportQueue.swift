@@ -123,6 +123,8 @@ final class PendingExportQueue: ObservableObject {
             lastPopped = nil
             // New id: the app ignores a trigger id it has already handled.
             item.id = UUID().uuidString
+            // The checkpoint of a direct link that was dropped while resolving.
+            item.seekMs = fallback?.seekMs ?? item.seekMs
             enqueue([item], mode: .prepend)
             return true
         }

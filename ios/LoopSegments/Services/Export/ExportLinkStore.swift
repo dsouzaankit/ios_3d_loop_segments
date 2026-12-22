@@ -72,10 +72,14 @@ enum ExportLinkStore {
         load().contains { $0.id == id }
     }
 
-    /// The export item for this trigger's link, or nil when the pCloud path must be used. A link that fails
-    /// a check is forgotten, so the item goes on by path only.
-    static func usableItem(forId id: String?, region: PCloudRegion) async -> WebDAVItem? {
-        guard let id, let link = load().last(where: { $0.id == id }) else { return nil }
+    /// The export item for this trigger's link; `item` is nil when the pCloud path must be used. A link that
+    /// fails a check is forgotten, so the item goes on by path only, from `checkpointMs` if the link export
+    /// had already got somewhere.
+    static func usableItem(
+        forId id: String?,
+        region: PCloudRegion
+    ) async -> (item: WebDAVItem?, checkpointMs: Int64?) {
+        guard let id, let link = load().last(where: { $0.id == id }) else { return (nil, nil) }
         var reason: String?
         // The IP lookup is skipped for a link that has already expired.
         if link.verdict(currentIP: link.wanIP) == .expired {
@@ -91,21 +95,37 @@ enum ExportLinkStore {
         guard reason == nil,
               let url = URL(string: link.url),
               let name = URLMediaDownload.sanitizeSaveFileName(link.displayName, sourceURL: url) else {
+            let checkpointMs = forget(link)
             ExportRuntimeLog.mirror(
-                "Direct link not used for \(link.displayName) (\(reason ?? "invalid link")) — using the pCloud path"
+                "Direct link not used for \(link.displayName) (\(reason ?? "invalid link")) — using the pCloud path "
+                    + "from \(ResumeTimeFormat.formatMs(checkpointMs ?? 0))"
             )
-            forget(link)
-            return nil
+            return (nil, checkpointMs)
         }
-        return WebDAVItem(href: link.url, name: name, isDirectory: false, contentLength: nil)
+        return (WebDAVItem(href: link.url, name: name, isDirectory: false, contentLength: nil), nil)
     }
 
-    /// Drop the link and the paused row / parked media of an export that ran from it: the path export is a new one.
-    static func forget(_ link: ExportLink) {
+    /// Drop the link and the paused row / parked media of an export that ran from it: the path export is a new
+    /// one. Returns the media time that export had reached, for the path export to start at.
+    @discardableResult
+    static func forget(_ link: ExportLink) -> Int64? {
         remove(id: link.id)
-        if let entry = ResumeStore.shared.snapshotEntries().first(where: { $0.href == link.url }) {
-            ResumeStore.shared.dismissPausedExport(entry)
+        guard let entry = ResumeStore.shared.snapshotEntries().first(where: { $0.href == link.url }) else {
+            return nil
         }
+        let checkpointMs = pathStartMs(after: entry)
+        ResumeStore.shared.dismissPausedExport(entry)
+        return checkpointMs
+    }
+
+    /// Where the path export takes over from an unfinished link export; nil means from the start.
+    /// A checkpoint at the very end is not used: the exporter rejects a seek past the end.
+    nonisolated static func pathStartMs(after entry: ResumeEntry) -> Int64? {
+        guard entry.exportInProgress else { return nil }
+        let ms = entry.effectiveResumeSeekMs
+        guard ms > 0 else { return nil }
+        if let durationMs = entry.sourceDurationMs, durationMs > 0, ms >= durationMs - 1000 { return nil }
+        return ms
     }
 
     // MARK: - Network

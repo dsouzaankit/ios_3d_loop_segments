@@ -10,6 +10,22 @@ final class PCloudInboxTests: XCTestCase {
         )
     }
 
+    func testPathExportStartsAtTheLinkExportsCheckpoint() {
+        func entry(_ checkpointMs: Int64?, durationMs: Int64? = 600_000, inProgress: Bool = true) -> ResumeEntry {
+            ResumeEntry(
+                fileKey: "k", displayName: "a.mp4", href: "https://example.pcloud.com/x/a.mp4",
+                lastSeekMs: 0, sourceDurationMs: durationMs, updatedAt: Date(),
+                exportInProgress: inProgress, checkpointMediaMs: checkpointMs
+            )
+        }
+        XCTAssertEqual(ExportLinkStore.pathStartMs(after: entry(180_000)), 180_000)
+        XCTAssertEqual(ExportLinkStore.pathStartMs(after: entry(180_000, durationMs: nil)), 180_000)
+        XCTAssertNil(ExportLinkStore.pathStartMs(after: entry(nil)))
+        // At the end of the file a seek would be rejected; a finished export has no checkpoint to keep.
+        XCTAssertNil(ExportLinkStore.pathStartMs(after: entry(600_000)))
+        XCTAssertNil(ExportLinkStore.pathStartMs(after: entry(180_000, inProgress: false)))
+    }
+
     func testLinkIsTriedOnlyFromTheIPItWasSignedFor() {
         XCTAssertEqual(link().verdict(currentIP: "203.0.113.5"), .tryIt)
         XCTAssertEqual(link(wanIP: "2001:DB8::1").verdict(currentIP: " 2001:db8::1\n"), .tryIt)
