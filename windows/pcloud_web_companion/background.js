@@ -19,6 +19,7 @@ const QUEST_OPEN_TIMEOUT_MS = 60000;
 const LOCAL_WRITE_HYBRID_MEDIA_LIST_URL =
   "http://127.0.0.1:18765/write-hybrid-media-list";
 const LOCAL_WRITE_PHONE_INBOX_URL = "http://127.0.0.1:18765/write-phone-inbox";
+const LOCAL_PHONE_INBOX_FOLDER_URL = "http://127.0.0.1:18765/phone-inbox-folder";
 const LOCAL_CLEAR_HYBRID_MEDIA_LIST_URL =
   "http://127.0.0.1:18765/clear-hybrid-media-list";
 /** Coalesce Ctrl+L when both chrome.commands and the page hook fire. */
@@ -2192,13 +2193,17 @@ async function tryTetheredDirectLinkExport({ url, saveName }) {
 }
 
 // ---- pCloud inbox: every export request goes to the phone as a file in pCloud ----
-// The sink writes <repo>/phone_inbox/<time>-<id>.json (PCloudInbox.swift reads it over WebDAV and deletes it).
+// The request is <repo>/phone_inbox/<time>-<id>.json (PCloudInbox.swift reads it over WebDAV and deletes it),
+// uploaded with the pCloud web login. If that fails, the sink writes it on pCloud Drive, whose own upload can
+// take from half a minute to several minutes.
 // Each item has its pCloud path plus a direct link and the internet IP the link was signed for; the phone uses
 // the link while it has that same IP, else the path. If the phone's LAN server is up, a nudge makes it look now;
 // otherwise it looks at its next foreground. Only when the phone reports a WebDAV outage are the items POSTed.
 const PHONE_INBOX_MAX_ITEMS = 50; // PendingExportQueue.maxItems
 const PHONE_INBOX_WAIT_MS = 100 * 1000;
 const PHONE_INBOX_LINK_WORKERS = 4;
+const PHONE_INBOX_DEFAULT_FOLDER = "/all_scripts/iOS apps/ios_3d_loop_segments/phone_inbox/"; // as in PCloudInbox.swift
+const PHONE_INBOX_UPLOAD_MS = 25 * 1000; // all tries together
 
 function phoneAuthHeaders(cfg) {
   return {
@@ -2269,7 +2274,66 @@ async function buildPhoneInboxItems(items) {
   return rows;
 }
 
+/** The inbox folder's path inside pCloud, from the sink (which knows where this project is). */
+async function phoneInboxFolder() {
+  try {
+    const res = await fetch(LOCAL_PHONE_INBOX_FOLDER_URL, { cache: "no-store", signal: AbortSignal.timeout(4000) });
+    const j = await res.json();
+    if (j?.ok && j.folderPath) return j.folderPath;
+  } catch {
+    // sink older or down
+  }
+  return PHONE_INBOX_DEFAULT_FOLDER;
+}
+
+/** Upload the request with the pCloud web login: it is in pCloud as soon as this returns. */
+async function uploadPhoneInboxFile(batch) {
+  const folderPath = await phoneInboxFolder();
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+  const file = `${stamp}-${batch.id}.json`;
+  const blob = new Blob([JSON.stringify(batch)], { type: "application/json" });
+  const deadline = Date.now() + PHONE_INBOX_UPLOAD_MS;
+  const errors = [];
+  for (const cand of (await readAuthCandidatesFromCookies()).slice(0, 4)) {
+    for (const host of pcloudApiHosts(cand.apiHost, null)) {
+      const left = deadline - Date.now();
+      if (left < 1000) throw new Error(`timed out; ${errors.slice(0, 4).join("; ")}`);
+      try {
+        const form = new FormData();
+        form.append("file", blob, file);
+        const res = await fetch(
+          `https://${host}/uploadfile?path=${encodeURIComponent(folderPath.replace(/\/+$/, ""))}` +
+            `&filename=${encodeURIComponent(file)}&nopartial=1&auth=${encodeURIComponent(cand.auth)}`,
+          { method: "POST", body: form, signal: AbortSignal.timeout(Math.min(left, 12000)) }
+        );
+        const j = await res.json();
+        const meta = j?.metadata?.[0];
+        if (j?.result === 0 && meta?.name === file && meta.size === blob.size) {
+          rememberGoodPcloudApiHost(host);
+          return { ok: true, file, folderPath, via: "web upload" };
+        }
+        errors.push(`${host} result=${j?.result}${j?.error ? ` ${j.error}` : ""}`);
+      } catch (err) {
+        errors.push(`${host} ${err?.name || "error"}`);
+      }
+    }
+  }
+  throw new Error(errors.slice(0, 4).join("; ") || "no pCloud web session");
+}
+
 async function writePhoneInboxFile(batch) {
+  let uploadError;
+  try {
+    return await uploadPhoneInboxFile(batch);
+  } catch (err) {
+    uploadError = String(err?.message || err);
+  }
+  // Should the upload have arrived after all, the phone skips this copy: same item ids.
+  const written = await writePhoneInboxFileOnDrive(batch);
+  return { ...written, via: "pCloud Drive", uploadError };
+}
+
+async function writePhoneInboxFileOnDrive(batch) {
   const res = await fetch(LOCAL_WRITE_PHONE_INBOX_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-LoopSegments-Companion": "1" },
@@ -2368,7 +2432,7 @@ async function sendViaPhoneInbox(items) {
   let written = null;
   try {
     written = await writePhoneInboxFile(batch);
-    await log(true, `written to pCloud: ${written.file}`);
+    await log(true, `written to pCloud (${written.via}): ${written.file}`, written.uploadError ? { uploadError: written.uploadError } : {});
   } catch (err) {
     await log(false, "could not write the inbox file", { error: String(err?.message || err) });
     if (mode === "offline") return null; // the local pending list retries for a few minutes

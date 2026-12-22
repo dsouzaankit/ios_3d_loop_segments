@@ -37,7 +37,7 @@ sequenceDiagram
 
     User->>iOS: Login (region + credentials)
     alt Companion path
-        Comp->>PC: Request file in phone_inbox/ (pCloud Drive upload)
+        Comp->>PC: Request file in phone_inbox/ (pCloud web upload, else pCloud Drive)
         Comp->>iOS: POST /inbox_nudge.json (if the app is up)
         iOS->>PC: WebDAV GET + DELETE the request file (nudge, or next foreground)
     else On-phone path
@@ -62,7 +62,7 @@ sequenceDiagram
 
 Used for every companion Download since app build **498** / companion **1.7.67**, whatever the phone's address, so the app does not have to be running when you click (e.g. while the iPhone SOCKS server, which also uses port 8765, is in front).
 
-- **One file per request**, `phone_inbox/<time>-<id>.json` in this repo's pCloud folder (git-ignored: it holds signed links). The PC only creates files and the phone only deletes them, so there are no write conflicts.
+- **One file per request**, `phone_inbox/<time>-<id>.json` in this repo's pCloud folder (git-ignored: it holds signed links), uploaded through the pCloud web login, or written on pCloud Drive if that fails (slower). The PC only creates files and the phone only deletes them, so there are no write conflicts.
 - **Import** (`PCloudInbox.swift`): at each foreground, or at once on a nudge. Items are queued first and the file deleted after; received ids are remembered, so a failed delete does not export twice. The newest request goes in front and preempts the running export. Older files are taken while the 50-item queue has room.
 - **Link first, path second** (`ExportLinkStore.swift`): each item has its pCloud path and, when possible, a signed link plus the internet IP it was signed for. The link is used if it has not expired, the phone has that same IP (pCloud `getip`) and pCloud serves a 1-byte test request. Otherwise, or if the link export fails part-way, the path is exported from 0 over WebDAV.
 - **WebDAV outage:** a timeout, refused connection or 5xx sets `pcloudInbox.state` = `outage` in `status.json` (a refused login is `login`, no internet on the phone is `offline`). On `outage` the companion POSTs the same items, same ids, to `/export_queue.json`. The app checks again every 2 min while it may run.

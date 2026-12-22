@@ -1092,6 +1092,13 @@ while ($true) {
                 $payload = (@{ ok = $false; error = $msg } | ConvertTo-Json -Compress)
                 Write-HttpResponse -Stream $req.Stream -StatusCode $status -Body $payload
             }
+        } elseif ($line -match '^GET\s+/phone-inbox-folder\b') {
+            try {
+                $payload = (@{ ok = $true; folderPath = (Get-PhoneInboxFolder).pcloudPath } | ConvertTo-Json -Compress)
+            } catch {
+                $payload = (@{ ok = $false; error = "$_" } | ConvertTo-Json -Compress)
+            }
+            Write-HttpResponse -Stream $req.Stream -StatusCode 200 -Body $payload
         } elseif ($line -match '^POST\s+/write-phone-inbox\b') {
             # Starts exports on the phone: extension only.
             if (-not (Test-CompanionHeader -HeaderText $req.HeaderText)) {
