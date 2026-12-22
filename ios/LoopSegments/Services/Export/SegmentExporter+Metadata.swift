@@ -209,15 +209,6 @@ extension SegmentExporter {
         return (durationSeconds, videoFormat, audioFormat)
     }
 
-    func releaseStreamingProbe(log: (String) -> Void) {
-        guard retainedAsset != nil || retainedWebDAVLoader != nil else { return }
-        retainedWebDAVLoader?.cancelOutstandingWork()
-        retainedAsset?.resourceLoader.setDelegate(nil, queue: nil)
-        retainedWebDAVLoader = nil
-        retainedAsset = nil
-        log("Released codec probe — export uses sparse temp + dense fill")
-    }
-
     func videoFormatDescription(from track: AVAssetTrack) async throws -> CMFormatDescription {
         let formats = try await track.load(.formatDescriptions)
         guard let first = formats.first else {

@@ -1159,9 +1159,9 @@ Manual QA checklist for export + LAN playback. Defaults unless noted: **LAN serv
 
 Use **`export_latest.txt`** to confirm which row ran (sparse vs vanilla vs HLS; preload-only vs segments).
 
-### Faststart remux (on phone)
+### Faststart (on phone)
 
-**Faststart** = MP4 with **`moov` at the file head** via `AVAssetExportSession` passthrough + `shouldOptimizeForNetworkUse` (`MP4NetworkOptimize.swift`). **Vanilla downloads are not remuxed** — LAN keeps `_vanilla_download.*` even when `moov` is at EOF (Skybox may need the file complete). Remux runs only on **`loop/op_00.mp4`** / **`op_01.mp4`** after each segment if `moov` is still at EOF (skipped when audio is not AAC).
+**Faststart** = MP4 with **`moov` at the file head**. **Vanilla downloads are not remuxed** — LAN keeps `_vanilla_download.*` even when `moov` is at EOF (Skybox may need the file complete). **`loop/op_00.mp4`** / **`op_01.mp4`** are not remuxed afterwards either (tried in builds 171–172, reverted in 173 because it broke LAN playback): the segment writer asks for `moov` at the head (`shouldOptimizeForNetworkUse`), the export-session fallback does not.
 
 **Pre-faststarting files on pCloud** (ffmpeg before upload) is optional for “play full movie from pCloud WebDAV”; it does **not** fix WMV probe failures and invalidates in-progress sparse resume if you replace the cloud object. The app keeps cloud originals untouched.
 

@@ -21,7 +21,6 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
     private static let timelineSlackBytes: Int64 = 24 * 1024 * 1024
     /// Extra timeline before `startSec` when mapping to file bytes (linear estimate can lag real moov sample times).
     private static let timelineStartPrerollSeconds: Double = 45
-    static let exportTimelineSlackBytes: Int64 = timelineSlackBytes
 
     let fileURL: URL
     let totalLength: Int64
@@ -938,64 +937,6 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
         lock.unlock()
         guard range.length > 0, range.length <= Int64.max else { return range.length == 0 }
         return Self.rangeFullyCovered(offset: range.start, length: Int(range.length), spans: spans)
-    }
-
-    private func beginTrackingExportWindow(_ range: TimelineByteRange) {
-        exportWindowStart = range.start
-        if regionStart <= range.start, regionFilledEnd > range.start {
-            exportWindowContiguousEnd = regionFilledEnd
-        } else if regionStart == range.start {
-            exportWindowContiguousEnd = regionFilledEnd
-        } else {
-            exportWindowContiguousEnd = range.start
-        }
-    }
-
-    func waitUntilWindowReady(
-        timelineStartSeconds: Double,
-        timelineEndSeconds: Double,
-        durationSeconds: Double
-    ) async throws {
-        guard durationSeconds > 0 else { return }
-        let range = byteRangeForTimeline(
-            timelineStartSeconds: timelineStartSeconds,
-            timelineEndSeconds: timelineEndSeconds,
-            durationSeconds: durationSeconds
-        )
-        var lastLoggedPercent = -Self.progressStepPercent
-        var lastStallLog = CFAbsoluteTimeGetCurrent()
-
-        lock.lock()
-        beginTrackingExportWindow(range)
-        lock.unlock()
-
-        while true {
-            if isCancelled() { throw SegmentExporterError.cancelled }
-            if isRangeFilled(range) {
-                let endMin = Int(timelineEndSeconds) / 60
-                let endSec = Int(timelineEndSeconds) % 60
-                log(
-                    "Download ready for \(endMin):\(String(format: "%02d", endSec)) — contiguous \(formatBytes(exportWindowStart))–\(formatBytes(exportWindowContiguousEnd)) on disk\(speedLogSuffix())"
-                )
-                return
-            }
-
-            let now = CFAbsoluteTimeGetCurrent()
-            let span = filledSpanLocked()
-            let filledInWindow = max(0, min(span.end, range.end) - max(span.start, range.start))
-            let needLen = range.length
-            let pct = needLen > 0 ? Int(filledInWindow * 100 / needLen) : 0
-            if pct >= lastLoggedPercent + Self.progressStepPercent || now - lastStallLog >= 20 {
-                lastStallLog = now
-                lastLoggedPercent = (pct / Self.progressStepPercent) * Self.progressStepPercent
-                let endMin = Int(timelineEndSeconds) / 60
-                let endSec = Int(timelineEndSeconds) % 60
-                log(
-                    "Download window \(pct)% — \(formatBytes(filledInWindow)) / \(formatBytes(needLen)) for \(endMin):\(String(format: "%02d", endSec)) (file \(formatBytes(range.start))–\(formatBytes(range.end)))\(speedLogSuffix())"
-                )
-            }
-            try await Task.sleep(nanoseconds: 250_000_000)
-        }
     }
 
     /// Wait for background prefetch at EOF, or return once background was paused (export uses disk per minute).

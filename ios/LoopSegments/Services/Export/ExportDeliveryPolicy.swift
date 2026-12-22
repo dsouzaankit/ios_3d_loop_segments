@@ -6,8 +6,6 @@ enum ExportDeliveryPolicy {
     static let firstPhotosTargetSeconds: Double = 72
     /// Target media duration per exported segment (cut at next keyframe at/after this).
     static let targetSegmentDurationSeconds: Double = 60
-    /// Max seconds between published DLNA/Photos slot updates (wall clock).
-    static let segmentPublishCadenceSeconds: Double = targetSegmentDurationSeconds
     /// Reject passthrough if the first keyframe is farther than this into the segment window.
     static let maxKeyframeStartOffsetSeconds: Double = 5
     /// Read past nominal end while hunting for the closing keyframe (drop trailing non-sync frames).

@@ -88,11 +88,6 @@ extension ExportLANServer {
         return entries
     }
 
-    static func listExportFiles() -> [ExportFileEntry] {
-        let index = currentLANIndexSnapshot()
-        return index.playback + index.logs
-    }
-
     static let archivePlaybackPrefix = "\(ExportPaths.mediaExportFolderName)/archive/"
     static let parkedPlaybackPrefix = "\(ExportPaths.mediaExportFolderName)/\(ExportParkedMedia.folderName)/"
 
@@ -117,14 +112,6 @@ extension ExportLANServer {
         let fileName = (entry.name as NSString).lastPathComponent
         if entry.name.hasPrefix("\(ExportPaths.exportLogsLANPrefix)/") {
             return ExportPaths.exportLogFileSortDate(fileName: fileName)
-        }
-        return entry.modified ?? .distantPast
-    }
-
-    static func playbackArchiveSortKey(_ entry: ExportFileEntry) -> Date {
-        let fileName = (entry.name as NSString).lastPathComponent
-        if let stamped = ExportMediaArchive.archivedMediaSortDate(fileName: fileName) {
-            return stamped
         }
         return entry.modified ?? .distantPast
     }
@@ -182,19 +169,6 @@ extension ExportLANServer {
             ExportPaths.pathRelativeToExports(ExportPaths.exportProgressURL),
             "status.json",
         ]
-    }
-
-    static func allowedServableRelativePaths() -> Set<String> {
-        var names = rootServableRelativePaths()
-        for rel in ExportPaths.listLANPlaybackIndexRelativePaths(
-            maxArchiveEntries: ExportPaths.lanPlaybackArchiveIndexLimit + 32
-        ) {
-            names.insert(rel)
-        }
-        for rel in ExportPaths.listLANLogIndexRelativePaths() {
-            names.insert(rel)
-        }
-        return names
     }
 
     static func mediaPropfindChildDepthLimit(from depth: Int) -> Int {

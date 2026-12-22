@@ -44,13 +44,6 @@ final class ExportPlaybackState: @unchecked Sendable {
 
     private init() {}
 
-    /// WAN peak/avg and export elapsed — reset on every export start and resume (disk progress unchanged).
-    func resetSessionMetricsForExportStart(vanillaWanBaselineBytes: Int64 = 0) {
-        lock.withLock {
-            resetSessionMetricsLocked(vanillaWanBaselineBytes: vanillaWanBaselineBytes)
-        }
-    }
-
     private func resetSessionMetricsLocked(vanillaWanBaselineBytes: Int64) {
         snapshot.exportStartedAt = Date()
         snapshot.averageWanDownloadMbps = 0
@@ -185,14 +178,6 @@ final class ExportPlaybackState: @unchecked Sendable {
         lock.withLock { snapshot.vanillaDownloadActive }
     }
 
-    /// Dense vanilla copy finished (WebDAV bytes match expected total).
-    func vanillaDownloadIsComplete() -> Bool {
-        lock.withLock {
-            guard snapshot.vanillaDownloadActive, snapshot.totalFileBytes > 0 else { return false }
-            return snapshot.vanillaDownloadedBytes >= snapshot.totalFileBytes
-        }
-    }
-
     func clearSparseWorkingPlaybackHints() {
         lock.withLock {
             snapshot.filledSpans = []
@@ -288,24 +273,6 @@ final class ExportPlaybackState: @unchecked Sendable {
             snapshot.denseBytesOnDiskPercent = 0
             snapshot.backgroundTimelineSeconds = 0
         }
-    }
-
-    /// JSON fragment for LAN index auto-refresh (`status.json` → `lanLive`).
-    func lanLiveStatusPayload() -> [String: Any] {
-        let snap = lock.withLock { snapshot }
-        let mode: String
-        if snap.vanillaDownloadActive {
-            mode = "vanilla"
-        } else if snap.pcloudTranscodedWorkingActive {
-            mode = "transcoded"
-        } else {
-            mode = "sparse"
-        }
-        return [
-            "exportMode": mode,
-            "dashboardLines": lanDashboardLines(),
-            "playableStatusLine": Self.lanPlayableStatusLine(snap: snap),
-        ]
     }
 
     /// `lanLive` for monitor `status.json` during export (`dashboardLines` + playable line; no full `playbackStatusHTML`).
@@ -710,10 +677,6 @@ final class ExportPlaybackState: @unchecked Sendable {
 
     var playbackStartSeconds: Double {
         lock.withLock { snapshot.playbackStartSeconds }
-    }
-
-    var playbackStartSecondsInt: Int {
-        lock.withLock { Int(snapshot.playbackStartSeconds.rounded(.down)) }
     }
 
     func rangeIsReadable(start: Int64, end: Int64) -> Bool {

@@ -4,7 +4,6 @@ import Foundation
 enum PCloudAPIFolderSearch {
     private static let maxFoldersToVisit = 120
     private static let maxResults = 80
-    static let maxRecursiveEntriesForAPI = 25_000
 
     static func search(
         query: String,
@@ -22,22 +21,6 @@ enum PCloudAPIFolderSearch {
             credentials: credentials,
             apiClient: apiClient
         )
-    }
-
-    private static func filterMatches(needle: String, entries: [[String: Any]]) -> [[String: Any]] {
-        var matches: [[String: Any]] = []
-        matches.reserveCapacity(min(maxResults, entries.count))
-        for entry in entries {
-            guard let name = entry["name"] as? String, !name.isEmpty else { continue }
-            if PCloudMetadataParsing.matchesSearchNeedle(needle, metadata: entry, name: name) {
-                let isFolder = PCloudMetadataParsing.boolField(entry["isfolder"])
-                if PCloudMetadataParsing.isBrowsableVideo(name: name, metadata: entry, isFolder: isFolder) {
-                    matches.append(entry)
-                    if matches.count >= maxResults { break }
-                }
-            }
-        }
-        return matches
     }
 
     private static func walkFolders(needle: String, apiClient: PCloudAPIClient) async throws -> [[String: Any]] {

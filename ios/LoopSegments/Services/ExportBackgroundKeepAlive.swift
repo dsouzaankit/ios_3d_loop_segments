@@ -298,8 +298,6 @@ final class ExportBackgroundKeepAlive: NSObject, AVAudioPlayerDelegate {
 
     var isActive: Bool { queuePlayer != nil }
 
-    var isLoopPlaying: Bool { loopPlaying }
-
     private var hasSessionAutoStop: Bool { sessionAutoStopTask != nil }
 
     private var keepAliveSessionActive: Bool {

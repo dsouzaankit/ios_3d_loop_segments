@@ -520,19 +520,6 @@ extension ExportLANServer {
         return nil
     }
 
-    /// Resume/Export control beside a parked partial (same trigger path as Browse Export).
-    static func htmlParkedResumeExportButton(relativePath: String) -> String {
-        guard let meta = ExportParkedMedia.lanResumeTrigger(forRelativePath: relativePath) else {
-            return ""
-        }
-        return htmlResumeExportButton(
-            displayName: meta.displayName,
-            href: meta.href,
-            folderPath: meta.folderPath,
-            seekMs: meta.seekMs ?? 0
-        )
-    }
-
     static func htmlResumeExportButton(for entry: ResumeEntry) -> String {
         htmlResumeExportButton(
             displayName: entry.resolvedDisplayName,

@@ -70,17 +70,6 @@ final class PCloudAPIClient {
         return PCloudMetadataParsing.flattenFolderContents(contents)
     }
 
-    /// One-shot recursive listing (pCloud `listfolder` + `recursive=1`).
-    func listFolderRecursiveFlat(folderId: Int64 = 0) async throws -> [[String: Any]] {
-        let json = try await listFolderJSON(folderId: folderId, recursive: true)
-        guard let metadata = json["metadata"] as? [String: Any] else { return [] }
-        var rows = PCloudMetadataParsing.flattenFolderContents([metadata])
-        if rows.count > PCloudAPIFolderSearch.maxRecursiveEntriesForAPI {
-            rows = Array(rows.prefix(PCloudAPIFolderSearch.maxRecursiveEntriesForAPI))
-        }
-        return rows
-    }
-
     private func listFolderJSON(folderId: Int64, recursive: Bool) async throws -> [String: Any] {
         let creds = resolvedCredentials()
         let token = try await ensureAuthToken(credentials: creds)

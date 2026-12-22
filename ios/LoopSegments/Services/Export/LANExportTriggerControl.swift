@@ -273,15 +273,6 @@ enum LANExportTriggerControl {
         return (202, payload)
     }
 
-    static func readAckSummary() -> String? {
-        guard let url = ackURL,
-              let data = try? Data(contentsOf: url),
-              let ack = try? JSONDecoder().decode(LANExportTriggerAck.self, from: data) else {
-            return nil
-        }
-        return "\(ack.status): \(ack.message)"
-    }
-
     @MainActor
     static func pollAndConsume(
         credentials: WebDAVCredentials?,

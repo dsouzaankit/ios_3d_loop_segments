@@ -64,19 +64,6 @@ final class ExportLogWriter: @unchecked Sendable {
         }
     }
 
-    var primaryFileByteCount: Int64 {
-        queue.sync {
-            Int64(text.utf8.count)
-        }
-    }
-
-    func tailText(maxLines: Int = 6) -> String {
-        queue.sync {
-            let lines = text.split(separator: "\n", omittingEmptySubsequences: true)
-            return lines.suffix(maxLines).joined(separator: "\n")
-        }
-    }
-
     var historyLogFileName: String {
         ExportPaths.pathRelativeToExports(historyURL)
     }

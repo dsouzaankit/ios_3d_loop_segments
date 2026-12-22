@@ -31,14 +31,6 @@ enum ExportLANServer {
         return "\(value) Mbps"
     }
 
-    static var prefetchCutoffSummary: String {
-        let mbps = Int(backgroundPrefetchCutoffMbps.rounded())
-        if backgroundPrefetchCutoffMbps == defaultBackgroundPrefetchCutoffMbps {
-            return "\(mbps) Mbps (default) — 60s segments when source is at/above"
-        }
-        return "\(mbps) Mbps — 60s segments when source is at/above"
-    }
-
     static var backgroundPrefetchCutoffMbps: Double {
         get {
             guard UserDefaults.standard.object(forKey: backgroundCutoffKey) != nil else {
@@ -88,16 +80,8 @@ enum ExportLANServer {
     static var deviceMDNSHostName: String {
         "\(deviceMDNSHostLabel()).local"
     }
-    /// @deprecated Misleading; use `deviceMDNSHostName`. Kept for call-site compatibility.
-    static var bonjourHostName: String { deviceMDNSHostName }
     static var advertisedBaseURL: String?
     static var advertisedIPAddressURL: String?
-
-    static var baseURLString: String? {
-        lock.lock()
-        defer { lock.unlock() }
-        return advertisedBaseURL
-    }
 
     /// `http://<iphone-name>.local:8765/` plus numeric IP (prefer IP on Windows).
     static var displayLANURLs: (host: String?, ip: String?) {
@@ -558,24 +542,6 @@ enum ExportLANServer {
         guard !tunnel.isEmpty else { return false }
         // The saved tunnel host may carry a port; compare with and without it.
         return lower == tunnel || trimmedName == tunnel
-    }
-
-    static func requestBaseURL(from requestHeaders: String) -> String {
-        for line in requestHeaders.split(separator: "\r\n", omittingEmptySubsequences: true) {
-            guard line.lowercased().hasPrefix("host:") else { continue }
-            let host = line.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: true)
-            guard host.count == 2 else { continue }
-            let hostValue = String(host[1]).trimmingCharacters(in: .whitespaces)
-            guard !hostValue.isEmpty else { continue }
-            return "http://\(hostValue)"
-        }
-        lock.lock()
-        let advertised = advertisedBaseURL?.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        lock.unlock()
-        if let advertised, !advertised.isEmpty {
-            return advertised
-        }
-        return "http://127.0.0.1:\(defaultPort)"
     }
 
     /// Path-only hrefs (pCloud-style) — Skybox resolves against the configured WebDAV root URL.

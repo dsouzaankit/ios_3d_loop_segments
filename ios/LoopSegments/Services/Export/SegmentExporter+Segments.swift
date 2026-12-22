@@ -73,11 +73,6 @@ extension SegmentExporter {
         }
     }
 
-    static func hasDiskForFullCopy(fileBytes: Int64) -> Bool {
-        guard let free = freeDiskBytes() else { return true }
-        return free >= fileBytes + diskMarginBytes
-    }
-
     static func freeDiskBytes() -> Int64? {
         let path = ExportPaths.exportDiskSpaceCheckDirectory.path
         guard let attrs = try? FileManager.default.attributesOfFileSystem(forPath: path),

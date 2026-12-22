@@ -100,11 +100,6 @@ enum ExportParkedMedia {
         return false
     }
 
-    static func folderURL(forFileKey fileKey: String) -> URL {
-        resolveParkDirectory(forFileKey: fileKey)
-            ?? parkedRootURL.appendingPathComponent(sanitizePathComponent(fileKey), isDirectory: true)
-    }
-
     /// Sanitize a single path component for `parked/<name>/`.
     static func sanitizePathComponent(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -141,13 +136,6 @@ enum ExportParkedMedia {
             return base
         }
         return sanitizePathComponent("\(base)__\(shortStableSuffix(forFileKey: fileKey))")
-    }
-
-    static func hasPark(forFileKey fileKey: String) -> Bool {
-        guard let dir = resolveParkDirectory(forFileKey: fileKey) else { return false }
-        let working = dir.appendingPathComponent(ExportPaths.workingSourceURL.lastPathComponent)
-        return FileManager.default.fileExists(atPath: working.path)
-            || ((try? FileManager.default.contentsOfDirectory(atPath: dir.path))?.isEmpty == false)
     }
 
     /// Move root media + companions into `parked/<filename>/` (replaces any prior park for that key).

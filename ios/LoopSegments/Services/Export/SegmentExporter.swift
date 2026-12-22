@@ -35,23 +35,6 @@ final class SegmentExporter {
         if cancelled { throw SegmentExporterError.cancelled }
     }
 
-    func mapReaderFailure(_ error: Error?) -> SegmentExporterError? {
-        guard let error else { return nil }
-        if isCancelled { return .cancelled }
-        let ns = error as NSError
-        if ns.domain == NSCocoaErrorDomain, ns.code == NSUserCancelledError {
-            return .readerInterrupted
-        }
-        if error is CancellationError {
-            return .readerInterrupted
-        }
-        let text = error.localizedDescription.lowercased()
-        if text.contains("cancel") || text.contains("interrupted") {
-            return .readerInterrupted
-        }
-        return .readerFailed(error)
-    }
-
     func run(
         item: WebDAVItem,
         inputURL: URL,

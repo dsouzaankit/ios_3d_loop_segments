@@ -51,10 +51,6 @@ enum PCloudAPIRequest {
         }
     }
 
-    static func isSuccess(_ json: [String: Any]) -> Bool {
-        resultCode(json) == 0
-    }
-
     static func errorMessage(_ json: [String: Any]) -> String? {
         if let message = json["error"] as? String {
             let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)

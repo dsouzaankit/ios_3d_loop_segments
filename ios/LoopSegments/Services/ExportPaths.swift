@@ -125,14 +125,6 @@ enum ExportPaths {
         return url
     }
 
-    /// Legacy name: segment output directory (`pcld_ios_media/loop/`).
-    static var loopDirectory: URL { segmentLoopDirectory }
-
-    static func segmentRelativePath(index: Int) -> String {
-        let name = String(format: segmentPattern, index % segmentFileCount)
-        return "\(mediaExportFolderName)/\(segmentLoopFolderName)/\(name)"
-    }
-
     static func segmentURL(index: Int) -> URL {
         let name = String(format: segmentPattern, index % segmentFileCount)
         return segmentLoopDirectory.appendingPathComponent(name)
@@ -159,10 +151,6 @@ enum ExportPaths {
             try fm.moveItem(at: staging, to: final)
         }
         log?("DLNA slot \(final.lastPathComponent) published (~60s wall-clock cadence)")
-    }
-
-    static var segmentOutputPath: String {
-        exportsDirectory.appendingPathComponent(segmentPattern).path
     }
 
     /// How many `logs/export_<unix>.txt` files to keep (oldest removed after each new export).
@@ -553,28 +541,6 @@ enum ExportPaths {
             || name.contains("_failed")
     }
 
-    /// All playable media under `pcld_ios_media/` (recursive). New files appear on LAN without allowlist updates.
-    static func lanBrowsableMediaRelativePaths() -> [String] {
-        let fm = FileManager.default
-        let root = mediaExportDirectory
-        guard fm.fileExists(atPath: root.path) else { return [] }
-        guard let enumerator = fm.enumerator(
-            at: root,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        ) else { return [] }
-        var paths: [String] = []
-        for case let url as URL in enumerator {
-            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else {
-                continue
-            }
-            let rel = pathRelativeToExports(url)
-            guard isLANBrowsableMediaRelativePath(rel) else { continue }
-            paths.append(rel)
-        }
-        return paths.sorted()
-    }
-
     static func isLANBrowsableMediaRelativePath(_ relativePath: String) -> Bool {
         guard relativePath.hasPrefix(lanMediaPrefix), !relativePath.contains("..") else { return false }
         let fileName = (relativePath as NSString).lastPathComponent
@@ -678,17 +644,6 @@ enum ExportPaths {
             )
         }
         return result
-    }
-
-    /// LAN / index path while export uses pCloud transcode instead of sparse WebDAV mirror.
-    static var lanInProgressWorkingRelativePath: String {
-        if ExportPlaybackState.shared.usesVanillaDownloadForLAN() {
-            return ExportPlaybackState.shared.vanillaLANRelativePath()
-        }
-        if ExportPlaybackState.shared.usesPCloudTranscodedWorkingForLAN() {
-            return pathRelativeToExports(workingTranscodedURL)
-        }
-        return pathRelativeToExports(workingSourceURL)
     }
 
     private static func vanillaManifestMatchesItem(_ item: WebDAVItem, totalLength: Int64) -> Bool {

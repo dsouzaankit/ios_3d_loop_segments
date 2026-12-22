@@ -435,11 +435,6 @@ enum WorkingSourceSparseCatalog {
         }
     }
 
-    static func tryAdoptFromDisk(fileURL: URL, totalLength: Int64) -> AdoptedLayout? {
-        guard let manifest = loadManifest(forFileAt: fileURL) else { return nil }
-        return layout(from: manifest, fileURL: fileURL, totalLength: totalLength)
-    }
-
     /// Latest on-disk manifest (if any).
     static func readManifest() -> Manifest? {
         guard FileManager.default.fileExists(atPath: manifestURL.path),

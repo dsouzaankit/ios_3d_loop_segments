@@ -616,16 +616,6 @@ final class ResumeStore: ObservableObject {
         reconcileWithBrowseListing(browsing)
     }
 
-    /// Persist an explicit listing folder (e.g. REST `folderPath` after a successful one-level resolve).
-    func setFolderPath(_ folderPath: String?, for item: WebDAVItem) {
-        let trimmed = folderPath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !trimmed.isEmpty else { return }
-        let normalized = WebDAVURLBuilder.directoryListingPath(trimmed)
-        upsert(item: item) { entry in
-            entry.folderPath = normalized
-        }
-    }
-
     private func persist(_ entries: [ResumeEntry]) {
         var trimmed = entries
         trimPausedQueueOverflow(&trimmed)

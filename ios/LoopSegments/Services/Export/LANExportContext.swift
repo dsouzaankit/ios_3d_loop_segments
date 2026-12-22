@@ -136,9 +136,4 @@ enum LANExportSourceDisplay {
             "label": label(for: resolved.phase),
         ]
     }
-
-    static func formattedLine() -> (label: String, name: String)? {
-        guard let resolved = resolve() else { return nil }
-        return (label(for: resolved.phase), resolved.displayName)
-    }
 }
