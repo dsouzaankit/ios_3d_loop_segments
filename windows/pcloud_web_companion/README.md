@@ -15,7 +15,15 @@ Windows **PC companion** for Loop Segments: Chromium + MV3 extension (folder sti
 | App reports a WebDAV outage | The same items, with the same ids, are POSTed to `/export_queue.json`; the phone skips the inbox copy later |
 | Not signed in / login refused | The file waits; the notification says to sign in |
 
-REST log phase: `phone_inbox`. The POST routes in steps 5-6 and the hotspot direct-link list below are only used when an app older than build 498 answers, or when the phone is unreachable and the inbox file could not be written.
+REST log phase: `phone_inbox`. The POST routes in steps 5-6 and the hotspot direct-link list below are only used in the cases marked below.
+
+No inbox file is written when:
+
+- An app older than build 498 answers: old POST routes.
+- The app refuses the LAN login (401/403): old POST routes, which report the error.
+- The same file is Downloaded again (single file) within 3 min, or within 30 min while the phone is exporting it: skipped, since a resend would restart it.
+- `lan_config.json` is missing or unreadable: old routes, which report the error.
+- The write fails (pCloud Drive not mounted, companion console closed): POST to `/export_queue.json` if the app is up, else the old local queue / hotspot list.
 
 On a **single-file** pCloud download click:
 

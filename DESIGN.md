@@ -37,7 +37,9 @@ sequenceDiagram
 
     User->>iOS: Login (region + credentials)
     alt Companion path
-        Comp->>iOS: POST /export_from_folder.json or /export_queue.json
+        Comp->>PC: Request file in phone_inbox/ (pCloud Drive upload)
+        Comp->>iOS: POST /inbox_nudge.json (if the app is up)
+        iOS->>PC: WebDAV GET + DELETE the request file (nudge, or next foreground)
     else On-phone path
         User->>iOS: Browse + Start export
     end
@@ -55,6 +57,15 @@ sequenceDiagram
 | LAN playback | PC DLNA / Skybox → WLAN → TV / headset |
 
 **No Personal Hotspot** required — the PC does not route internet through the phone.
+
+### pCloud inbox (companion → phone)
+
+Used for every companion Download since app build **498** / companion **1.7.67**, whatever the phone's address, so the app does not have to be running when you click (e.g. while the iPhone SOCKS server, which also uses port 8765, is in front).
+
+- **One file per request**, `phone_inbox/<time>-<id>.json` in this repo's pCloud folder (git-ignored: it holds signed links). The PC only creates files and the phone only deletes them, so there are no write conflicts.
+- **Import** (`PCloudInbox.swift`): at each foreground, or at once on a nudge. Items are queued first and the file deleted after; received ids are remembered, so a failed delete does not export twice. The newest request goes in front and preempts the running export. Older files are taken while the 50-item queue has room.
+- **Link first, path second** (`ExportLinkStore.swift`): each item has its pCloud path and, when possible, a signed link plus the internet IP it was signed for. The link is used if it has not expired, the phone has that same IP (pCloud `getip`) and pCloud serves a 1-byte test request. Otherwise, or if the link export fails part-way, the path is exported from 0 over WebDAV.
+- **WebDAV outage:** a timeout, refused connection or 5xx sets `pcloudInbox.state` = `outage` in `status.json` (a refused login is `login`, no internet on the phone is `offline`). On `outage` the companion POSTs the same items, same ids, to `/export_queue.json`. The app checks again every 2 min while it may run.
 
 ---
 
@@ -177,7 +188,8 @@ Basic auth for WebDAV and sensitive JSON: **`admin`** / the per-install password
 |----------|------|
 | `GET /`, `GET /browse` | Monitor / full browse UI (+ PROPFIND for WebDAV clients on `/`) |
 | `GET /xr` (alias `/chroma`) | WebXR 180° SBS + chroma-key player; separate Loop / Working (root `_working*`) / Archive folder playlists (`?mode=…`; usually needs HTTPS) |
-| `GET /status.json` | Live export + pending queue summary |
+| `GET /status.json` | Live export + pending queue summary + `pcloudInbox` state |
+| `POST /inbox_nudge.json` | `{ files, folderPath }`: the companion wrote these inbox files; answers **202**, progress in `status.json` |
 | `PUT`/`POST /export_from_folder.json` | Queue by `folderPath` + `displayName` (or filename-only walk) → **202** |
 | `GET`/`PUT`/`POST /export_queue.json` | Pending FIFO (GET lists it) (`append` / `prepend` / `replace`, `startFirst`, remove/clear) |
 | `PUT`/`POST /export_from_url.json` | Queue HTTPS download export |
@@ -186,7 +198,7 @@ Basic auth for WebDAV and sensitive JSON: **`admin`** / the per-install password
 | `GET /pcloud_list.json`, `/pcloud_bookmarks.json` | Phone-side pCloud listing / bookmarks (auth) |
 | Legacy | `/export_latest.txt`, `/export_progress.txt`, `/logs/…`, `/loop_segments_ok.txt` |
 
-Prefer **`/export_from_folder.json`** over CDN `getfilelink` URLs (CDN is IP-bound → often **HTTP 410** on the phone).
+For your own scripts, prefer **`/export_from_folder.json`** over CDN `getfilelink` URLs: a link is bound to the IP that asked for it (often **HTTP 410** on the phone), and `/export_from_url.json` has no path to fall back to. The pCloud inbox handles both.
 
 ---
 
@@ -197,7 +209,7 @@ Day-to-day: **companion** (queue exports) + optional **rclone** mount + **USB** 
 | Folder | Role |
 |--------|------|
 | `setup/` | One-time PC bootstrap, LAN IP, per-PC json |
-| `pcloud_web_companion/` | Chromium MV3; multi-select Download → phone FIFO; USB-foreground; optional rclone |
+| `pcloud_web_companion/` | Chromium MV3; Download → pCloud inbox → phone FIFO; USB-foreground; optional rclone |
 | `usb/` | `pymobiledevice3` Launch / Home |
 | `rclone/` | Optional WinFsp drive letter over phone WebDAV |
 | `sideload/` | AltServer at logon; Sideloadly fallback |
@@ -289,7 +301,7 @@ ios_3d_loop_segments/
 |------|------------|
 | iOS suspends long export | Keep Alive on; avoid Low Power Mode; optional Auto-Lock → Never |
 | WebDAV seek / moov-at-end HEVC slow | Dense fill + vanilla/HLS fallbacks; show progress in `export_latest.txt` |
-| CDN URLs expire on phone | Companion uses folder+name REST, not `getfilelink` |
+| CDN URLs expire on phone | Inbox items also carry the pCloud path; the phone checks the link's expiry and IP first |
 | Free AltStore cert (~7 days) | SideStore Refresh (default) or AltServer + USB **Refresh All** (`-EnsureAltServer` / `-EnsureAltStorePrep`) |
 | Icon blank after upgrade | Delete old app before installing new IPA (iOS caches blank icons) |
 
