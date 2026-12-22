@@ -107,7 +107,7 @@ Chromium + MV3 extension lives in **`windows\pcloud_web_companion\`**. On start 
 .\pcloud_web_companion\Run-PCloudWebCompanion.ps1
 # gateway vs phoneLanHost subnet check (saved-Wi-Fi switch, else reboot current gateway Wi-Fi),
 # then starts Chromium; Virtual Desktop / USB-launch / LAN recover / rclone continue in this window
-# (plugin queues downloads if :8765 is down, then denies after ~5 min).
+# (downloads wait in the pCloud inbox if :8765 is down).
 # Virtual Desktop Streamer is started if idle (service started if stopped) and hidden to the tray (-SkipVirtualDesktop to skip).
 # locked phone no longer blocks Chromium. Low throughput reboots other APs (not this PC's gateway) and re-checks (up to 2 retries).
 # .\pcloud_web_companion\Run-PCloudWebCompanion.ps1 -SkipGatewayReboot  # skip Wi-Fi reboot check
@@ -351,7 +351,7 @@ Reports MB transferred and Mbps (default caps at **64 MB**), then recommends a *
 
 | Field | Purpose |
 |-------|---------|
-| `phoneLanHost` | Saved iPhone Wi‑Fi IP (fallback / forced when `phoneLanHostSource=config`). **Empty by default** (no built-in phone IP): `setup\Setup-LoopSegmentsWindows.ps1` and the Quest helpers read it from whichever iPhone is on USB and save it. New phone: `.\setup\Set-LoopSegmentsLANHost.ps1 -ForceDiscover` |
+| `phoneLanHost` | Saved iPhone Wi‑Fi IP (fallback / forced when `phoneLanHostSource=config`). **Empty by default** (no built-in phone IP). Left empty, the companion looks for the phone on the network this PC is on at start (every address of its /24 on `:8765`, then USB), uses that address for the session and keeps the setting empty; not found = a warning, it looks again after the USB launch, and downloads wait in the pCloud inbox. To save an address instead: `setup\Setup-LoopSegmentsWindows.ps1` and the Quest helpers read it from whichever iPhone is on USB and save it. New phone: `.\setup\Set-LoopSegmentsLANHost.ps1 -ForceDiscover` |
 | `phoneLanHostSource` | **Super-config:** `config` (default) = force `phoneLanHost`; `usb` = current Wi‑Fi read over USB at companion start (the phone's network monitor: its own address on `en0`; then its Wi‑Fi hardware address looked up in this PC's ARP table after one ping sweep of its own /24s (exact when they share a network); pcapd sniffing as the last fallback). Bare run of `setup\Set-LoopSegmentsPhoneLanHostSource.ps1` toggles |
 | `preferUsbPhoneLanHost` | Mirror of `phoneLanHostSource` (`true`↔`usb`) for older callers |
 | `phoneLanHosts` | Optional array `{ host, label?, port? }` — unified LAN listing across multiple iPhones |

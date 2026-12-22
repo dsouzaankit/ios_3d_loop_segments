@@ -25,10 +25,6 @@ const LOCAL_CLEAR_HYBRID_MEDIA_LIST_URL =
 /** Coalesce Ctrl+L when both chrome.commands and the page hook fire. */
 let hybridMediaListWriteInFlight = null;
 const LAN_FETCH_TIMEOUT_MS = 12000;
-const PENDING_LAN_KEY = "pendingPhoneLanExports";
-const PENDING_LAN_MAX = 24;
-const PENDING_LAN_TTL_MS = 5 * 60 * 1000;
-const LAN_FLUSH_ALARM = "flush-pending-phone-lan";
 
 /** @type {Map<number, { url: string, filename: string|null, referrer: string|null, timer: ReturnType<typeof setTimeout>|null, done: boolean }>} */
 const pending = new Map();
@@ -202,7 +198,8 @@ async function copyToClipboard(text) {
   await chrome.runtime.sendMessage({ type: "copy-to-clipboard", text });
 }
 
-async function loadLanConfig() {
+/** `allowNoHost`: the launcher leaves phoneLanHost empty while it has not found the phone. */
+async function loadLanConfig({ allowNoHost = false } = {}) {
   const url = chrome.runtime.getURL("lan_config.json");
   const res = await fetch(url, { cache: "no-store" });
   if (!res.ok) {
@@ -212,7 +209,7 @@ async function loadLanConfig() {
   if (!raw) throw new Error("lan_config.json is empty");
   const cfg = JSON.parse(raw);
   const phoneLanHost = String(cfg.phoneLanHost || "").trim();
-  if (!phoneLanHost) throw new Error("phoneLanHost missing in lan_config.json");
+  if (!phoneLanHost && !allowNoHost) throw new Error("phoneLanHost missing in lan_config.json");
   return {
     phoneLanHost,
     lanPort: Number(cfg.lanPort) > 0 ? Number(cfg.lanPort) : 8765,
@@ -382,13 +379,6 @@ async function fetchPhoneLan(targetUrl, { method = "POST", headers = {}, body = 
   } finally {
     clearTimeout(timer);
   }
-}
-
-function looksLikeLanDown(err) {
-  const s = String(err && err.message ? err.message : err || "");
-  return /fetch failed|aborted|Timeout|timed out|relay fetch failed|HTTP 502|status 502|Failed to fetch|NetworkError/i.test(
-    s
-  );
 }
 
 async function notifyUser(title, message) {
@@ -667,167 +657,6 @@ async function probePhoneLanReady() {
     return res.status < 500 || res.status === 401 || res.status === 403;
   } catch {
     return false;
-  }
-}
-
-async function loadPendingLanExports() {
-  try {
-    const { [PENDING_LAN_KEY]: rows = [] } = await chrome.storage.local.get(PENDING_LAN_KEY);
-    return Array.isArray(rows) ? rows : [];
-  } catch {
-    return [];
-  }
-}
-
-async function savePendingLanExports(rows) {
-  await chrome.storage.local.set({ [PENDING_LAN_KEY]: rows.slice(0, PENDING_LAN_MAX) });
-}
-
-async function schedulePendingLanFlush() {
-  try {
-    await chrome.alarms.create(LAN_FLUSH_ALARM, { periodInMinutes: 1 });
-  } catch (err) {
-    console.warn("lan flush alarm failed:", err);
-  }
-}
-
-async function dropExpiredPendingLanExports() {
-  const now = Date.now();
-  const rows = await loadPendingLanExports();
-  const keep = [];
-  const dropped = [];
-  for (const row of rows) {
-    const age = now - (Number(row.queuedAt) || 0);
-    if (age > PENDING_LAN_TTL_MS) dropped.push(row);
-    else keep.push(row);
-  }
-  if (dropped.length) {
-    await savePendingLanExports(keep);
-    const names = dropped
-      .flatMap((r) =>
-        r.kind === "queue" ? (r.items || []).map((i) => i.displayName) : [r.saveName]
-      )
-      .filter(Boolean)
-      .slice(0, 4)
-      .join(", ");
-    await appendRestLog({
-      phase: "lan_pending_denied",
-      ok: false,
-      silent: true,
-      itemCount: dropped.length,
-      error: "Loop Segments LAN page still down; dropped queued export(s)",
-    });
-    await notifyUser(
-      "Loop Segments: LAN still down",
-      `Denied ${dropped.length} queued export(s)${names ? `: ${names}` : ""}. Open the app / wait for companion setup.`
-    );
-  }
-  return keep;
-}
-
-async function enqueuePendingLanExport(entry) {
-  const rows = await dropExpiredPendingLanExports();
-  rows.push({
-    ...entry,
-    queuedAt: Date.now(),
-  });
-  const overflow = rows.length - PENDING_LAN_MAX;
-  if (overflow > 0) rows.splice(0, overflow);
-  await savePendingLanExports(rows);
-  await schedulePendingLanFlush();
-  const n = rows.length;
-  const label =
-    entry.kind === "queue"
-      ? `${(entry.items || []).length} file(s)`
-      : entry.saveName || "export";
-  await appendRestLog({
-    phase: "lan_pending",
-    ok: true,
-    silent: true,
-    mode: entry.kind,
-    saveName: entry.saveName || null,
-    itemCount: entry.kind === "queue" ? (entry.items || []).length : 1,
-    pendingCount: n,
-    message: "Phone LAN page not ready; queued locally",
-  });
-  await notifyUser(
-    "Loop Segments: waiting for LAN",
-    `${label} queued (${n} pending). Companion is still bringing the app LAN page up.`
-  );
-}
-
-async function flushPendingLanExports() {
-  await dropExpiredPendingLanExports();
-  const rows = await loadPendingLanExports();
-  if (!rows.length) return;
-  const ready = await probePhoneLanReady();
-  if (!ready) return;
-  await savePendingLanExports([]);
-  const failed = [];
-  let sent = 0;
-  for (const row of rows) {
-    try {
-      if (row.kind === "queue") {
-        await postLanExportQueueNow(row.items || [], {
-          mode: row.mode || "prepend",
-          startFirst: row.startFirst !== false,
-        });
-      } else {
-        const posted = await postLanExportNow({
-          saveName: row.saveName,
-          folderPath: row.folderPath,
-        });
-        await maybeWaitForExportAck(posted, {
-          saveName: row.saveName,
-          folderPath: row.folderPath,
-        });
-      }
-      sent += 1;
-    } catch (err) {
-      if (looksLikeLanDown(err)) failed.push(row);
-      else {
-        await appendRestLog({
-          phase: "lan_pending_flush",
-          ok: false,
-          silent: true,
-          error: String(err && err.message ? err.message : err),
-        });
-      }
-    }
-  }
-  if (failed.length) {
-    const current = await loadPendingLanExports();
-    await savePendingLanExports([...failed, ...current]);
-  }
-  if (sent > 0) {
-    await notifyUser(
-      "Loop Segments: LAN is up",
-      `Sent ${sent} queued export(s) to the phone.`
-    );
-  }
-}
-
-async function withPhoneLanGate(kind, payload, send) {
-  await dropExpiredPendingLanExports();
-  let cfg = null;
-  try {
-    cfg = await loadLanConfig();
-  } catch {
-    cfg = null;
-  }
-  const ready = await probePhoneLanReady();
-  if (!ready) {
-    await enqueuePendingLanExport({ kind, ...payload });
-    return { deferred: true, cfg };
-  }
-  try {
-    return await send();
-  } catch (err) {
-    if (looksLikeLanDown(err)) {
-      await enqueuePendingLanExport({ kind, ...payload });
-      return { deferred: true, cfg };
-    }
-    throw err;
   }
 }
 
@@ -1916,173 +1745,9 @@ function listingFolderPath(path) {
   return p;
 }
 
-async function postLanExportNow({ saveName, folderPath }) {
-  const cfg = await loadLanConfig();
-  const folderListing = listingFolderPath(folderPath);
-  if (!folderListing) {
-    const error = "folderPath required for export_from_folder.json (CDN url not posted)";
-    await appendRestLog({
-      phase: "request",
-      ok: false,
-      endpoint: `${lanBaseUrl(cfg)}/export_from_folder.json`,
-      mode: "folder",
-      saveName,
-      folderPath: null,
-      error,
-      host: cfg.phoneLanHost,
-      port: cfg.lanPort,
-    });
-    throw new Error(error);
-  }
-
-  const endpoint = `${lanBaseUrl(cfg)}/export_from_folder.json`;
-  const bodyObj = {
-    folderPath: folderListing,
-    displayName: saveName,
-    seekMs: 0,
-    id: crypto.randomUUID(),
-  };
-  const body = JSON.stringify(bodyObj);
-  const started = Date.now();
-
-  await appendRestLog({
-    phase: "request",
-    ok: true,
-    endpoint,
-    mode: "folder",
-    saveName,
-    folderPath: folderListing,
-    body: bodyObj,
-    host: cfg.phoneLanHost,
-    port: cfg.lanPort,
-  });
-
-  let res;
-  try {
-    res = await fetchPhoneLan(endpoint, {
-      method: "POST",
-      headers: phoneAuthHeaders(cfg),
-      body,
-    });
-  } catch (err) {
-    const error = formatLanFetchError(err);
-    await appendRestLog({
-      phase: "response",
-      ok: false,
-      endpoint,
-      mode: "folder",
-      saveName,
-      folderPath: folderListing,
-      ms: Date.now() - started,
-      error,
-    });
-    throw new Error(error);
-  }
-
-  const rawText = await res.text();
-  let payload = null;
-  try {
-    payload = rawText ? JSON.parse(rawText) : null;
-  } catch {
-    payload = null;
-  }
-
-  const ok = res.ok;
-  await appendRestLog({
-    phase: "response",
-    ok,
-    endpoint,
-    mode: "folder",
-    saveName,
-    folderPath: folderListing,
-    ms: Date.now() - started,
-    httpStatus: res.status,
-    via: res.via || null,
-    responseText: rawText.slice(0, 2000),
-    payload,
-    error: ok ? null : `HTTP ${res.status}: ${rawText.slice(0, 500)}`,
-    triggerId: payload?.triggerId || null,
-  });
-
-  if (!ok) {
-    throw new Error(`Loop Segments API ${res.status}: ${rawText.slice(0, 500)}`);
-  }
-
-  return { endpoint, status: res.status, payload, cfg, mode: "folder" };
-}
-
 /** The PC is on the iPhone's Personal Hotspot: iOS always gives the phone 172.20.10.1 there. */
 function isIosHotspotHost(host) {
   return /^172\.20\.10\.\d{1,3}$/.test(String(host || "").trim());
-}
-
-/**
- * Send the signed pCloud CDN link (Open Original / download) to export_from_url.json.
- * Only while tethered: the link is tied to the IP that asked for it, and on the hotspot
- * the phone's internet IP is the PC's, so the phone can read it without pCloud WebDAV.
- */
-async function postLanUrlExportNow({ url, saveName, cfg }) {
-  const endpoint = `${lanBaseUrl(cfg)}/export_from_url.json`;
-  const bodyObj = { url, saveName, id: crypto.randomUUID() };
-  const started = Date.now();
-  await appendRestLog({
-    phase: "request",
-    ok: true,
-    endpoint,
-    mode: "url",
-    saveName,
-    message: "iPhone hotspot: sending the pCloud direct link (not WebDAV)",
-    host: cfg.phoneLanHost,
-    port: cfg.lanPort,
-  });
-
-  let res;
-  try {
-    res = await fetchPhoneLan(endpoint, {
-      method: "POST",
-      headers: phoneAuthHeaders(cfg),
-      body: JSON.stringify(bodyObj),
-    });
-  } catch (err) {
-    const error = formatLanFetchError(err);
-    await appendRestLog({
-      phase: "response",
-      ok: false,
-      endpoint,
-      mode: "url",
-      saveName,
-      ms: Date.now() - started,
-      error,
-    });
-    throw new Error(error);
-  }
-
-  const rawText = await res.text();
-  let payload = null;
-  try {
-    payload = rawText ? JSON.parse(rawText) : null;
-  } catch {
-    payload = null;
-  }
-  const ok = res.ok;
-  await appendRestLog({
-    phase: "response",
-    ok,
-    endpoint,
-    mode: "url",
-    saveName,
-    ms: Date.now() - started,
-    httpStatus: res.status,
-    via: res.via || null,
-    responseText: rawText.slice(0, 2000),
-    payload,
-    error: ok ? null : `HTTP ${res.status}: ${rawText.slice(0, 500)}`,
-    triggerId: payload?.triggerId || null,
-  });
-  if (!ok) {
-    throw new Error(`Loop Segments API ${res.status}: ${rawText.slice(0, 500)}`);
-  }
-  return { endpoint, status: res.status, payload, cfg, mode: "url" };
 }
 
 // Each Download signs a new link for the same file, so the exact-href dedupe misses it, and a second send
@@ -2136,48 +1801,6 @@ async function phoneIsExportingName(cfg, saveName) {
   );
 }
 
-/**
- * Tethered and the capture is a pCloud CDN file link: post it as a URL export, ahead of WebDAV.
- * Returns the accepted post, or null when the folder (WebDAV) route should run instead.
- */
-async function tryTetheredDirectLinkExport({ url, saveName }) {
-  if (!isPcloudCdnFileUrl(url)) return null;
-  let cfg;
-  try {
-    cfg = await loadLanConfig();
-  } catch {
-    return null;
-  }
-  if (!isIosHotspotHost(cfg.phoneLanHost)) return null;
-  // Links expire, so never park one for later: phone not up → the folder route (which defers).
-  if (!(await probePhoneLanReady())) return null;
-  try {
-    const posted = await postLanUrlExportNow({ url, saveName, cfg });
-    const ack = await maybeWaitForExportAck(posted, { saveName });
-    const st = String(ack?.status || "").toLowerCase();
-    if (ack && st !== "accepted") {
-      await appendRestLog({
-        phase: "direct_link",
-        ok: false,
-        saveName,
-        message: `URL export ${st || "not accepted"} — falling back to WebDAV folder export`,
-      });
-      return null;
-    }
-    await rememberDirectLinkSent(saveName);
-    return posted;
-  } catch (err) {
-    await appendRestLog({
-      phase: "direct_link",
-      ok: false,
-      saveName,
-      error: String(err && err.message ? err.message : err),
-      message: "falling back to WebDAV folder export",
-    });
-    return null;
-  }
-}
-
 // ---- pCloud inbox: every export request goes to the phone as a file in pCloud ----
 // The request is <repo>/phone_inbox/<time>-<id>.json (PCloudInbox.swift reads it over WebDAV and deletes it),
 // uploaded with the pCloud web login. If that fails, the sink writes it on pCloud Drive, whose own upload can
@@ -2192,21 +1815,19 @@ const PHONE_INBOX_DEFAULT_FOLDER = "/all_scripts/iOS apps/ios_3d_loop_segments/p
 const PHONE_INBOX_UPLOAD_MS = 25 * 1000; // all tries together
 
 /**
- * "inbox": the app is up and reads the pCloud inbox. "legacy": it is up but older than build 498 (or refuses the
- * LAN login, which the POST route reports). "offline": no Loop Segments server there. Old copies of the iPhone
- * SOCKS server have their debug page on port 8765 too (now 8766), so any other answer counts as offline.
+ * Can the phone app take a request now? "up", "login_refused" (wrong webdavPassword on the PC), or "offline"
+ * (app closed or suspended, phone not found, or something else answering on the port).
  */
-async function phoneInboxMode(cfg) {
+async function phoneInboxAppState(cfg) {
+  if (!cfg?.phoneLanHost) return "offline";
   try {
     const res = await fetchPhoneLan(`${lanBaseUrl(cfg)}/status.json`, {
       method: "GET",
       headers: phoneAuthHeaders(cfg),
     });
-    if (res.status === 401 || res.status === 403) return "legacy";
+    if (res.status === 401 || res.status === 403) return "login_refused";
     if (!res.ok) return "offline";
-    const s = JSON.parse(await res.text());
-    if (s?.pcloudInbox) return "inbox";
-    return s?.pendingExportQueue ? "legacy" : "offline";
+    return JSON.parse(await res.text())?.pcloudInbox ? "up" : "offline";
   } catch {
     return "offline";
   }
@@ -2369,19 +1990,13 @@ async function postPhoneInboxBatch(cfg, batch) {
 }
 
 /**
- * Hand export items to the phone through the pCloud inbox. Returns null when the older POST routes must be used
- * (no LAN config, app older than build 498, or phone not reachable and the file could not be written), else an
- * api result for the capture flow. The phone's address does not matter: hotspot and other Wi-Fi go the same way.
+ * Hand export items to the phone through the pCloud inbox, the only export route. The file is written whether or
+ * not the phone can be reached; with the app up it is also nudged to read it now. Throws when the request got
+ * neither to pCloud nor to the phone.
  */
 async function sendViaPhoneInbox(items) {
-  let cfg;
-  try {
-    cfg = await loadLanConfig();
-  } catch {
-    return null;
-  }
-  const mode = await phoneInboxMode(cfg);
-  if (mode === "legacy") return null;
+  const cfg = await loadLanConfig({ allowNoHost: true }).catch(() => null);
+  const app = await phoneInboxAppState(cfg);
 
   const kept = items.slice(0, PHONE_INBOX_MAX_ITEMS);
   const batch = {
@@ -2414,11 +2029,11 @@ async function sendViaPhoneInbox(items) {
     await log(true, `written to pCloud (${written.via}): ${written.file}`, written.uploadError ? { uploadError: written.uploadError } : {});
   } catch (err) {
     await log(false, "could not write the inbox file", { error: String(err?.message || err) });
-    if (mode === "offline") return null; // the local pending list retries for a few minutes
+    if (app !== "up") throw new Error(`could not save the request to pCloud: ${err?.message || err}`);
   }
 
-  let outcome = { state: "offline_app" };
-  if (mode === "inbox") {
+  let outcome = { state: app === "login_refused" ? app : "offline_app" };
+  if (app === "up") {
     outcome = written ? await nudgePhoneInbox(cfg, batch, written) : { state: "outage" };
   }
   if (outcome.state === "outage") {
@@ -2441,63 +2056,11 @@ async function sendViaPhoneInbox(items) {
     "Loop Segments: saved to pCloud",
     outcome.state === "login"
       ? `${label}: sign in to pCloud in the phone app, then it starts.`
-      : `${label}: starts when you next open the phone app.`
+      : outcome.state === "login_refused"
+        ? `${label}: starts when you next open the phone app. The phone refused this PC's LAN password (webdavPassword).`
+        : `${label}: starts when you next open the phone app.`
   );
   return { cfg, status: 202, mode: "inbox", deferred: true, payload: null };
-}
-
-// ---- Multi-select on the iPhone hotspot: companion-side queue of direct-link exports ----
-// Only for phone apps older than build 498 (no pCloud inbox).
-// The phone's own FIFO only holds WebDAV (folder) items, and signed links expire, so the companion
-// keeps the list and asks pCloud for a fresh link (getfilelink, the call behind Open Original)
-// only when it sends the next item: the first at once, each next one after the phone's
-// export of the previous one ends. A user Pause on the phone holds the list.
-const DIRECT_LINK_QUEUE_KEY = "directLinkQueue";
-const DIRECT_LINK_PUMP_ALARM = "direct-link-queue-pump";
-const DIRECT_LINK_START_GRACE_MS = 3 * 60 * 1000;
-// Same cap as the phone's own FIFO (PendingExportQueue.maxItems): a new selection goes in front,
-// and what falls past the end (oldest waiting files) is dropped.
-const DIRECT_LINK_QUEUE_MAX_ITEMS = 50;
-let directLinkPumpBusy = false;
-// Popup edits (Remove / Clear). The pump keeps its own copy of the list across network calls, so the
-// edits live here and every save applies them; the pump's last step (or the popup's own call when the
-// pump is idle) writes them back. Clear drops what was added before it; a new selection is not touched.
-const directLinkRemovedKeys = new Set();
-let directLinkClearedAt = 0;
-let directLinkEditGen = 0;
-
-async function loadDirectLinkQueue() {
-  try {
-    const data = await chrome.storage.local.get(DIRECT_LINK_QUEUE_KEY);
-    const q = data[DIRECT_LINK_QUEUE_KEY] || {};
-    return {
-      items: applyDirectLinkEdits(Array.isArray(q.items) ? q.items : []),
-      current: q.current || null,
-      // A new selection's first file preempts the running export (the phone soft-pauses it to
-      // Paused, like the WebDAV queue's startFirst).
-      startNow: Boolean(q.startNow),
-    };
-  } catch {
-    return { items: [], current: null };
-  }
-}
-
-function applyDirectLinkEdits(items) {
-  let out = items;
-  if (directLinkClearedAt) out = out.filter((i) => (i.addedAt || 0) > directLinkClearedAt);
-  if (directLinkRemovedKeys.size) {
-    out = out.filter((i) => !directLinkRemovedKeys.has(directLinkNameKey(i.displayName)));
-  }
-  return out;
-}
-
-async function saveDirectLinkQueue(q) {
-  q.items = applyDirectLinkEdits(q.items);
-  try {
-    await chrome.storage.local.set({ [DIRECT_LINK_QUEUE_KEY]: q });
-  } catch {
-    // ignore
-  }
 }
 
 /** pCloud `getfilelink` with the signed-in web session: a fresh direct link for one file id. */
@@ -2542,235 +2105,6 @@ async function readPhoneExportSource(cfg) {
   } catch {
     return null;
   }
-}
-
-/** Put a multi-select on the companion's direct-link list (ahead of older items) and send its first item now. */
-async function enqueueDirectLinkItems(items) {
-  const q = await loadDirectLinkQueue();
-  const now = Math.max(Date.now(), directLinkClearedAt + 1);
-  const fresh = items.map((i) => ({
-    fileId: String(i.fileId),
-    displayName: i.displayName,
-    folderPath: i.folderPath || null,
-    addedAt: now,
-  }));
-  const names = new Set(fresh.map((i) => directLinkNameKey(i.displayName)));
-  for (const name of names) directLinkRemovedKeys.delete(name); // picked again: no longer removed
-  q.items = [...fresh, ...q.items.filter((i) => !names.has(directLinkNameKey(i.displayName)))];
-  const overflow = q.items.slice(DIRECT_LINK_QUEUE_MAX_ITEMS);
-  q.items = q.items.slice(0, DIRECT_LINK_QUEUE_MAX_ITEMS);
-  q.current = null; // the new selection's first item replaces whatever runs now
-  q.startNow = true;
-  await saveDirectLinkQueue(q);
-  try {
-    await chrome.alarms.create(DIRECT_LINK_PUMP_ALARM, { periodInMinutes: 0.5 });
-  } catch {
-    // ignore
-  }
-  await appendRestLog({
-    phase: "direct_link_queue",
-    ok: true,
-    message: `iPhone hotspot: ${fresh.length} selected file(s) on the companion's direct-link list (${q.items.length} in all)`,
-    items: fresh.map((i) => i.displayName),
-  });
-  if (overflow.length) {
-    await appendRestLog({
-      phase: "direct_link_queue",
-      ok: false,
-      message: `list is capped at ${DIRECT_LINK_QUEUE_MAX_ITEMS}: dropped ${overflow.length} file(s) from the end`,
-      items: overflow.map((i) => i.displayName),
-    });
-  }
-  await pumpDirectLinkQueue();
-}
-
-/** Send the next listed file when the phone is free (or at once for a new selection). */
-async function pumpDirectLinkQueue() {
-  if (directLinkPumpBusy) return "the list is already being checked";
-  directLinkPumpBusy = true;
-  try {
-    const q = await loadDirectLinkQueue();
-    const now = Date.now();
-    if (!q.items.length && !q.current) {
-      await saveDirectLinkQueue({ items: [], current: null });
-      try {
-        await chrome.alarms.clear(DIRECT_LINK_PUMP_ALARM);
-      } catch {
-        // ignore
-      }
-      return "the list is empty";
-    }
-
-    let cfg;
-    try {
-      cfg = await loadLanConfig();
-    } catch {
-      return "no LAN config (lan_config.json)";
-    }
-    if (!isIosHotspotHost(cfg.phoneLanHost)) {
-      await saveDirectLinkQueue(q);
-      return "waiting: this PC is not on the iPhone hotspot"; // hold until it is
-    }
-    if (!(await probePhoneLanReady())) {
-      await saveDirectLinkQueue(q);
-      return "waiting: the phone does not answer on the LAN";
-    }
-
-    const src = await readPhoneExportSource(cfg);
-    const phase = String(src?.phase || "").toLowerCase();
-    const srcName = directLinkNameKey(src?.displayName);
-
-    if (!q.startNow && q.current) {
-      const ours = srcName === directLinkNameKey(q.current.displayName);
-      if (ours && phase === "running") {
-        q.current.seenRunning = true;
-        await saveDirectLinkQueue(q);
-        return `waiting: the phone is exporting ${q.current.displayName}`;
-      }
-      if (ours && phase === "paused" && q.current.seenRunning) {
-        await saveDirectLinkQueue(q); // user Pause holds the list, as the phone's own FIFO does
-        return `waiting: ${q.current.displayName} is paused on the phone (resume or stop it there)`;
-      }
-      if (!q.current.seenRunning && now - (q.current.sentAt || 0) < DIRECT_LINK_START_GRACE_MS) {
-        await saveDirectLinkQueue(q); // still starting on the phone
-        return `waiting: ${q.current.displayName} is still starting on the phone`;
-      }
-      q.current = null; // finished, failed or never started: next item
-    }
-    if (!q.startNow && !q.current && phase === "running") {
-      await saveDirectLinkQueue(q); // something else is exporting; wait for it
-      return `waiting: the phone is exporting ${src?.displayName || "another file"}`;
-    }
-    if (!q.items.length) {
-      await saveDirectLinkQueue(q);
-      return "no files waiting";
-    }
-
-    const item = q.items.shift();
-    q.startNow = false;
-    const link = await pcloudGetFileLink(item.fileId, null);
-    if (!link.url) {
-      await appendRestLog({
-        phase: "direct_link_queue",
-        ok: false,
-        saveName: item.displayName,
-        fileId: item.fileId,
-        error: `getfilelink: ${link.error}`,
-        message: "no direct link — sending this file as a WebDAV folder export instead",
-      });
-      await saveDirectLinkQueue(q);
-      if (item.folderPath) {
-        try {
-          const posted = await postLanExport({ saveName: item.displayName, folderPath: item.folderPath });
-          if (!posted?.deferred) {
-            q.current = { displayName: item.displayName, sentAt: Date.now(), seenRunning: false };
-            await saveDirectLinkQueue(q);
-          }
-        } catch {
-          // logged by postLanExportNow
-        }
-      }
-      return q.current
-        ? `no direct link: sent ${item.displayName} as a WebDAV folder export`
-        : `no direct link for ${item.displayName}: ${link.error}`;
-    }
-
-    q.current = { displayName: item.displayName, sentAt: Date.now(), seenRunning: false };
-    await saveDirectLinkQueue(q);
-    try {
-      const posted = await postLanUrlExportNow({ url: link.url, saveName: item.displayName, cfg });
-      const ack = await maybeWaitForExportAck(posted, { saveName: item.displayName });
-      const st = String(ack?.status || "").toLowerCase();
-      if (ack && st !== "accepted") {
-        q.current = null;
-      } else {
-        await rememberDirectLinkSent(item.displayName);
-      }
-    } catch (err) {
-      q.current = null;
-      if (looksLikeLanDown(err)) q.items.unshift(item); // phone dropped off: retry this one later
-    }
-    await saveDirectLinkQueue(q);
-    await appendRestLog({
-      phase: "direct_link_queue",
-      ok: Boolean(q.current),
-      saveName: item.displayName,
-      message: q.current
-        ? `sent by direct link; ${q.items.length} left on the companion's list`
-        : `not started; ${q.items.length} left`,
-    });
-    return q.current
-      ? `sent ${item.displayName}; ${q.items.length} left`
-      : `${item.displayName} was not started; ${q.items.length} left`;
-  } finally {
-    try {
-      await writeBackDirectLinkEdits();
-    } catch {
-      // ignore
-    }
-    directLinkPumpBusy = false;
-  }
-}
-
-/** Save the list again until no popup edit arrived meanwhile. Caller holds directLinkPumpBusy. */
-async function writeBackDirectLinkEdits() {
-  for (let tries = 0; tries < 5; tries++) {
-    const gen = directLinkEditGen;
-    if (!gen) return;
-    await saveDirectLinkQueue(await loadDirectLinkQueue());
-    if (gen === directLinkEditGen) return;
-  }
-}
-
-/**
- * Popup Resume: the list does not restart by itself after a Chromium restart or an extension Reload
- * (Chrome drops the alarm). Start the 30 s check again and run it once now. Nothing is re-added or
- * re-sent: the file last sent counts as done unless the phone is still exporting (or has paused) it.
- */
-async function resumeDirectLinkQueue() {
-  const q = await loadDirectLinkQueue();
-  if (!q.items.length) {
-    return { ok: false, message: "no files waiting" };
-  }
-  try {
-    await chrome.alarms.create(DIRECT_LINK_PUMP_ALARM, { periodInMinutes: 0.5 });
-  } catch {
-    // ignore
-  }
-  await appendRestLog({
-    phase: "direct_link_queue",
-    ok: true,
-    message: `popup: resume (${q.items.length} waiting)`,
-  });
-  const message = await pumpDirectLinkQueue();
-  return { ok: true, message: message || "checked" };
-}
-
-/** Popup: { remove: displayName } or { clear: true }. Only waiting files; the one on the phone keeps going. */
-async function editDirectLinkQueue({ remove, clear }) {
-  if (clear) {
-    directLinkClearedAt = Date.now();
-  } else if (remove) {
-    directLinkRemovedKeys.add(directLinkNameKey(remove));
-  } else {
-    return { ok: false, error: "nothing to do" };
-  }
-  directLinkEditGen++;
-  await appendRestLog({
-    phase: "direct_link_queue",
-    ok: true,
-    message: clear ? "popup: cleared the companion's direct-link list" : "popup: removed from the direct-link list",
-    saveName: remove || undefined,
-  });
-  if (!directLinkPumpBusy) {
-    directLinkPumpBusy = true;
-    try {
-      await writeBackDirectLinkEdits();
-    } finally {
-      directLinkPumpBusy = false;
-    }
-  }
-  return { ok: true };
 }
 
 // ---- Startup WAN speed test by direct link (iPhone hotspot only) ----
@@ -3147,18 +2481,6 @@ async function maybeWaitForExportAck(api, extra = {}) {
     saveName: extra.saveName || api.payload.displayName || null,
     folderPath: extra.folderPath || api.payload.folderPath || null,
   });
-}
-
-async function postLanExport({ saveName, folderPath }) {
-  const folderListing = listingFolderPath(folderPath);
-  if (!folderListing) {
-    return postLanExportNow({ saveName, folderPath });
-  }
-  return withPhoneLanGate(
-    "folder",
-    { saveName, folderPath: folderListing },
-    () => postLanExportNow({ saveName, folderPath: folderListing })
-  );
 }
 
 function isArchiveDownload(filename, url) {
@@ -3756,91 +3078,6 @@ async function writeHybridMediaListFromSelectionInner() {
     : { ok: false, error: apiError || api?.error || "write failed" };
 }
 
-async function postLanExportQueueNow(items, { mode = "prepend", startFirst = true } = {}) {
-  const cfg = await loadLanConfig();
-  const endpoint = `${lanBaseUrl(cfg)}/export_queue.json`;
-  const bodyObj = {
-    mode,
-    startFirst,
-    items: items.map((it) => ({
-      folderPath: it.folderPath || undefined,
-      displayName: it.displayName,
-      seekMs: it.seekMs ?? 0,
-      id: it.id || crypto.randomUUID(),
-    })),
-  };
-  const body = JSON.stringify(bodyObj);
-  const started = Date.now();
-
-  await appendRestLog({
-    phase: "request",
-    ok: true,
-    endpoint,
-    mode: "queue",
-    queueMode: mode,
-    itemCount: bodyObj.items.length,
-    body: bodyObj,
-    host: cfg.phoneLanHost,
-    port: cfg.lanPort,
-  });
-
-  let res;
-  try {
-    res = await fetchPhoneLan(endpoint, {
-      method: "POST",
-      headers: phoneAuthHeaders(cfg),
-      body,
-    });
-  } catch (err) {
-    const error = formatLanFetchError(err);
-    await appendRestLog({
-      phase: "response",
-      ok: false,
-      endpoint,
-      mode: "queue",
-      ms: Date.now() - started,
-      error,
-    });
-    throw new Error(error);
-  }
-
-  const rawText = await res.text();
-  let payload = null;
-  try {
-    payload = rawText ? JSON.parse(rawText) : null;
-  } catch {
-    payload = null;
-  }
-
-  const ok = res.ok;
-  await appendRestLog({
-    phase: "response",
-    ok,
-    endpoint,
-    mode: "queue",
-    ms: Date.now() - started,
-    httpStatus: res.status,
-    via: res.via || null,
-    responseText: rawText.slice(0, 2000),
-    payload,
-    error: ok ? null : `HTTP ${res.status}: ${rawText.slice(0, 500)}`,
-  });
-
-  if (!ok) {
-    throw new Error(`Loop Segments API ${res.status}: ${rawText.slice(0, 500)}`);
-  }
-
-  return { endpoint, status: res.status, payload, cfg, mode: "queue" };
-}
-
-async function postLanExportQueue(items, { mode = "prepend", startFirst = true } = {}) {
-  return withPhoneLanGate(
-    "queue",
-    { items, mode, startFirst },
-    () => postLanExportQueueNow(items, { mode, startFirst })
-  );
-}
-
 async function openLanBrowseNow(cfg) {
   const base = lanBaseUrl(cfg);
   const rootUrl = `${base}/`;
@@ -4073,47 +3310,6 @@ async function runArchiveQueuePipeline({ url, filename, referrer, downloadId }) 
     apiError = String(err && err.message ? err.message : err);
   }
 
-  // App without the inbox, iPhone hotspot: the companion keeps the list and sends each file by direct link.
-  try {
-    const tetherCfg = await loadLanConfig();
-    if (!api && !apiError && isIosHotspotHost(tetherCfg.phoneLanHost) && items.every((i) => i.fileId)) {
-      await enqueueDirectLinkItems(items);
-      await openLanBrowse(tetherCfg);
-      try {
-        await chrome.notifications.create({
-          type: "basic",
-          iconUrl: "icon.png",
-          title: `Loop Segments: ${items.length} by direct link`,
-          message: items.map((i) => i.displayName).slice(0, 4).join(", "),
-          priority: 2,
-        });
-      } catch {
-        // ignore
-      }
-      await recordCapture({
-        url,
-        filename,
-        folderPath: folder.folderPath,
-        at: new Date().toISOString(),
-        apiStatus: "direct_link_queue",
-        apiError: null,
-        queueCount: items.length,
-      });
-      return;
-    }
-  } catch {
-    // no LAN config: the WebDAV queue below reports it
-  }
-
-  if (!api && !apiError) {
-    try {
-      api = await postLanExportQueue(items, { mode: "prepend", startFirst: true });
-      lanCfg = api.cfg || null;
-    } catch (err) {
-      apiError = String(err && err.message ? err.message : err);
-    }
-  }
-
   if (!lanCfg) {
     try {
       lanCfg = await loadLanConfig();
@@ -4125,7 +3321,7 @@ async function runArchiveQueuePipeline({ url, filename, referrer, downloadId }) 
 
   try {
     if (api?.deferred) {
-      // Waiting-for-LAN notification already shown.
+      // "Saved to pCloud" notification already shown.
     } else {
       await chrome.notifications.create({
         type: "basic",
@@ -4254,40 +3450,21 @@ async function runCapturePipeline({ url, filename, referrer, downloadId }) {
       return;
     }
   }
-  let directApi = null;
   try {
-    directApi = await sendViaPhoneInbox([
+    api = await sendViaPhoneInbox([
       {
         displayName: filename,
         folderPath: folder.folderPath,
         url: isPcloudCdnFileUrl(url) ? url : null,
       },
     ]);
-    if (directApi) await rememberDirectLinkSent(filename);
+    lanCfg = api.cfg;
+    await rememberDirectLinkSent(filename);
   } catch (err) {
-    await appendRestLog({
-      phase: "phone_inbox",
-      ok: false,
-      saveName: filename,
-      error: String(err && err.message ? err.message : err),
-    });
-  }
-  // App without the inbox: on the iPhone hotspot the signed link beats WebDAV (works through WebDAV outages).
-  if (!directApi) directApi = await tryTetheredDirectLinkExport({ url, saveName: filename });
-  if (directApi) {
-    api = directApi;
-    lanCfg = directApi.cfg || null;
-  } else {
-    try {
-      api = await postLanExport({
-        saveName: filename,
-        folderPath: folder.folderPath,
-      });
-      lanCfg = api.cfg || null;
-    } catch (err) {
-      apiError = String(err && err.message ? err.message : err);
-      await forgetPostedExactHref(url);
-    }
+    apiError = String(err && err.message ? err.message : err);
+    await appendRestLog({ phase: "phone_inbox", ok: false, saveName: filename, error: apiError });
+    await forgetPostedExactHref(url);
+    await notifyUser("Loop Segments: not sent", `${filename}: ${apiError}`.slice(0, 180));
   }
 
   if (!lanCfg) {
@@ -4306,7 +3483,7 @@ async function runCapturePipeline({ url, filename, referrer, downloadId }) {
     await openLanBrowse(lanCfg);
   }
 
-  if (api && !api.deferred && api.mode !== "url") {
+  if (api && !api.deferred) {
     await maybeWaitForExportAck(api, {
       saveName: filename,
       folderPath: folder.folderPath,
@@ -4604,26 +3781,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     sendResponse({ ok: true });
     return;
   }
-  if (message?.type === "direct-link-queue-resume") {
-    void (async () => {
-      try {
-        sendResponse(await resumeDirectLinkQueue());
-      } catch (err) {
-        sendResponse({ ok: false, message: String(err) });
-      }
-    })();
-    return true;
-  }
-  if (message?.type === "direct-link-queue-edit") {
-    void (async () => {
-      try {
-        sendResponse(await editDirectLinkQueue(message));
-      } catch (err) {
-        sendResponse({ ok: false, error: String(err) });
-      }
-    })();
-    return true;
-  }
   if (message?.type === "clear-hybrid-media-list") {
     void (async () => {
       sendResponse(await clearHybridMediaList({ notify: Boolean(message.notify) }));
@@ -4743,12 +3900,6 @@ chrome.notifications.onClicked.addListener((notificationId) => {
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm?.name === LAN_FLUSH_ALARM) {
-    void flushPendingLanExports();
-  }
-  if (alarm?.name === DIRECT_LINK_PUMP_ALARM) {
-    void pumpDirectLinkQueue();
-  }
   if (alarm?.name === WAN_STARTUP_ALARM) {
     void runStartupWanProbe();
   }
@@ -4762,8 +3913,6 @@ chrome.runtime.onInstalled.addListener(() => {
     message: "extension installed/updated",
   });
   void cancelAllInFlightPcloudDownloads("onInstalled");
-  void schedulePendingLanFlush();
-  void flushPendingLanExports();
   // LAN monitor tab: _run_chromium CLI 2nd URL only (SW/onInstalled used to race → 3 tabs).
 });
 
@@ -4771,8 +3920,6 @@ chrome.runtime.onStartup.addListener(() => {
   void ensureExplorerContextMenu();
   void logServiceWorkerBoot("onStartup");
   void cancelAllInFlightPcloudDownloads("onStartup");
-  void schedulePendingLanFlush();
-  void flushPendingLanExports();
   void scheduleStartupWanProbe();
 });
 
@@ -4785,7 +3932,7 @@ async function logServiceWorkerBoot(reason) {
       message: reason,
       host: cfg.phoneLanHost,
       port: cfg.lanPort,
-      endpoint: `${lanBaseUrl(cfg)}/export_from_folder.json`,
+      endpoint: `${lanBaseUrl(cfg)}/inbox_nudge.json`,
       lanRelay: LOCAL_LAN_RELAY_URL,
     });
   } catch (err) {
@@ -4802,7 +3949,5 @@ async function logServiceWorkerBoot(reason) {
 void ensureExplorerContextMenu();
 void logServiceWorkerBoot("service_worker_eval");
 void cancelAllInFlightPcloudDownloads("service_worker_eval");
-void schedulePendingLanFlush();
-void flushPendingLanExports();
 void scheduleStartupWanProbe();
 // Startup LAN tab: _run_chromium CLI only.

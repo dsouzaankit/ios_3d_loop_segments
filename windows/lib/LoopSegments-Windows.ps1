@@ -21,8 +21,8 @@ function Get-LoopSegmentsWindowsExamplePath {
 
 function Get-DefaultLoopSegmentsWindowsSettings {
     [ordered]@{
-        # Empty = not set yet: Setup / lan\Discover-LoopSegmentsLanHost.ps1 read it from whichever
-        # iPhone is on USB. No built-in phone IP, so a new phone or network is never aimed at an old one.
+        # Empty = the companion looks for the phone on the network this PC is on (Find-LoopSegmentsPhoneOnPcNetwork);
+        # Setup / lan\Discover-LoopSegmentsLanHost.ps1 save it from whichever iPhone is on USB. No built-in phone IP, so a new phone or network is never aimed at an old one.
         phoneLanHost            = ''
         phoneLanHosts           = @()
         lanPort                 = 8765
@@ -536,6 +536,10 @@ function Get-LoopSegmentsLANHost {
     if ([string]::IsNullOrWhiteSpace($resolved)) {
         $resolved = (Get-LoopSegmentsWindowsSettings).phoneLanHost
     }
+    if ([string]::IsNullOrWhiteSpace($resolved)) {
+        # Empty phoneLanHost: the address the companion found on this PC's network at its last start.
+        $resolved = Get-LoopSegmentsCompanionLanHost
+    }
     if ([string]::IsNullOrWhiteSpace($resolved) -and $AllowDiscover) {
         $resolved = Update-LoopSegmentsLANHostFromDiscovery -Quiet
     }
@@ -674,6 +678,96 @@ function Get-LoopSegmentsPcLanIpv4Addresses {
         }
     } catch {}
     return @($out.ToArray())
+}
+
+function Test-LoopSegmentsIpOnPcNetwork {
+    param([string] $Ip)
+    if ([string]::IsNullOrWhiteSpace($Ip)) { return $false }
+    foreach ($pc in @(Get-LoopSegmentsPcLanIpv4Addresses)) {
+        if (Test-LoopSegmentsSameIpv4Slash24 -IpA $pc -IpB $Ip) { return $true }
+    }
+    return $false
+}
+
+function Get-LoopSegmentsCompanionLanHost {
+    # phoneLanHost from the companion's lan_config.json, only while it is on a network this PC is on now
+    # (so an address left from another network is never used). '' otherwise.
+    $path = Join-Path $script:LoopSegmentsWindowsRoot 'pcloud_web_companion\lan_config.json'
+    if (-not (Test-Path -LiteralPath $path)) { return '' }
+    try {
+        $ip = ([string](Get-Content -LiteralPath $path -Raw | ConvertFrom-Json).phoneLanHost).Trim()
+        if (Test-LoopSegmentsIpOnPcNetwork -Ip $ip) { return $ip }
+    } catch {}
+    return ''
+}
+
+function Select-LoopSegmentsLanServer {
+    # Which of these addresses is the phone app's LAN server ('' = none)? All are asked at once, within one
+    # time limit. Told by the login name (realm) in its 401, not by an open port: a TUN proxy (Clash / mihomo)
+    # accepts a connection to every address. No login is sent: a scan can meet any device.
+    param(
+        [Parameter(Mandatory = $true)][string[]] $Ips,
+        [int] $Port = 8765,
+        [int] $TimeoutMs = 3000
+    )
+    Add-Type -AssemblyName System.Net.Http
+    $handler = [System.Net.Http.HttpClientHandler]::new()
+    $handler.UseProxy = $false
+    $handler.AllowAutoRedirect = $false
+    $client = [System.Net.Http.HttpClient]::new($handler)
+    $client.Timeout = [TimeSpan]::FromMilliseconds($TimeoutMs)
+    try {
+        $probes = @(foreach ($ip in $Ips) {
+            [pscustomobject]@{
+                Ip   = $ip
+                Task = $client.GetAsync("http://${ip}:${Port}/status.json", [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead)
+            }
+        })
+        $until = [datetime]::UtcNow.AddMilliseconds($TimeoutMs + 500)
+        do {
+            $left = 0
+            foreach ($p in $probes) {
+                if (-not $p.Task.IsCompleted) { $left++; continue }
+                if ([string]$p.Task.Status -ne 'RanToCompletion') { continue }
+                if ([string]$p.Task.Result.Headers.WwwAuthenticate -match 'realm="Loop Segments LAN"') { return $p.Ip }
+            }
+            if ($left) { Start-Sleep -Milliseconds 100 }
+        } while ($left -and [datetime]::UtcNow -lt $until)
+        return ''
+    } finally {
+        $client.Dispose()
+    }
+}
+
+function Find-LoopSegmentsPhoneOnPcNetwork {
+    # The phone's IPv4 on a network this PC is on now (empty phoneLanHost): every address of each PC /24
+    # is asked on the LAN port (Select-LoopSegmentsLanServer). Nothing
+    # answers (app closed): the address over USB, if it is on one of those /24s. '' when not found.
+    param(
+        [int] $Port = 0,
+        # Repeat the port scan for up to this long (the app was just opened).
+        [int] $WaitSec = 0,
+        [switch] $SkipUsb
+    )
+    if ($Port -le 0) { $Port = Get-LoopSegmentsLanPort }
+    $until = [datetime]::UtcNow.AddSeconds($WaitSec)
+    do {
+        $pcIps = @(Get-LoopSegmentsPcLanIpv4Addresses)
+        if ($pcIps.Count -eq 0) { return '' }
+        $nets = @($pcIps | ForEach-Object { $_.Substring(0, $_.LastIndexOf('.')) } | Select-Object -Unique)
+        $ips = @(foreach ($net in $nets) { foreach ($h in 1..254) { "$net.$h" } }) | Where-Object { $pcIps -notcontains $_ }
+        $found = Select-LoopSegmentsLanServer -Ips $ips -Port $Port
+        if ($found) { return $found }
+        $again = [datetime]::UtcNow -lt $until
+        if ($again) { Start-Sleep -Seconds 2 }
+    } while ($again)
+    if (-not $SkipUsb) {
+        try {
+            $usb = Get-LoopSegmentsIphoneLanIpv4ViaUsb -Quiet
+            if ($usb.Ok -and (Test-LoopSegmentsIpOnPcNetwork -Ip $usb.Ip)) { return ([string]$usb.Ip).Trim() }
+        } catch {}
+    }
+    return ''
 }
 
 function Find-LoopSegmentsPhoneIpByWifiMac {

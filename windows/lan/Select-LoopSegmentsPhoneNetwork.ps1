@@ -27,7 +27,8 @@
      it). The USB tether ("Apple Mobile Device Ethernet") is not used: after the iPhone
      re-enumerates (re-Trust, replug) it often stays "Disconnected" with Hotspot on.
      hotspotScreenOnTetherStart = false: no shortcut; only a hotspot that is already on is joined.
-   - Anything else (or empty): nothing is done.
+   - Anything else: nothing is done. Empty: nothing either; the companion then looks for the phone
+     on the network this PC is on.
 
   loop-segments-windows.json is never changed by this script: if anything rewrote it during the
   hotspot step, it is put back exactly as it was. A failed switch does not try the other network.
@@ -300,5 +301,9 @@ if ($phoneHost -and (Test-InSubnet $phoneHost '172.20.10.0' 28)) {
     Exit-Net 1
 }
 
-Write-Net "phoneLanHost $(if ($phoneHost) { $phoneHost } else { '(empty)' }) is neither the phone LAN Wi-Fi nor the iPhone hotspot - using it as it is."
+if (-not $phoneHost) {
+    Write-Net "phoneLanHost is empty - staying on this PC's current network; the companion looks for the phone there."
+    Exit-Net 4
+}
+Write-Net "phoneLanHost $phoneHost is neither the phone LAN Wi-Fi nor the iPhone hotspot - using it as it is."
 Exit-Net 4

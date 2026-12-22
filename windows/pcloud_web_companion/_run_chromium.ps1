@@ -406,18 +406,22 @@ function Sync-LanConfigFromLoopSegments {
                 $hostName = $usb.Ip.Trim()
                 Write-Host "[lan] USB phone IP $hostName (config remains $(if ($configHost) { $configHost } else { '(empty)' }))"
             } elseif ([string]::IsNullOrWhiteSpace($hostName)) {
-                throw "USB pcapd found nothing and phoneLanHost is empty in $sourcePath"
+                Write-Warning "[lan] No phone IP over USB and phoneLanHost is empty"
             } else {
                 Write-Warning "[lan] USB pcapd failed — falling back to config $hostName"
             }
         } catch {
-            if ([string]::IsNullOrWhiteSpace($hostName)) { throw }
-            Write-Warning "[lan] USB pcapd failed: $($_.Exception.Message) — using config $hostName"
+            Write-Warning "[lan] USB pcapd failed: $($_.Exception.Message) — using config $(if ($hostName) { $hostName } else { '(empty)' })"
         }
-    } elseif ([string]::IsNullOrWhiteSpace($hostName)) {
-        throw "phoneLanHost is empty in $sourcePath (set it, or set phoneLanHostSource=usb with the phone on USB)"
-    } else {
+    } elseif (-not [string]::IsNullOrWhiteSpace($hostName)) {
         Write-Host "[lan] phoneLanHostSource=config — using configured $hostName"
+    }
+    if ([string]::IsNullOrWhiteSpace($hostName)) {
+        # Empty phoneLanHost = the phone is on whatever network this PC is on now. The json stays empty.
+        $hostName = Find-PhoneOnPcNetwork
+        if (-not $hostName) {
+            Write-Warning "[lan] Phone not found on this PC's network (app closed, or phone on another Wi-Fi). Starting anyway: looked for again after the USB launch; until then downloads wait in the pCloud inbox."
+        }
     }
 
     $settings = Get-Content -LiteralPath $sourcePath -Raw | ConvertFrom-Json
@@ -474,6 +478,38 @@ function Sync-LanConfigFromLoopSegments {
     $utf8NoBom = New-Object System.Text.UTF8Encoding $false
     [System.IO.File]::WriteAllText($lanConfigPath, $json + "`n", $utf8NoBom)
     Write-Host "[lan] Synced $lanConfigPath -> http://$($lanConfig.phoneLanHost):$($lanConfig.lanPort)/export_from_url.json"
+}
+
+function Find-PhoneOnPcNetwork {
+    param([int] $WaitSec = 0, [switch] $SkipUsb)
+    if (-not (Get-Command Find-LoopSegmentsPhoneOnPcNetwork -ErrorAction SilentlyContinue)) { return '' }
+    $nets = @(Get-LoopSegmentsPcLanIpv4Addresses | ForEach-Object { $_ -replace '\.\d+$', '.x' } | Select-Object -Unique)
+    Write-Host "[lan] phoneLanHost is empty - looking for the phone on this PC's network ($(if ($nets) { $nets -join ', ' } else { 'none' }))..."
+    $ip = [string](Find-LoopSegmentsPhoneOnPcNetwork -WaitSec $WaitSec -SkipUsb:$SkipUsb)
+    if ($ip) { Write-Host "[lan] Phone found at $ip (loop-segments-windows.json stays empty)" }
+    return $ip
+}
+
+function Update-EmptyLanConfigHost {
+    # lan_config.json without a phone address (empty phoneLanHost, phone not found at start): look again and
+    # write what is found to the repo copy and the extension's local copy, which it re-reads on each use.
+    # Returns $true when lan_config.json has an address.
+    param([int] $WaitSec = 0, [switch] $SkipUsb)
+    if (Get-LanConfigPhoneHost) { return $true }
+    $src = Join-Path $ExtensionDir "lan_config.json"
+    if (-not (Test-Path -LiteralPath $src)) { return $false }
+    $ip = Find-PhoneOnPcNetwork -WaitSec $WaitSec -SkipUsb:$SkipUsb
+    if (-not $ip) { return $false }
+    $cfg = Get-Content -LiteralPath $src -Raw | ConvertFrom-Json
+    $cfg.phoneLanHost = $ip
+    $json = ($cfg | ConvertTo-Json -Depth 3) + "`n"
+    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+    $localExt = Join-Path $env:LOCALAPPDATA "pcloud_web_companion\extension"
+    [System.IO.File]::WriteAllText($src, $json, $utf8NoBom)
+    if (Test-Path -LiteralPath $localExt) {
+        [System.IO.File]::WriteAllText((Join-Path $localExt "lan_config.json"), $json, $utf8NoBom)
+    }
+    return $true
 }
 
 function Sync-ExtensionToLocalDisk {
@@ -1143,6 +1179,10 @@ function Invoke-GatewayWifiRebootIfNeeded {
     }
 
     $activeHost = Get-LanConfigPhoneHost
+    if (-not $activeHost) {
+        Write-Host "[gateway] No phone address (phoneLanHost empty) - staying on this PC's current network"
+        return
+    }
     $psArgs = [System.Collections.Generic.List[string]]::new()
     [void]$psArgs.Add("-NoProfile")
     [void]$psArgs.Add("-ExecutionPolicy")
@@ -1296,7 +1336,7 @@ function Invoke-LoopSegmentsUsbLaunch {
 
     if ($code -eq 3) {
         if ($script:CompanionBrowserStarted) {
-            Write-Warning "[usb] Phone is LOCKED (exit 3). Unlock the iPhone so USB launch / Home-on-quit can work. Chromium stays open; plugin queues until the app LAN page is up."
+            Write-Warning "[usb] Phone is LOCKED (exit 3). Unlock the iPhone so USB launch / Home-on-quit can work. Chromium stays open; downloads wait in the pCloud inbox."
             return
         }
         throw @"
@@ -1307,7 +1347,7 @@ Chromium was not started.
     if ($code -eq 2) {
         if ($lanUp -or $script:CompanionBrowserStarted) {
             Write-Warning @"
-[usb] No iPhone on USB (exit 2)$(if ($lanUp) { ' - phone LAN is reachable' } else { ' - Chromium is already open; plugin will queue/deny until the app LAN page is up' }).
+[usb] No iPhone on USB (exit 2)$(if ($lanUp) { ' - phone LAN is reachable' } else { ' - Chromium is already open; downloads wait in the pCloud inbox' }).
 Plug in USB later for Home-on-quit / foreground.
 "@
             return
@@ -1322,7 +1362,7 @@ Chromium was not started. Use -SkipUsbLaunch to start Chromium without USB launc
     if ($code -ne 0) {
         if ($lanUp -or $script:CompanionBrowserStarted) {
             Write-Warning @"
-[usb] Launch-LoopSegmentsViaUsb.ps1 failed (exit $code)$(if ($lanUp) { ' - continuing because phone LAN is reachable' } else { ' - Chromium stays open; plugin queues until LAN is up' }).
+[usb] Launch-LoopSegmentsViaUsb.ps1 failed (exit $code)$(if ($lanUp) { ' - continuing because phone LAN is reachable' } else { ' - Chromium stays open; downloads wait in the pCloud inbox' }).
 Fix USB / Developer Mode / cert trust when you need foreground or Home-on-quit.
 "@
             return
@@ -1338,7 +1378,9 @@ Chromium was not started. Use -SkipUsbLaunch to start Chromium without USB launc
     # A phone on another Wi-Fi can never answer on the phone LAN: skip the wait (LAN recover, next,
     # moves the phone back) instead of spending 60 s on it.
     $off = Get-PhoneOffPhoneLanViaUsb
-    if ($off) {
+    if (-not (Update-EmptyLanConfigHost -WaitSec 30)) {
+        Write-Warning "[usb] Phone not found on this PC's network - put both on the same Wi-Fi, or set phoneLanHost"
+    } elseif ($off) {
         Write-Host "[usb] Phone is on $($off.PhoneIp), not the phone LAN ($($off.LanHost) /24) - skipping the :8765 wait; LAN recover moves it back next."
     } elseif (Wait-PhoneLanPageReachable -TimeoutSec 60 -Label 'usb') {
         Write-Host "[usb] LAN page reachable after foreground"
@@ -1423,6 +1465,10 @@ function Stop-CompanionPhoneRcloneMountForFinish {
 
 function Invoke-PhoneLanRecoverIfNeeded {
     # Probe expected phone LAN page; if down, reboot off-subnet routers and wait (standalone script).
+    if (-not (Update-EmptyLanConfigHost -SkipUsb)) {
+        Write-Host "[lan-recover] No phone address (phoneLanHost empty, phone not found on this PC's network) - nothing to recover"
+        return $false
+    }
     if ($SkipGatewayReboot) {
         Write-Host "[lan-recover] Skipping off-subnet phone LAN recovery (-SkipGatewayReboot)"
         return (Wait-PhoneLanPageReachable -TimeoutSec 45 -Label 'rclone')
