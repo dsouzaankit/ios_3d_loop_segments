@@ -858,6 +858,13 @@ function basicAuthHeader(user, password) {
   return `Basic ${token}`;
 }
 
+function phoneAuthHeaders(cfg) {
+  return {
+    Authorization: basicAuthHeader(cfg.webdavUser, cfg.webdavPassword),
+    "Content-Type": "application/json",
+  };
+}
+
 function parseFolderIdFromText(text) {
   if (!text) return null;
   const m = String(text).match(/[?&#]folder=(\d+)/i) || String(text).match(/folder=(\d+)/i);
@@ -1954,10 +1961,7 @@ async function postLanExportNow({ saveName, folderPath }) {
   try {
     res = await fetchPhoneLan(endpoint, {
       method: "POST",
-      headers: {
-        Authorization: basicAuthHeader(cfg.webdavUser, cfg.webdavPassword),
-        "Content-Type": "application/json",
-      },
+      headers: phoneAuthHeaders(cfg),
       body,
     });
   } catch (err) {
@@ -2036,10 +2040,7 @@ async function postLanUrlExportNow({ url, saveName, cfg }) {
   try {
     res = await fetchPhoneLan(endpoint, {
       method: "POST",
-      headers: {
-        Authorization: basicAuthHeader(cfg.webdavUser, cfg.webdavPassword),
-        "Content-Type": "application/json",
-      },
+      headers: phoneAuthHeaders(cfg),
       body: JSON.stringify(bodyObj),
     });
   } catch (err) {
@@ -2084,8 +2085,8 @@ async function postLanUrlExportNow({ url, saveName, cfg }) {
   return { endpoint, status: res.status, payload, cfg, mode: "url" };
 }
 
-// Each Open Original click signs a new link for the same file, so the exact-href dedupe misses it,
-// and a URL export cannot resume: a second send restarts that file from 0. Skip it by file name.
+// Each Download signs a new link for the same file, so the exact-href dedupe misses it, and a second send
+// restarts that file. Skip it by file name.
 const DIRECT_LINK_SENT_KEY = "directLinkSentByName";
 const DIRECT_LINK_DEDUP_MS = 30 * 60 * 1000;
 
@@ -2093,7 +2094,7 @@ function directLinkNameKey(saveName) {
   return String(saveName || "").trim().toLowerCase();
 }
 
-/** Minutes since this file was last sent by direct link, or null if not within the dedupe window. */
+/** Minutes since this file was last sent (inbox or direct link), or null if not within the dedupe window. */
 async function directLinkSentMinutesAgo(saveName) {
   const key = directLinkNameKey(saveName);
   if (!key) return null;
@@ -2137,9 +2138,7 @@ async function phoneIsExportingName(cfg, saveName) {
 
 /**
  * Tethered and the capture is a pCloud CDN file link: post it as a URL export, ahead of WebDAV.
- * Returns the accepted post, `{ skipped: true }` for a repeat of the same file (sent < 3 min ago,
- * or < 30 min ago and the phone is exporting it now), or null when the folder (WebDAV) route
- * should run instead. A re-send after a phone restart or a failed export still goes through.
+ * Returns the accepted post, or null when the folder (WebDAV) route should run instead.
  */
 async function tryTetheredDirectLinkExport({ url, saveName }) {
   if (!isPcloudCdnFileUrl(url)) return null;
@@ -2150,19 +2149,6 @@ async function tryTetheredDirectLinkExport({ url, saveName }) {
     return null;
   }
   if (!isIosHotspotHost(cfg.phoneLanHost)) return null;
-  const minutesAgo = await directLinkSentMinutesAgo(saveName);
-  if (minutesAgo !== null && (minutesAgo < 3 || (await phoneIsExportingName(cfg, saveName)))) {
-    await appendRestLog({
-      phase: "direct_link",
-      ok: true,
-      saveName,
-      url,
-      message:
-        `skipped — ${saveName} was sent by direct link ${minutesAgo} min ago ` +
-        `(a new signed link would restart it from 0)`,
-    });
-    return { skipped: true, cfg };
-  }
   // Links expire, so never park one for later: phone not up → the folder route (which defers).
   if (!(await probePhoneLanReady())) return null;
   try {
@@ -2204,13 +2190,6 @@ const PHONE_INBOX_WAIT_MS = 100 * 1000;
 const PHONE_INBOX_LINK_WORKERS = 4;
 const PHONE_INBOX_DEFAULT_FOLDER = "/all_scripts/iOS apps/ios_3d_loop_segments/phone_inbox/"; // as in PCloudInbox.swift
 const PHONE_INBOX_UPLOAD_MS = 25 * 1000; // all tries together
-
-function phoneAuthHeaders(cfg) {
-  return {
-    Authorization: basicAuthHeader(cfg.webdavUser, cfg.webdavPassword),
-    "Content-Type": "application/json",
-  };
-}
 
 /**
  * "inbox": the app is up and reads the pCloud inbox. "legacy": it is up but older than build 498 (or refuses the
@@ -2391,8 +2370,8 @@ async function postPhoneInboxBatch(cfg, batch) {
 
 /**
  * Hand export items to the phone through the pCloud inbox. Returns null when the older POST routes must be used
- * (app older than build 498, or phone not reachable and the file could not be written), else an api result for
- * the capture flow. The phone's address does not matter: hotspot and other Wi-Fi go the same way.
+ * (no LAN config, app older than build 498, or phone not reachable and the file could not be written), else an
+ * api result for the capture flow. The phone's address does not matter: hotspot and other Wi-Fi go the same way.
  */
 async function sendViaPhoneInbox(items) {
   let cfg;
@@ -3037,10 +3016,7 @@ async function runStartupWanProbe() {
     try {
       const res = await fetchPhoneLan(endpoint, {
         method: "POST",
-        headers: {
-          Authorization: basicAuthHeader(cfg.webdavUser, cfg.webdavPassword),
-          "Content-Type": "application/json",
-        },
+        headers: phoneAuthHeaders(cfg),
         body: JSON.stringify({
           url: chosen.url,
           displayName: chosen.name,
@@ -3812,10 +3788,7 @@ async function postLanExportQueueNow(items, { mode = "prepend", startFirst = tru
   try {
     res = await fetchPhoneLan(endpoint, {
       method: "POST",
-      headers: {
-        Authorization: basicAuthHeader(cfg.webdavUser, cfg.webdavPassword),
-        "Content-Type": "application/json",
-      },
+      headers: phoneAuthHeaders(cfg),
       body,
     });
   } catch (err) {
@@ -4266,7 +4239,8 @@ async function runCapturePipeline({ url, filename, referrer, downloadId }) {
   let apiError = null;
   let lanCfg = null;
 
-  // A repeat Download signs a new link; sending it again would restart the file.
+  // Repeat of the same file (sent < 3 min ago, or < 30 min ago and the phone is exporting it now): skip it.
+  // A re-send after a phone restart or a failed export still goes through.
   const sentMinutesAgo = await directLinkSentMinutesAgo(filename);
   if (sentMinutesAgo !== null) {
     lanCfg = await loadLanConfig().catch(() => null);
@@ -4300,10 +4274,6 @@ async function runCapturePipeline({ url, filename, referrer, downloadId }) {
   }
   // App without the inbox: on the iPhone hotspot the signed link beats WebDAV (works through WebDAV outages).
   if (!directApi) directApi = await tryTetheredDirectLinkExport({ url, saveName: filename });
-  if (directApi?.skipped) {
-    // Same file already sent by direct link: no repost (URL nor WebDAV folder) that would restart it.
-    return;
-  }
   if (directApi) {
     api = directApi;
     lanCfg = directApi.cfg || null;
