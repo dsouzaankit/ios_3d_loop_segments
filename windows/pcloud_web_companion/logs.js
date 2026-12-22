@@ -117,4 +117,89 @@ document.getElementById("clearHybrid").addEventListener("click", async () => {
   }
 });
 
+// Requests still in the pCloud inbox (phone_inbox): read on click only, resent by background.js.
+let inboxBusy = false;
+
+function inboxRow(request) {
+  const row = document.createElement("div");
+  row.className = "row";
+  const files = document.createElement("div");
+  files.className = "files";
+  const line = (text, className) => {
+    const div = document.createElement("div");
+    div.textContent = text;
+    if (className) div.className = className;
+    files.appendChild(div);
+  };
+  if (request.error) {
+    line(request.file);
+    line(`could not be read: ${request.error}`, "err");
+  } else {
+    for (const item of request.items) {
+      line(item.displayName);
+      const link = !item.hasLink
+        ? "no direct link"
+        : item.urlExpiresAt && item.urlExpiresAt * 1000 < Date.now()
+          ? "direct link expired"
+          : "has direct link";
+      line(`${item.folderPath || "folder unknown"} · ${link}`, "sub");
+    }
+    line(`requested ${new Date(request.createdAt * 1000).toLocaleString()}`, "sub");
+  }
+  if (request.posted) line("already sent directly; the phone deletes this file once its WebDAV works", "sub");
+  const btn = document.createElement("button");
+  btn.textContent = "Resend";
+  btn.addEventListener("click", () => void resendInbox([request.file]));
+  row.append(files, btn);
+  return row;
+}
+
+function setInboxBusy(busy) {
+  inboxBusy = busy;
+  document.getElementById("inboxShow").disabled = busy;
+  for (const btn of document.querySelectorAll("#inbox button")) btn.disabled = busy;
+}
+
+/** Fills the list; returns a short text for the status line. */
+async function readInbox() {
+  const result = await chrome.runtime.sendMessage({ type: "phone-inbox-list" });
+  if (!result?.ok) throw new Error(result?.error || "failed");
+  const { requests, total } = result;
+  document.getElementById("inbox").hidden = !total;
+  document.getElementById("inboxHeading").textContent =
+    `Waiting for the phone · ${total}` + (total > requests.length ? ` (newest ${requests.length} shown)` : "");
+  document.getElementById("inboxRows").replaceChildren(...requests.map(inboxRow));
+  const all = document.getElementById("inboxResendAll");
+  all.hidden = requests.length < 2;
+  all.onclick = () => void resendInbox(requests.map((r) => r.file));
+  return total ? `${total} request(s) waiting for the phone` : "No requests waiting for the phone";
+}
+
+async function withInbox(startText, action) {
+  if (inboxBusy) return;
+  const meta = document.getElementById("meta");
+  setInboxBusy(true);
+  meta.textContent = startText;
+  try {
+    meta.textContent = await action();
+  } catch (err) {
+    meta.textContent = `pCloud inbox: ${err && err.message ? err.message : err}`;
+  } finally {
+    setInboxBusy(false);
+  }
+}
+
+function resendInbox(files) {
+  return withInbox("Resending to the phone (up to 2 min)…", async () => {
+    const result = await chrome.runtime.sendMessage({ type: "phone-inbox-resend", files });
+    if (result?.ok) await new Promise((r) => setTimeout(r, 2000)); // the phone deletes the file just after taking it
+    await readInbox().catch(() => {});
+    return `Resend: ${result?.message || "failed"}`;
+  });
+}
+
+document.getElementById("inboxShow").addEventListener("click", () => {
+  void withInbox("Reading the pCloud inbox…", readInbox);
+});
+
 void load();

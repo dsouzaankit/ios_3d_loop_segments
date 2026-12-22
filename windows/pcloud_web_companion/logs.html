@@ -26,6 +26,16 @@
         margin-right: 6px;
         margin-bottom: 8px;
       }
+      #inbox {
+        border: 1px solid #444;
+        padding: 6px 8px;
+        margin-bottom: 10px;
+      }
+      #inbox h2 { font-size: 13px; margin: 0 0 4px; color: #fff; }
+      #inbox .row { display: flex; align-items: center; gap: 6px; padding: 4px 0; border-top: 1px solid #333; }
+      #inbox .files { flex: 1; word-break: break-word; }
+      #inbox .sub { color: #888; }
+      #inbox button { margin: 4px 0; }
       .opt {
         display: block;
         margin-bottom: 8px;
@@ -42,10 +52,16 @@
       <button id="openP">Open pCloud Drive folder</button>
       <button id="writeHybrid">Write hybrid media_files.txt</button>
       <button id="clearHybrid">Clear media_files.txt</button>
+      <button id="inboxShow">Show requests waiting for the phone</button>
     <label class="opt" title="Rewrite filter=all to filter=2 in my.pcloud.com URLs (search results open on Video)">
       <input type="checkbox" id="filterVideo" checked />
       pCloud: Video by default (filter=all → filter=2)
     </label>
+    <div id="inbox" hidden>
+      <h2 id="inboxHeading"></h2>
+      <div id="inboxRows"></div>
+      <button id="inboxResendAll">Resend all</button>
+    </div>
     <div id="list"></div>
     <script src="logs.js"></script>
   </body>

@@ -1807,7 +1807,7 @@ async function phoneIsExportingName(cfg, saveName) {
 // take from half a minute to several minutes.
 // Each item has its pCloud path plus a direct link and the internet IP the link was signed for; the phone uses
 // the link while it has that same IP, else the path. If the phone's LAN server is up, a nudge makes it look now;
-// otherwise it looks at its next foreground. Only when the phone reports a WebDAV outage are the items POSTed.
+// otherwise it looks at its next foreground, or when the popup's Resend is clicked. Only when the phone reports a WebDAV outage are the items POSTed.
 const PHONE_INBOX_MAX_ITEMS = 50; // PendingExportQueue.maxItems
 const PHONE_INBOX_WAIT_MS = 100 * 1000;
 const PHONE_INBOX_LINK_WORKERS = 4;
@@ -1945,13 +1945,13 @@ async function writePhoneInboxFileOnDrive(batch) {
   return j;
 }
 
-/** Nudge the phone and wait until it took the batch: "imported", or why not (its `pcloudInbox.state`). */
-async function nudgePhoneInbox(cfg, batch, written) {
+/** Nudge the phone and wait until it took all batches: "imported", or why not (its `pcloudInbox.state`). */
+async function nudgePhoneInbox(cfg, batchIds, files, folderPath) {
   try {
     const res = await fetchPhoneLan(`${lanBaseUrl(cfg)}/inbox_nudge.json`, {
       method: "POST",
       headers: phoneAuthHeaders(cfg),
-      body: JSON.stringify({ files: [written.file], folderPath: written.folderPath }),
+      body: JSON.stringify({ files, folderPath }),
     });
     if (!res.ok) return { state: "failed", message: `HTTP ${res.status}` };
   } catch {
@@ -1970,7 +1970,7 @@ async function nudgePhoneInbox(cfg, batch, written) {
     } catch {
       continue; // relay/direct may flap
     }
-    if (last?.importedBatchIds?.includes(batch.id)) return { state: "imported", message: last.message };
+    if (batchIds.every((id) => last?.importedBatchIds?.includes(id))) return { state: "imported", message: last.message };
     if (last && !["checking", "ok", "idle"].includes(last.state)) return last;
   }
   return { state: "timeout", message: last?.message || "no answer" };
@@ -2034,13 +2034,16 @@ async function sendViaPhoneInbox(items) {
 
   let outcome = { state: app === "login_refused" ? app : "offline_app" };
   if (app === "up") {
-    outcome = written ? await nudgePhoneInbox(cfg, batch, written) : { state: "outage" };
+    outcome = written
+      ? await nudgePhoneInbox(cfg, [batch.id], [written.file], written.folderPath)
+      : { state: "outage" };
   }
   if (outcome.state === "outage") {
     try {
       const status = await postPhoneInboxBatch(cfg, batch);
       await log(true, "pCloud WebDAV is not used now: items POSTed to the phone", { httpStatus: status });
       outcome = { state: "imported" };
+      await rememberInboxPosted([batch.id]);
     } catch (err) {
       await log(false, "POST to the phone failed", { error: String(err?.message || err) });
       if (!written) throw err;
@@ -2058,20 +2061,183 @@ async function sendViaPhoneInbox(items) {
       ? `${label}: sign in to pCloud in the phone app, then it starts.`
       : outcome.state === "login_refused"
         ? `${label}: starts when you next open the phone app. The phone refused this PC's LAN password (webdavPassword).`
-        : `${label}: starts when you next open the phone app.`
+        : `${label}: starts when you next open the phone app, or with Resend in the extension popup.`
   );
   return { cfg, status: 202, mode: "inbox", deferred: true, payload: null };
 }
 
-/** pCloud `getfilelink` with the signed-in web session: a fresh direct link for one file id. */
+// ---- Popup: requests still waiting in the pCloud inbox, and Resend ----
+// Read only when the popup asks. Resend nudges the app with the file names, so it need not list the folder (slow, and
+// it can time out). If the app then reports a WebDAV outage, the items are POSTed with new links. The phone skips ids
+// it already received, so a second Resend does not export twice.
+const INBOX_POSTED_KEY = "phoneInboxPosted"; // batch ids sent by POST; their files stay until the phone's WebDAV works
+const INBOX_POPUP_MAX_FILES = 20; // the app reports its last 20 imported batches
+let inboxResendBusy = false;
+
+async function inboxPostedIds() {
+  return (await chrome.storage.session.get(INBOX_POSTED_KEY))[INBOX_POSTED_KEY] || [];
+}
+
+async function rememberInboxPosted(ids) {
+  try {
+    await chrome.storage.session.set({ [INBOX_POSTED_KEY]: [...(await inboxPostedIds()), ...ids].slice(-200) });
+  } catch {
+    // ignore: only a note in the popup
+  }
+}
+
+/** Waiting request files from pCloud itself (the P: drive can show an old listing), newest first. */
+async function listWaitingInboxFiles(folderPath) {
+  const errors = [];
+  for (const cand of (await readAuthCandidatesFromCookies()).slice(0, 4)) {
+    for (const host of pcloudApiHosts(cand.apiHost, null)) {
+      try {
+        const { contents } = await pcloudListFolderContents(
+          { path: folderPath.replace(/\/+$/, "") }, cand.auth, host
+        );
+        rememberGoodPcloudApiHost(host);
+        return contents
+          .map((e) => ({
+            file: String(e.name || ""),
+            fileId: e.fileid,
+            id: /^\d{8}-\d{6}-([A-Za-z0-9-]{8,64})\.json$/.exec(e.name || "")?.[1],
+          }))
+          .filter((f) => !!f.id && f.fileId != null)
+          .sort((a, b) => (a.file < b.file ? 1 : -1));
+      } catch (err) {
+        const text = String(err?.message || err);
+        if (text.startsWith("listfolder result=2005")) return []; // no such folder: nothing was ever written
+        errors.push(`${host} ${text}`);
+      }
+    }
+  }
+  throw new Error(errors.slice(0, 3).join("; ") || "no pCloud web session");
+}
+
+/** The request inside one waiting file. */
+async function readWaitingInboxFile(fileId) {
+  const link = await pcloudGetFileLink(fileId, null);
+  if (!link.url) throw new Error(link.error || "no link");
+  const res = await fetch(link.url, { cache: "no-store", signal: AbortSignal.timeout(15000) });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const batch = await res.json();
+  if (!Array.isArray(batch?.items) || !batch.items.length) throw new Error("no items");
+  return batch;
+}
+
+/** For the popup: { ok, total, requests: [{ file, createdAt, posted, items | error }] }, newest first. */
+async function listWaitingInboxRequests() {
+  try {
+    const all = await listWaitingInboxFiles(await phoneInboxFolder());
+    const posted = new Set(await inboxPostedIds());
+    const requests = await Promise.all(
+      all.slice(0, INBOX_POPUP_MAX_FILES).map(async ({ file, fileId, id }) => {
+        const row = { file, posted: posted.has(id) };
+        try {
+          const batch = await readWaitingInboxFile(fileId);
+          row.createdAt = batch.createdAt;
+          row.items = batch.items.map(({ displayName, folderPath, url, urlExpiresAt }) => ({
+            displayName,
+            folderPath,
+            hasLink: Boolean(url),
+            urlExpiresAt,
+          }));
+        } catch (err) {
+          row.error = String(err?.message || err);
+        }
+        return row;
+      })
+    );
+    return { ok: true, total: all.length, requests };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+}
+
+/** The same items with new links; throws when one has none (its path needs the WebDAV that is down). */
+async function withNewLinks(items, wanIp) {
+  const rows = [];
+  for (const { id, displayName, folderPath } of items) {
+    const path = `${String(folderPath || "").replace(/\/+$/, "")}/${displayName}`;
+    const link = await pcloudGetFileLink({ path }, null);
+    if (!link.url) throw new Error(`no link for ${displayName}: ${link.error}`);
+    const row = { id, displayName, folderPath, url: link.url, urlWanIP: wanIp };
+    if (link.expiresAt) row.urlExpiresAt = link.expiresAt;
+    rows.push(row);
+  }
+  return rows;
+}
+
+/** WebDAV outage: the requests that fit in the phone's queue, in one POST (newest first). Returns how many. */
+async function postWaitingInboxFiles(cfg, waiting) {
+  const res = await fetchPhoneLan(`${lanBaseUrl(cfg)}/status.json`, { method: "GET", headers: phoneAuthHeaders(cfg) });
+  if (!res.ok) throw new Error(`status.json HTTP ${res.status}`);
+  const wanIp = await pcloudSeenWanIp();
+  if (!wanIp) throw new Error("this PC's internet IP is unknown, so the phone could not use the links");
+  let room = PHONE_INBOX_MAX_ITEMS - (Number(JSON.parse(await res.text())?.pendingExportQueue?.count) || 0);
+  const ids = [];
+  const items = [];
+  for (const f of waiting) {
+    const batch = await readWaitingInboxFile(f.fileId);
+    if (batch.items.length > room) break;
+    room -= batch.items.length;
+    ids.push(f.id);
+    items.push(...(await withNewLinks(batch.items, wanIp)));
+  }
+  if (!ids.length) throw new Error("the phone's queue has no room");
+  await postPhoneInboxBatch(cfg, { version: 1, inbox: true, id: ids[0], createdAt: Date.now() / 1000, items });
+  await rememberInboxPosted(ids);
+  return ids.length;
+}
+
+/** Popup Resend: hand these waiting files to the phone now. { ok, message } */
+async function resendWaitingInbox(names) {
+  if (inboxResendBusy) return { ok: false, message: "a resend is already running" };
+  inboxResendBusy = true;
+  let result;
+  try {
+    result = await resendWaitingInboxInner(new Set(names || []));
+  } catch (err) {
+    result = { ok: false, message: String(err?.message || err) };
+  } finally {
+    inboxResendBusy = false;
+  }
+  await appendRestLog({ phase: "phone_inbox_resend", silent: true, files: names, ...result });
+  return result;
+}
+
+async function resendWaitingInboxInner(names) {
+  const cfg = await loadLanConfig({ allowNoHost: true });
+  const app = await phoneInboxAppState(cfg);
+  if (app === "login_refused") return { ok: false, message: "the phone refused this PC's LAN password (webdavPassword)" };
+  if (app !== "up") return { ok: false, message: "the phone app does not answer: open Loop Segments, then try again" };
+  const folderPath = await phoneInboxFolder();
+  const waiting = (await listWaitingInboxFiles(folderPath))
+    .filter((f) => names.has(f.file))
+    .slice(0, INBOX_POPUP_MAX_FILES);
+  if (!waiting.length) return { ok: true, message: "no longer waiting: the phone already took it" };
+  const outcome = await nudgePhoneInbox(cfg, waiting.map((f) => f.id), waiting.map((f) => f.file), folderPath);
+  if (outcome.state === "imported") return { ok: true, message: `the phone took ${waiting.length} request(s)` };
+  if (outcome.state === "outage") {
+    const sent = await postWaitingInboxFiles(cfg, waiting);
+    return {
+      ok: sent === waiting.length,
+      message: `pCloud WebDAV is down on the phone: ${sent} of ${waiting.length} request(s) sent directly`,
+    };
+  }
+  return { ok: false, message: `still waiting (${outcome.state}): ${outcome.message || "no details"}` };
+}
+
+/** pCloud `getfilelink` with the signed-in web session: a fresh direct link for one file id, or `{ path }`. */
 async function pcloudGetFileLink(fileId, preferredHost) {
+  const which = fileId?.path ? `path=${encodeURIComponent(fileId.path)}` : `fileid=${encodeURIComponent(fileId)}`;
   const authCandidates = await readAuthCandidatesFromCookies();
   const errors = [];
   for (const cand of authCandidates.slice(0, 4)) {
     for (const host of pcloudApiHosts(preferredHost || cand.apiHost, null)) {
       try {
         const res = await fetch(
-          `https://${host}/getfilelink?fileid=${encodeURIComponent(fileId)}` +
+          `https://${host}/getfilelink?${which}` +
             `&auth=${encodeURIComponent(cand.auth)}`
         );
         const j = await res.json();
@@ -3774,6 +3940,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const result = await writeHybridMediaListFromSelection();
       sendResponse(result);
     })();
+    return true;
+  }
+  if (message?.type === "phone-inbox-list") {
+    void (async () => sendResponse(await listWaitingInboxRequests()))();
+    return true;
+  }
+  if (message?.type === "phone-inbox-resend") {
+    void (async () => sendResponse(await resendWaitingInbox(message.files)))();
     return true;
   }
   if (message?.type === "page-log") {
