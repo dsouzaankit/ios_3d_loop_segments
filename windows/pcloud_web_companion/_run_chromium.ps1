@@ -477,7 +477,7 @@ function Sync-LanConfigFromLoopSegments {
     # UTF-8 without BOM - BOM breaks extension JSON.parse on some Chromium builds
     $utf8NoBom = New-Object System.Text.UTF8Encoding $false
     [System.IO.File]::WriteAllText($lanConfigPath, $json + "`n", $utf8NoBom)
-    Write-Host "[lan] Synced $lanConfigPath -> http://$($lanConfig.phoneLanHost):$($lanConfig.lanPort)/export_from_url.json"
+    Write-Host "[lan] Synced $lanConfigPath -> $(if ($lanConfig.phoneLanHost) { "http://$($lanConfig.phoneLanHost):$($lanConfig.lanPort)/" } else { 'no phone address yet' })"
 }
 
 function Find-PhoneOnPcNetwork {
@@ -1843,6 +1843,10 @@ function Invoke-MeasureLanThroughputIfMounted {
     # Soft: prefer HTTP+mount when L: is up; otherwise HTTP-only. Failures only warn.
     if ($SkipLanThroughput) {
         Write-Host "[lan-bw] Skipping LAN throughput probe (-SkipLanThroughput)"
+        return
+    }
+    if (-not (Get-LanConfigPhoneHost)) {
+        Write-Host "[lan-bw] Phone not found on this PC's network - skipping the LAN speed test"
         return
     }
 
