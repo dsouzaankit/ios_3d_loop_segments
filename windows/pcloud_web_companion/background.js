@@ -3373,6 +3373,22 @@ async function finalize(downloadId) {
   });
 }
 
+/** Untick everything on my.pcloud.com, once a Download's files are known (earlier, pCloud may still need the ticks). */
+async function clearPcloudSelection(fileIds = []) {
+  let result;
+  try {
+    // The Download may have opened a tab of its own: the pCloud tab used last is the one it was clicked in.
+    const tab = (await chrome.tabs.query({}))
+      .filter((t) => isPcloudUiUrl(t.url || ""))
+      .sort((x, y) => (y.lastAccessed || 0) - (x.lastAccessed || 0))[0];
+    if (!tab) return;
+    result = await chrome.tabs.sendMessage(tab.id, { type: "clear-selection-after-download", fileIds });
+  } catch (err) {
+    result = { cleared: false, reason: String(err?.message || err) }; // e.g. the tab needs a refresh
+  }
+  await appendRestLog({ phase: "selection_clear", ok: Boolean(result?.cleared), silent: true, ...result });
+}
+
 async function runArchiveQueuePipeline({ url, filename, referrer, downloadId }) {
   let folder = {
     folderId: null,
@@ -3465,6 +3481,7 @@ async function runArchiveQueuePipeline({ url, filename, referrer, downloadId }) 
     }
     return;
   }
+  void clearPcloudSelection(fileIds);
 
   let api = null;
   let apiError = null;
@@ -3586,6 +3603,7 @@ async function runCapturePipeline({ url, filename, referrer, downloadId }) {
     folderSource: folder.source,
     message: "pCloud download intercepted; posting to Loop Segments",
   });
+  void clearPcloudSelection();
 
   const clipboardLines = [url, filename];
   if (folder.folderPath) clipboardLines.push(folder.folderPath);

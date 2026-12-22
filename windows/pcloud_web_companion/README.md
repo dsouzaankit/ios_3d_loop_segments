@@ -15,6 +15,8 @@ Windows **PC companion** for Loop Segments: Chromium + MV3 extension (folder sti
 | App reports a WebDAV outage | The same items, with the same ids, are POSTed to `/export_queue.json`; the phone skips the inbox copy later |
 | Not signed in / login refused | The file waits; the notification says to sign in |
 
+**Download unticks the selection (1.7.71):** once the files of a Download are known, everything ticked on my.pcloud.com is unticked (Escape, up to 3 times). If no video could be read from the selection, the ticks stay for a retry. On the focus screen nothing is cleared, since Escape would close the video. Unticked files also leave the Ctrl+L buffer, so press **Ctrl+L** before Download to use the same files for both. REST log phase: `selection_clear`.
+
 **Waiting requests in the popup (1.7.70):** **Show requests waiting for the phone** reads the inbox folder from pCloud (only on that click) and lists the files of each request, with a **Resend** button each and **Resend all**. Resend tells the app the file names, so it does not have to list the folder. If the app reports a WebDAV outage, the items are POSTed to `/export_queue.json` with new links; such a request stays listed as "already sent directly" until the phone's WebDAV works and it deletes the file. The app must be open or kept alive, and the browser signed in to my.pcloud.com. Its result is also in the REST log, phase `phone_inbox_resend`.
 
 REST log phase: `phone_inbox`. The phone does not have to be on this PC's network: without a reachable phone the file waits in pCloud. If the app refuses the LAN login (401/403), the file waits too and the notification names `webdavPassword`.

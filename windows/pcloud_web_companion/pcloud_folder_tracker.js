@@ -273,12 +273,42 @@
       written.add(id);
     }
     saveBuffer();
-    // pCloud clears its selection on Escape.
+    pressEscape();
+  }
+
+  /** pCloud clears its selection on Escape. */
+  function pressEscape() {
     for (const type of ["keydown", "keyup"]) {
       document.dispatchEvent(
         new KeyboardEvent(type, { key: "Escape", code: "Escape", keyCode: 27, bubbles: true })
       );
     }
+  }
+
+  const selectedOnScreen = () =>
+    [...document.querySelectorAll('[data-id]')].filter((el) => {
+      const dataId = el.getAttribute("data-id") || "";
+      return /^[fd]\d+$/.test(dataId) && isItemSelected(itemRoot(el, dataId));
+    }).length;
+
+  /**
+   * After a Download was captured: untick everything. An open menu can take the first Escape, so look again and
+   * repeat. Not on the focus screen, where Escape would close the video.
+   */
+  async function clearSelectionAfterDownload(ids) {
+    if (isFocusScreen()) return { cleared: false, reason: "focus screen" };
+    const buffered = () => ids.filter((id) => buffer.get(id) === "select");
+    if (!selectedOnScreen() && !buffered().length) return { cleared: true, tries: 0 };
+    for (let tries = 1; tries <= 3; tries++) {
+      pressEscape();
+      await new Promise((r) => setTimeout(r, 300));
+      if (selectedOnScreen()) continue;
+      // Unticked files leave the Ctrl+L buffer; the scan only sees the ones on screen.
+      for (const id of buffered()) buffer.delete(id);
+      scanSelection();
+      return { cleared: true, tries };
+    }
+    return { cleared: false, reason: "still selected after 3 tries" };
   }
 
   function rememberFileIds(ids, sourceUrl) {
@@ -416,6 +446,12 @@
         droppedFileId,
       });
       return;
+    }
+    if (message?.type === "clear-selection-after-download") {
+      clearSelectionAfterDownload((message.fileIds || []).map(String)).then(sendResponse, (err) =>
+        sendResponse({ cleared: false, reason: String(err) })
+      );
+      return true;
     }
     if (message?.type === "hybrid-buffer-written") {
       takeWritten((message.fileIds || []).map(String));
