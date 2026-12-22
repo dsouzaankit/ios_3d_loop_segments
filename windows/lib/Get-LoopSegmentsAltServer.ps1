@@ -58,11 +58,6 @@ function Get-LoopSegmentsAltServerPath {
     Get-AltServerPath
 }
 
-function Test-LoopSegmentsAltServerRunning {
-    Ensure-LoopSegmentsAltServerCore
-    Test-AltServerRunning
-}
-
 function Get-LoopSegmentsAppUnavailableResolution {
     return @"
 When Loop Segments becomes unavailable (won't open / "Unable to Verify App" /

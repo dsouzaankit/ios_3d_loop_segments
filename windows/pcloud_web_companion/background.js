@@ -728,7 +728,6 @@ function isGarbledFolderPath(path, folderId, tabUrl) {
  */
 async function openLocationForFileName(fileName) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const startHref = location.href;
 
   const normalize = (s) =>
     String(s || "")

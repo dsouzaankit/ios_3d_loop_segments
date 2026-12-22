@@ -41,14 +41,6 @@ if (Test-Path -LiteralPath $ProfileSyncHelper) {
     . $ProfileSyncHelper
 }
 
-function Test-LocalHasContent {
-    param([string] $Dir)
-    if (-not (Test-Path -LiteralPath $Dir)) { return $false }
-    if (Test-Path -LiteralPath (Join-Path $Dir "Default")) { return $true }
-    $any = @(Get-ChildItem -LiteralPath $Dir -Force -ErrorAction SilentlyContinue)
-    return ($any.Count -gt 0)
-}
-
 function Stop-ProfileChrome {
     param([string] $Dir)
     $needle = if ($Dir) { $Dir.Replace('/', '\') } else { "" }

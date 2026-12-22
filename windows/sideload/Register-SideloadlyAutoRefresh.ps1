@@ -84,17 +84,6 @@ function Test-IphoneUsbConnected {
     }
 }
 
-function Start-SideloadlyDaemonIfNeeded {
-    param([string] $DaemonPath)
-    if ([string]::IsNullOrWhiteSpace($DaemonPath) -or -not (Test-Path -LiteralPath $DaemonPath)) {
-        return $false
-    }
-    $proc = Get-Process -Name 'SideloadlyDaemon' -ErrorAction SilentlyContinue
-    if ($proc) { return $true }
-    Start-Process -FilePath $DaemonPath -WindowStyle Hidden
-    return $true
-}
-
 function Unregister-LoopSegmentsSideloadlyTasks {
     param([string] $Prefix)
     foreach ($name in @("$Prefix-LogonDaemon", "$Prefix-UsbWatch")) {

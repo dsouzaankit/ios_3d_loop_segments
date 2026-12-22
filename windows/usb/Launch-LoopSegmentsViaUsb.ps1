@@ -149,21 +149,6 @@ function Write-PymobileAttemptOutput {
     Write-Host ("  skipped ({0}) — trying next launch method." -f $err.Trim()) -ForegroundColor DarkGray
 }
 
-function Invoke-Pymobile {
-    param(
-        [Parameter(Mandatory = $true)] $Runtime,
-        [Parameter(Mandatory = $true)] [string[]] $CliArgs,
-        [switch] $AllowFail
-    )
-    Write-Host ("> $($Runtime.Display) -m pymobiledevice3 " + ($CliArgs -join " ")) -ForegroundColor DarkGray
-    $result = Invoke-PythonRuntime -Runtime $Runtime -ArgumentList (@("-m", "pymobiledevice3") + $CliArgs)
-    Write-CommandLines -Lines $result.Lines
-    if (-not $AllowFail -and $result.ExitCode -ne 0) {
-        throw "pymobiledevice3 exited $($result.ExitCode)"
-    }
-    return $result.ExitCode
-}
-
 $rt = Get-PythonRuntime
 if (-not $rt) {
     throw @"
