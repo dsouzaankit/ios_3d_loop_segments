@@ -6,7 +6,7 @@ Windows **PC companion** for Loop Segments: Chromium + MV3 extension (folder sti
 
 **CDN view tabs** (Open Original, inline play, or a Download that opened a tab): the companion **does not close** them. **Downloads** on the shelf are still cancelled immediately. A Download (shelf or tab) posts the Loop Segments export. **Open Original does not export (1.7.61):** `pcloud_folder_tracker.js` reports clicks on the **Open Original** / **Download** menu items, and a CDN tab that opens within **10 s** of an Open Original click (no Download click since) is left for viewing on the PC only (REST log `Open Original tab left open; not exported`). Use **Download** to export. Duplicate tab+download is deduped. **Refreshing a tab with the same full href** does not post again (this Chromium session) — no export reset and **`parked/` is not touched**. A **new signed URL** still posts; if that clip is already running, the phone parks root media then restores it and **continues from the checkpoint** (other titles in `parked/` stay).
 
-**pCloud inbox (1.7.66, app build 498+):** every Download, single or multi-select, on the hotspot or not, is written to `phone_inbox\<time>-<id>.json` in this project (git-ignored; pCloud Drive uploads it). One file per request, in selection order, up to 50 files. Each item has its pCloud path plus a signed link and the internet IP that link was made for (pCloud `getip`).
+**pCloud inbox (1.7.67, app build 498+):** every Download, single or multi-select, on the hotspot or not, is written to `phone_inbox\<time>-<id>.json` in this project (git-ignored; pCloud Drive uploads it). One file per request, in selection order, up to 50 files. Each item has its pCloud path plus a signed link and the internet IP that link was made for (pCloud `getip`).
 
 | Phone | What happens |
 |---|---|
@@ -15,7 +15,7 @@ Windows **PC companion** for Loop Segments: Chromium + MV3 extension (folder sti
 | App reports a WebDAV outage | The same items, with the same ids, are POSTed to `/export_queue.json`; the phone skips the inbox copy later |
 | Not signed in / login refused | The file waits; the notification says to sign in |
 
-REST log phase: `phone_inbox`. The POST routes in steps 5-6 and the hotspot direct-link list below are only used with an app older than build 498 (or if one with inbox support was never seen and the phone is unreachable).
+REST log phase: `phone_inbox`. The POST routes in steps 5-6 and the hotspot direct-link list below are only used when an app older than build 498 answers, or when the phone is unreachable and the inbox file could not be written.
 
 On a **single-file** pCloud download click:
 

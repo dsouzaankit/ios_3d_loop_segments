@@ -2196,7 +2196,6 @@ async function tryTetheredDirectLinkExport({ url, saveName }) {
 // Each item has its pCloud path plus a direct link and the internet IP the link was signed for; the phone uses
 // the link while it has that same IP, else the path. If the phone's LAN server is up, a nudge makes it look now;
 // otherwise it looks at its next foreground. Only when the phone reports a WebDAV outage are the items POSTed.
-const PHONE_INBOX_SEEN_KEY = "phoneInboxSupported";
 const PHONE_INBOX_MAX_ITEMS = 50; // PendingExportQueue.maxItems
 const PHONE_INBOX_WAIT_MS = 100 * 1000;
 const PHONE_INBOX_LINK_WORKERS = 4;
@@ -2222,10 +2221,7 @@ async function phoneInboxMode(cfg) {
     if (res.status === 401 || res.status === 403) return "legacy";
     if (!res.ok) return "offline";
     const s = JSON.parse(await res.text());
-    if (s?.pcloudInbox) {
-      await chrome.storage.local.set({ [PHONE_INBOX_SEEN_KEY]: true });
-      return "inbox";
-    }
+    if (s?.pcloudInbox) return "inbox";
     return s?.pendingExportQueue ? "legacy" : "offline";
   } catch {
     return "offline";
@@ -2331,7 +2327,8 @@ async function postPhoneInboxBatch(cfg, batch) {
 
 /**
  * Hand export items to the phone through the pCloud inbox. Returns null when the older POST routes must be used
- * (app older than build 498, or never seen with inbox support), else an api result for the capture flow.
+ * (app older than build 498, or phone not reachable and the file could not be written), else an api result for
+ * the capture flow. The phone's address does not matter: hotspot and other Wi-Fi go the same way.
  */
 async function sendViaPhoneInbox(items) {
   let cfg;
@@ -2342,10 +2339,6 @@ async function sendViaPhoneInbox(items) {
   }
   const mode = await phoneInboxMode(cfg);
   if (mode === "legacy") return null;
-  if (mode === "offline") {
-    const seen = await chrome.storage.local.get(PHONE_INBOX_SEEN_KEY);
-    if (!seen[PHONE_INBOX_SEEN_KEY]) return null;
-  }
 
   const kept = items.slice(0, PHONE_INBOX_MAX_ITEMS);
   const batch = {

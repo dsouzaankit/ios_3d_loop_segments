@@ -677,12 +677,15 @@ function Test-RestLogSinkHealthy {
     if (-not (Test-TcpPortOpen -HostName '127.0.0.1' -Port 18765 -TimeoutMs 400)) {
         return $false
     }
-    try {
-        $health = Invoke-LoopbackHttpGet -Path '/health' -Port 18765 -TimeoutMs 1500
-        return ($health.StatusCode -eq 200)
-    } catch {
-        return $false
+    # The sink handles one request at a time: a relay to a phone that does not answer takes ~12 s and an inbox
+    # write a few seconds. Port open but slow = busy, so ask again with a long wait before calling it down.
+    foreach ($timeoutMs in 1500, 20000) {
+        try {
+            $health = Invoke-LoopbackHttpGet -Path '/health' -Port 18765 -TimeoutMs $timeoutMs
+            if ($health.StatusCode -eq 200) { return $true }
+        } catch {}
     }
+    return $false
 }
 
 function Ensure-RestLogSink {
