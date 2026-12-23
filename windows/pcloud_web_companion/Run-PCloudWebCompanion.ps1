@@ -5,6 +5,8 @@
 
 .DESCRIPTION
   Wrapper around _run_chromium.ps1 in this folder.
+  First asks which phoneLanHost to use (saved one checked; Enter confirms, 5 s without a key
+  keeps it) and saves a changed choice to loop-segments-windows.json.
   Before Chromium starts, if the PC default gateway is not on the same subnet as
   the phone LAN page IP, reboots Wi-Fi on that current gateway (scripts under
   P:\all_scripts\5g_router_reboot), waits for this PC to get a new LAN IP, and

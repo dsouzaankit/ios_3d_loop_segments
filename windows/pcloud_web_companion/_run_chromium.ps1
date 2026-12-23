@@ -150,6 +150,13 @@ $WindowsLib = Join-Path $LibDir 'LoopSegments-Windows.ps1'
 if (Test-Path -LiteralPath $WindowsLib) {
     . $WindowsLib
 }
+# Ask which phoneLanHost to use (5 s, then the saved one), before anything slow or anything that reads it.
+$PhoneHostPromptHelper = Join-Path $ScriptDir '_phone_host_prompt.ps1'
+if ((Test-Path -LiteralPath $PhoneHostPromptHelper) -and (Get-Command Initialize-LoopSegmentsWindowsConfig -ErrorAction SilentlyContinue)) {
+    . $PhoneHostPromptHelper
+    Initialize-LoopSegmentsWindowsConfig
+    Invoke-CompanionPhoneHostPrompt -ConfigPath (Get-LoopSegmentsWindowsConfigPath)
+}
 # Quest Browser hooks: insecure-origin flag check at startup, history clear on finish.
 $QuestHooks = Join-Path $WindowsDir 'quest\QuestCompanionHooks.ps1'
 if (Test-Path -LiteralPath $QuestHooks) {
