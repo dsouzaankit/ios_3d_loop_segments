@@ -1099,7 +1099,7 @@ After the primary pipeline is sparse + segments, each ~60s window uses **one** o
 | **Free space: 60s segments** | Missing bytes, up to **700 MB**, + **384 MB** | Checked at start and resume; the export fetches minute by minute |
 | **Free space: LAN preload only** | **All** missing bytes + **384 MB** | Checked at start and resume, from any start point |
 | **Free space: vanilla** | **All** missing bytes + **384 MB** | Checked at start and resume; not possible when the server reports no file size |
-| **Free space while running** | **128 MB** floor | Checked before each download write; the export stops with the storage message, checkpoint and partial file kept |
+| **Free space while running** | **128 MB** floor | Checked before each download write; the export stops with the storage pop-up (**Delete and retry** offers the oldest kept export, build 502), checkpoint and partial file kept |
 
 Bytes already on disk do not count as missing. The pCloud HLS route has no free-space check. The rules are in `ExportDiskSpace.swift`.
 
