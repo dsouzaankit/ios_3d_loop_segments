@@ -426,7 +426,7 @@ struct ExportView: View {
                     if !enabled { LowStorageNotice.requestNotificationPermission() }
                 }
             if let free = ExportDiskSpace.freeBytes() {
-                LabeledContent("Free now", value: ExportDiskSpace.sizeText(free))
+                LabeledContent("Free now", value: formatBytes(free))
             }
         } header: {
             Text("Storage")

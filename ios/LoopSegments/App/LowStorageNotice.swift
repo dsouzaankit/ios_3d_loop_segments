@@ -88,7 +88,7 @@ enum LowStorageNotice {
     ) -> String {
         var space = ""
         if case .insufficientDiskSpace(let needed, let available) = error {
-            space = " \(ExportDiskSpace.sizeText(available)) is free; it needs \(ExportDiskSpace.sizeText(needed)) "
+            space = " \(formatBytes(available)) is free; it needs \(formatBytes(needed)) "
                 + "to go on (your free-space target is \(targetGB) GB)."
         }
         let advice = autoClear

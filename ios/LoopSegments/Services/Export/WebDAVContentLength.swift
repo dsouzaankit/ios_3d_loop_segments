@@ -12,12 +12,12 @@ enum WebDAVContentLength {
         let catalog = catalogBytes ?? 0
         guard catalog > 0 else { return head }
         guard head > 0 else {
-            log?("File size from search: \(formatBytes(catalog))")
+            log?("File size from search: \(SegmentExporter.formatBytes(catalog))")
             return catalog
         }
         if head < catalog * 9 / 10 {
             log?(
-                "HEAD reported \(formatBytes(head)) but search metadata says \(formatBytes(catalog)) — using search size for download"
+                "HEAD reported \(SegmentExporter.formatBytes(head)) but search metadata says \(SegmentExporter.formatBytes(catalog)) — using search size for download"
             )
             return catalog
         }
@@ -25,15 +25,5 @@ enum WebDAVContentLength {
             return head
         }
         return max(head, catalog)
-    }
-
-    private static func formatBytes(_ bytes: Int64) -> String {
-        if bytes >= 1024 * 1024 * 1024 {
-            return String(format: "%.2f GB", Double(bytes) / 1_073_741_824.0)
-        }
-        if bytes >= 1024 * 1024 {
-            return String(format: "%.0f MB", Double(bytes) / 1_048_576.0)
-        }
-        return "\(bytes) B"
     }
 }

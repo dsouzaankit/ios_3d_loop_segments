@@ -49,7 +49,7 @@ enum PCloudTranscodedWorkingWriter {
                 log(
                     "Transcoded LAN copy — \(ExportPaths.pathRelativeToExports(outputURL)) " +
                         "updated through \(ExportTimelineLog.wallClock(seconds: throughSeconds)) " +
-                        "(\(formatBytes(bytes)); pCloud HLS, not original file)"
+                        "(\(SegmentExporter.formatBytes(bytes)); pCloud HLS, not original file)"
                 )
                 return
             case .cancelled:
@@ -63,15 +63,5 @@ enum PCloudTranscodedWorkingWriter {
             }
         }
         throw lastError ?? SegmentExporterError.writerSetupFailed
-    }
-
-    private static func formatBytes(_ bytes: Int64) -> String {
-        if bytes >= 1024 * 1024 * 1024 {
-            return String(format: "%.2f GB", Double(bytes) / 1_073_741_824.0)
-        }
-        if bytes >= 1024 * 1024 {
-            return String(format: "%.0f MB", Double(bytes) / 1_048_576.0)
-        }
-        return "\(bytes) B"
     }
 }

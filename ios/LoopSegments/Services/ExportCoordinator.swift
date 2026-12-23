@@ -254,7 +254,7 @@ final class ExportCoordinator {
             "Logs: export_latest.txt (live), \(logWriter.historyLogFileName) (this run, kept), export_progress.txt"
         )
         logHandler(
-            "Storage: \(ExportDiskSpace.freeBytes().map(ExportDiskSpace.sizeText) ?? "unknown") free, "
+            "Storage: \(ExportDiskSpace.freeBytes().map(formatBytes) ?? "unknown") free, "
                 + "target \(ExportStorageSettings.targetFreeGB) GB, "
                 + "automatic clearing \(ExportStorageSettings.isAutoClearEnabled ? "on" : "off")"
         )

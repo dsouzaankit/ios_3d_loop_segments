@@ -23,7 +23,7 @@ enum WebDAVPrefetch {
             log: log
         )
         cache.storeContentLength(length)
-        log?("Prefetch: file size \(formatBytes(length)) (\(length) bytes)")
+        log?("Prefetch: file size \(SegmentExporter.formatBytes(length)) (\(length) bytes)")
         if length > 0, length < 4096 {
             throw WebDAVResourceLoaderError.suspiciousContentLength(length)
         }
@@ -46,7 +46,7 @@ enum WebDAVPrefetch {
             let tailLen = min(tailSuffixBytes, length)
             tailStart = max(0, length - tailLen)
             if tailStart > firstEnd + 1 {
-                log?("Prefetch: downloading last \(formatBytes(length - tailStart)) (MP4 index at EOF)")
+                log?("Prefetch: downloading last \(SegmentExporter.formatBytes(length - tailStart)) (MP4 index at EOF)")
                 let tailData = try await fetchRange(
                     remoteURL: remoteURL,
                     authorization: authorization,
@@ -62,7 +62,7 @@ enum WebDAVPrefetch {
         }
 
         if firstEnd >= 0 {
-            log?("Prefetch: downloading first \(formatBytes(firstEnd + 1)) (\(container.displayName) header)")
+            log?("Prefetch: downloading first \(SegmentExporter.formatBytes(firstEnd + 1)) (\(container.displayName) header)")
             let data = try await fetchRange(
                 remoteURL: remoteURL,
                 authorization: authorization,
@@ -74,20 +74,10 @@ enum WebDAVPrefetch {
         }
 
         if tailSuffixBytes == nil || tailStart <= firstEnd + 1 {
-            log?("Prefetch: complete — \(formatBytes(length)) file, header cached for export")
+            log?("Prefetch: complete — \(SegmentExporter.formatBytes(length)) file, header cached for export")
             return
         }
-        log?("Prefetch: complete — \(formatBytes(length)) file, head + index cached for export")
-    }
-
-    private static func formatBytes(_ bytes: Int64) -> String {
-        if bytes >= 1024 * 1024 * 1024 {
-            return String(format: "%.2f GB", Double(bytes) / 1_073_741_824.0)
-        }
-        if bytes >= 1024 * 1024 {
-            return String(format: "%.0f MB", Double(bytes) / 1_048_576.0)
-        }
-        return "\(bytes) B"
+        log?("Prefetch: complete — \(SegmentExporter.formatBytes(length)) file, head + index cached for export")
     }
 
     /// HEAD (or 1-byte GET) content length for resume reconciliation after range 404/416.

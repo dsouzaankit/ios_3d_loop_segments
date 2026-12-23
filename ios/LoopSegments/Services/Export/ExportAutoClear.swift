@@ -42,7 +42,7 @@ enum ExportAutoClear {
         // Another thread made room while this one waited.
         if free >= neededBytes { return true }
         let log = ExportRuntimeLog.mirror
-        let size = ExportDiskSpace.sizeText
+        let size = formatBytes
 
         let keepKey = currentProtectedFileKey()
         let candidates = ReclaimableExport.allOnDisk().filter { export in

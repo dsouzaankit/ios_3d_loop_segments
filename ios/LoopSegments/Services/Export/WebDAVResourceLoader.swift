@@ -534,16 +534,6 @@ final class WebDAVResourceLoader: NSObject, AVAssetResourceLoaderDelegate {
 
     private static let maxPlausibleFileBytes: Int64 = 32 * 1024 * 1024 * 1024
 
-    private func formatBytes(_ bytes: Int64) -> String {
-        if bytes >= 1024 * 1024 * 1024 {
-            return String(format: "%.1f GB", Double(bytes) / 1_073_741_824.0)
-        }
-        if bytes >= 1024 * 1024 {
-            return String(format: "%.0f MB", Double(bytes) / 1_048_576.0)
-        }
-        return "\(bytes) B"
-    }
-
     private func mimeType(for url: URL) -> String {
         let ext = url.pathExtension.lowercased()
         if let type = UTType(filenameExtension: ext),

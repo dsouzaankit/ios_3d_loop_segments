@@ -39,7 +39,7 @@ struct ReclaimableExport: Equatable {
         case .partial: kindText = "partial, paused"
         }
         let when = date.formatted(date: .abbreviated, time: .shortened)
-        return "“\(name)” (\(kindText) \(when), \(ExportDiskSpace.sizeText(bytes)))"
+        return "“\(name)” (\(kindText) \(when), \(formatBytes(bytes)))"
     }
 
     static func allocatedBytes(of urls: [URL]) -> Int64 {

@@ -1535,16 +1535,6 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
         return data
     }
 
-    private func formatBytes(_ bytes: Int64) -> String {
-        if bytes >= 1024 * 1024 * 1024 {
-            return String(format: "%.1f GB", Double(bytes) / 1_073_741_824.0)
-        }
-        if bytes >= 1024 * 1024 {
-            return String(format: "%.0f MB", Double(bytes) / 1_048_576.0)
-        }
-        return "\(bytes) B"
-    }
-
     private func speedLogSuffix() -> String {
         guard let mbps = throughput.intervalMbps() else { return "" }
         return String(format: " @ %.1f Mbps", mbps)

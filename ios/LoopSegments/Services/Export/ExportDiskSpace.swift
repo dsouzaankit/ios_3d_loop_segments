@@ -74,11 +74,6 @@ enum ExportDiskSpace {
         return free.int64Value
     }
 
-    static func sizeText(_ bytes: Int64) -> String {
-        let mb = Double(bytes) / (1024 * 1024)
-        return mb >= 1024 ? String(format: "%.1f GB", mb / 1024) : String(format: "%.0f MB", mb)
-    }
-
     static func storageError(after error: Error) -> SegmentExporterError? {
         storageError(after: error, freeBytes: freeBytes())
     }
