@@ -1035,7 +1035,7 @@ flowchart TD
 | **pCloud HLS transcode** | Vanilla off/failed; probe error is container/no-track; est. Mbps ≥ HLS cutoff; API token | `_working_pcloud_transcode.mp4` (growing MP4) | HTTPS HLS playlist + progressive transcode (not WebDAV range mirror) |
 | **Probe failure (terminal)** | Recovery exhausted (vanilla off, HLS ineligible or failed) | None new | — |
 
-**Recovery notes:** Fresh export probes pCloud **before** creating `_working.mp4` (avoids a useless sparse shell). Starting vanilla/HLS **removes** stale sparse `_working.mp4` when abandoning sparse for recovery. If both remain on disk, LAN/WebDAV list both.
+**Recovery notes:** Fresh export probes pCloud **before** creating `_working.mp4` (avoids a useless sparse shell). Starting vanilla/HLS **removes** stale sparse `_working.mp4` when abandoning sparse for recovery. If both remain on disk, LAN/WebDAV list both. Full storage does not start recovery or HLS: the export stops and can be resumed.
 
 #### Per-minute transport (sparse path, segments enabled)
 
@@ -1049,7 +1049,7 @@ After the primary pipeline is sparse + segments, each ~60s window uses **one** o
 | **Remote capped hybrid** | Mid-file, window **not** dense, **above** segment cutoff, file **< ~1.5 GB** or non‑large‑HEVC | Capped pCloud reads (head + minute window + index) → hybrid reader → passthrough; falls back to HTTPS / export session |
 | **Large HEVC mid-file** | **≥ ~1.5 GB** file, HEVC, minute **not** at byte 0 | Dense-fill window → **`AVAssetExportSession`** when window **≥ ~256 MB** (proactive; skips manual writer stall) |
 | **Below cutoff mid-file** | Same as hybrid but **LAN preload to EOF** is active | Prefer **dense fill on `_working.mp4`** first (no remote passthrough) so LAN contiguous playback grows |
-| **Minute failsafe** | Passthrough error on one minute | Log, **skip** minute, continue dense-filling `_working.mp4` |
+| **Minute failsafe** | Passthrough error on one minute | Log, **skip** minute, continue dense-filling `_working.mp4` (full storage **stops** the export instead) |
 
 **Timeline mapping:** Byte ranges use reported duration; if index duration differs, logs show both. Keyframe-aligned boundaries when enabled (~60s target, not strict wall-clock grid).
 
@@ -1094,8 +1094,12 @@ After the primary pipeline is sparse + segments, each ~60s window uses **one** o
 |-----------|-------|--------|
 | **Large file** | ~**1.5 GB** | Sparse temp only (not full copy); large HEVC mid-file uses dense-window export session |
 | **Mid-file byte offset** | **> 32 MB** | Treated as mid-file for prefetch / remote passthrough decisions |
-| **LAN preload disk budget** | ~**700 MB** working set (+ margin) when segments run | Below-cutoff preload may require space for **full file** |
-| **Vanilla** | **Entire** source file | Must fit on device |
+| **Free space: 60s segments** | Missing bytes, up to **700 MB**, + **384 MB** | Checked at start and resume; the export fetches minute by minute |
+| **Free space: LAN preload only** | **All** missing bytes + **384 MB** | Checked at start and resume, from any start point |
+| **Free space: vanilla** | **All** missing bytes + **384 MB** | Checked at start and resume; not possible when the server reports no file size |
+| **Free space while running** | **128 MB** floor | Checked before each download write; the export stops with the storage message, checkpoint and partial file kept |
+
+Bytes already on disk do not count as missing. The pCloud HLS route has no free-space check. The rules are in `ExportDiskSpace.swift`.
 
 #### How to read logs
 
