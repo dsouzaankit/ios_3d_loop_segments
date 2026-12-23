@@ -68,6 +68,12 @@ enum ExportLinkStore {
         return load().last { $0.url == href }
     }
 
+    /// A paused export of a link that is not stored here ("Export from URL"): its pCloud folder is not known, and
+    /// the row's `folderPath` is only a piece of the link.
+    static func isUnstoredLink(href: String?) -> Bool {
+        href?.lowercased().hasPrefix("http") == true && link(forHref: href) == nil
+    }
+
     static func hasLink(id: String) -> Bool {
         load().contains { $0.id == id }
     }
@@ -148,7 +154,7 @@ enum ExportLinkStore {
     }
 
     /// Nil when pCloud serves the file; else why not. Reads the headers only.
-    private static func refusal(of link: String) async -> String? {
+    static func refusal(of link: String) async -> String? {
         guard let url = URL(string: link) else { return "invalid link" }
         var request = URLRequest(url: url)
         request.setValue("bytes=0-0", forHTTPHeaderField: "Range")

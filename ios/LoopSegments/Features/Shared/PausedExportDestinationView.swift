@@ -57,7 +57,7 @@ struct PausedExportDestinationView: View {
                     Text(notFoundDescription)
                 } actions: {
                     if !liveEntry.isSourceUnavailable {
-                        Button("Try folder again") {
+                        Button("Try again") {
                             Task { await resolveViaFolderList() }
                         }
                     }
@@ -116,6 +116,47 @@ struct PausedExportDestinationView: View {
         return ResumeStore.pCloudSourceUnavailableMessage
     }
 
+    /// The link itself if pCloud still serves it, else the same file name in a folder this phone knows.
+    private func resolveUnstoredLink() async {
+        let entry = liveEntry
+        let name = entry.resolvedDisplayName
+        searchStatusLine = "Checking the direct link…"
+        let refusal = await ExportLinkStore.refusal(of: entry.href ?? "")
+        guard !Task.isCancelled else { return }
+        if refusal == nil {
+            searchItem = resumeStore.webDAVItem(for: entry)
+            return
+        }
+        SearchDebugLog.log("resume resolve UI: link not usable (\(refusal ?? "")) — looking for \(name) in known folders")
+        searchStatusLine = "The link no longer works. Looking for the file in known pCloud folders…"
+        do {
+            if let credentials = try await session.prepareCredentialsForSearch(),
+               let match = try await PausedExportSearch.findFile(
+                   named: name,
+                   in: PausedExportSearch.knownFolders(
+                       entries: resumeStore.snapshotEntries(),
+                       bookmarks: FolderBookmarkStore.shared.bookmarks().map(\.listingPath),
+                       recent: SearchLocationCache.listingPaths()
+                   ),
+                   credentials: credentials,
+                   progress: { checking, done, total in
+                       let names = checking.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ")
+                       searchStatusLine = "The link no longer works. Looking in known pCloud folders "
+                           + "(\(done) of \(total) checked): \(names)"
+                   }
+               ) {
+                searchItem = match
+                return
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            SearchDebugLog.log("resume resolve UI: known folders — \(error.localizedDescription)")
+        }
+        resolveError = "This export was started from a direct link that no longer works, and the file was not found "
+            + "in the pCloud folders this phone knows. Send it again from the web companion, then remove this row."
+    }
+
     private func resolveViaFolderList() async {
         guard searchItem == nil, !liveEntry.isSourceUnavailable else { return }
         SearchDebugLog.ensureReady()
@@ -123,6 +164,11 @@ struct PausedExportDestinationView: View {
         searchStatusLine = "Checking saved pCloud folder…"
         resolveError = nil
         defer { isSearching = false }
+
+        if ExportLinkStore.isUnstoredLink(href: liveEntry.href) {
+            await resolveUnstoredLink()
+            return
+        }
 
         let folder = liveEntry.folderPath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !folder.isEmpty else {
@@ -135,6 +181,7 @@ struct PausedExportDestinationView: View {
             return
         }
 
+        searchStatusLine = "Checking \(folder)"
         let credentials: WebDAVCredentials
         do {
             guard let prepared = try await session.prepareCredentialsForSearch() else {

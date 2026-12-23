@@ -52,6 +52,22 @@ final class PausedExportSearchTests: XCTestCase {
         XCTAssertTrue(hits("trips", [entry("clip.mp4", href: linkURL)], linkFolder: nil).isEmpty)
     }
 
+    func testKnownFoldersLeaveOutPiecesOfLinks() {
+        var path = entry("a.mp4", href: "/media/new/a.mp4")
+        path.folderPath = "/media/new/"
+        var older = entry("b.mp4", href: "/media/old/b.mp4", age: 60, paused: false)
+        older.folderPath = "/media/old"
+        var link = entry("clip.mp4", href: linkURL)
+        link.folderPath = "/x/"
+        func folders(limit: Int = 40) -> [String] {
+            PausedExportSearch.knownFolders(
+                entries: [older, link, path], bookmarks: ["/pinned", "/"], recent: ["/media/new", "/recent/"], limit: limit
+            )
+        }
+        XCTAssertEqual(folders(), ["/pinned/", "/media/new/", "/media/old/", "/recent/"])
+        XCTAssertEqual(folders(limit: 1), ["/pinned/"])
+    }
+
     func testMergeShowsAPathExportOnceWithItsSize() {
         let found = hits("clip", [entry("clip.mp4", href: "/media/clip.mp4")])
         let listed = WebDAVItem(href: "/media/clip.mp4", name: "clip.mp4", isDirectory: false, contentLength: 5)

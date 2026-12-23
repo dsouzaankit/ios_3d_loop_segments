@@ -191,7 +191,11 @@ struct BrowserView: View {
                 }
             }
             .navigationDestination(for: WebDAVItem.self) { item in
-                ExportView(item: item)
+                if let entry = pausedUnstoredLinkEntry(for: item) {
+                    PausedExportDestinationView(entry: entry, browsing: [])
+                } else {
+                    ExportView(item: item)
+                }
             }
             .navigationDestination(item: $selectedPinnedEntry) { entry in
                 PausedExportDestinationView(
@@ -331,6 +335,12 @@ struct BrowserView: View {
 
     private func refreshResumeSidebar() {
         pinnedSidebarEntries = resumeStore.pinnedCompletedEntries()
+    }
+
+    /// A search hit whose link may have expired: opened as from the Paused tab, which checks it first.
+    private func pausedUnstoredLinkEntry(for item: WebDAVItem) -> ResumeEntry? {
+        guard ExportLinkStore.isUnstoredLink(href: item.href), !session.isExportActive(for: item) else { return nil }
+        return resumeStore.snapshotEntries().first { $0.fileKey == item.fileKey && $0.exportInProgress }
     }
 
     private func applyPendingBrowseSearchIfNeeded() {
