@@ -23,7 +23,7 @@ The open itself is quest_tools' `Open-QuestPage` (one tab reused, VIEW intent, s
 0. **iPhone hotspot: the Personal Hotspot screen first.** When the LAN page is on the iPhone hotspot (`172.20.10.x`), the Quest is not on adb over the hotspot and this PC's Wi-Fi is not on it either (a joined PC keeps it advertised), `usb\Open-IphoneHotspotScreen.ps1` runs the `Hotspot Screen On` shortcut (build 467+: in the running Loop Segments, no restart; older builds: Loop Segments restarts and is relaunched after) and waits up to 90 s for the Quest to join, then sends the phone to the Home Screen once it has (or as soon as this PC's Wi-Fi joins the hotspot, which keeps it advertised); the button reports *queued* meanwhile. Soft: the page is opened whatever it returns. `"hotspotScreenOnQuestOpen": false` skips it ([iPhone Personal Hotspot](../README.md#iphone-personal-hotspot-pc-on-its-wi-fi-shortcuts-over-usb)).
 1. **The control page first**, in its own tab, signed in the same way (below), so the LAN page ends up in front.
 2. **One LAN tab:** a tab already open on any phone LAN origin (LAN page or `/xr`) is reused, extra LAN tabs are closed. Reusing an `/xr` tab replaces the XR player with the LAN page.
-3. **Signed in** with `http://admin:<password>@<phone>:8765/`, then reloaded plain: the page is signed in, its URL has no password, `fetch()` works (`status_lists.json`), and **WebXR immersive VR/AR is available**. If the tab ends on Chromium's error page (phone app closed or phone off Wi-Fi), the button reports a failure instead of "Opened".
+3. **Signed in** with `http://admin:<password>@<phone>:8765/`, then reloaded plain: the page is signed in, its URL has no password, `fetch()` works (`status_lists.json`), and **WebXR immersive VR/AR is available**. If the tab ends on Chromium's error page (phone app closed or phone off Wi-Fi), the button reports a failure instead of "Opened". The same failure with the phone page working on the PC: [the `EDNA` router](#do-not-use-the-edna-router-with-the-quest).
 4. Keep Alive: +60 min on the phone after the page opened (`Keep Alive: +60 min after Open on Quest`).
 
 Always a **normal** tab: **Quest Browser disables immersive WebXR in private tabs**, so the XR player could not enter VR from one. That is also why a private tab cannot keep the LAN page out of history: the page has to run in a normal tab, so the quit deletes its history instead (why, in full: [quest_tools](../../../../quest_tools/README.md#opening-a-page-push-to-quest) README, *Always a normal tab, so history has to be cleaned*). The `questIncognito` private-tab option is gone; a leftover `"questIncognito"` in `loop-segments-windows.json` is ignored.
@@ -197,6 +197,30 @@ The history helper cannot fix this. It looks for the headset from the network th
 3. Or reboot the headset: that turns the sensor back on, but the history stays until the next quit.
 
 The quit and the helper do not check the PC's network yet, so this is not handled automatically.
+
+#### Do not use the `EDNA` router with the Quest
+
+> **Warning:** do not run a Quest session on the `EDNA` Wi-Fi (`192.168.10.x`). The Quest may not be able to reach the phone there, even with the phone, Quest and PC all on it. Use the phone network (`ATT-WIFI-5pmY_5GHz`) or the iPhone hotspot for all three.
+
+Seen 2026-12-23 / 24, all three on `EDNA`:
+
+| Path | Result |
+|------|--------|
+| PC → phone | Ping fine, LAN page answers (HTTP 401 = its login prompt) |
+| Quest → PC, Quest → router | Ping fine, so adb, the control page and 3d_playlist_local's XR page (served by the PC) all work |
+| Quest → phone | 0 of 20 pings, port 8765 `No route to host`, `ip neigh` on the Quest shows the phone as `FAILED` |
+
+The Quest gets no ARP reply from the phone. The likely cause is the router not passing traffic between those two devices (a stale Wi-Fi association or client isolation); which one is not confirmed.
+
+**What it breaks:** everything the Quest loads straight from the phone: Open on Quest, the phone's `/xr` page and SKYBOX over WebDAV.
+
+**How to tell:** the button says `Quest open failed (exit 3)` and the log says `Normal tab: the phone LAN page did not load (phone app closed or off Wi-Fi?)`. That hint is misleading here: the app is running, and the page opens on the PC. The companion's LAN checks and speed tests do not catch it, because none of them tests Quest → phone. Check from the headset itself:
+
+```powershell
+adb -s <quest-serial> shell ping -c 4 <phoneLanHost>
+```
+
+**Fix:** move the phone, Quest and PC to `ATT-WIFI-5pmY_5GHz` or the iPhone hotspot, and forget `EDNA` on the headset so it does not rejoin by itself (it has done so mid-session when the hotspot dropped). The advice above against forgetting a network is about `ATT-WIFI-3pKe`, not `EDNA`. If `EDNA` is the only network there is, turning Wi-Fi off and on (phone, then Quest) or restarting the router's Wi-Fi may help; neither has been tested.
 
 ### Test
 

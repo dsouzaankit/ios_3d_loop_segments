@@ -93,6 +93,8 @@ Phone LAN is **HTTP + WebDAV** on `:8765` (Basic auth **`admin`** / the app's pa
 
 The **app LAN gateway** (the AP whose subnet is `phoneLanHost` / AltServer — e.g. `10.0.100.0/24`) is **tethered to a primary router** (upstream WAN / another SSID, e.g. `192.168.2.x`). Phone and PC should associate to the **app LAN** AP, not the primary.
 
+> **Quest users:** do not use the `EDNA` router (`192.168.10.x`). The Quest could not reach the phone on it although the PC could, so **Open on Quest** fails with exit 3: [quest/README.md](quest/README.md#do-not-use-the-edna-router-with-the-quest).
+
 Because that gateway is tethered, its **Wi‑Fi channel must match the primary router’s Wi‑Fi channel**. After changing the primary’s channel, set the same channel on the app LAN gateway (or reboot its Wi‑Fi so it re-locks).
 
 Low Mbps on the **right** subnet is **suspected to be Wi‑Fi channel congestion from neighboring routers** (other APs on or near that channel). Recovery (`Measure-LoopSegmentsLanThroughput.ps1` / companion) therefore **reboots other known routers** (including the primary) and **leaves the current app-LAN gateway up**, so Chromium/pCloud stay connected. It then waits ~20s and re-measures, up to **2** retries, until Mbps ≥ `minLanThroughputMbps` (default **40**).
