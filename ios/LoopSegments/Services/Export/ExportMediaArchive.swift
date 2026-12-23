@@ -393,34 +393,6 @@ enum ExportMediaArchive {
         return migrated
     }
 
-    /// Archived exports with their size and date, one per retain batch.
-    static func reclaimable() -> [ReclaimableExport] {
-        let suffixes = collectRetentionStampSuffixes()
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: archiveDirectoryURL.path)) ?? []
-        return suffixes.compactMap { suffix in
-            let batch = names.filter {
-                isRetentionArchivableMediaFileName($0) && retentionBatchSuffix(fromFileName: $0) == suffix
-            }
-            guard let first = batch.sorted().first, let date = retentionSortDate(fromFileSuffix: suffix) else {
-                return nil
-            }
-            return ReclaimableExport(
-                kind: .archived(stampSuffix: suffix),
-                name: unstampedFileName(first),
-                date: date,
-                bytes: ReclaimableExport.allocatedBytes(of: batch.map { archiveDirectoryURL.appendingPathComponent($0) })
-            )
-        }
-    }
-
-    /// `MyMovie_3D_4K_2026-05-22_14-30-52.mp4` → `MyMovie_3D_4K.mp4`.
-    static func unstampedFileName(_ name: String) -> String {
-        guard let suffix = retentionFileSuffix(fromFileName: name) else { return name }
-        let stem = String((name as NSString).deletingPathExtension.dropLast(suffix.count))
-        let ext = (name as NSString).pathExtension
-        return ext.isEmpty ? stem : "\(stem).\(ext)"
-    }
-
     @discardableResult
     static func removeFiles(forStampSuffix suffix: String, log: ((String) -> Void)? = nil) -> Int {
         let fm = FileManager.default

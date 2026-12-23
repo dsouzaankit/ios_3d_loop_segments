@@ -256,9 +256,6 @@ final class PendingExportQueue: ObservableObject {
         if LANExportTriggerControl.hasPendingTriggerFile { return }
         // Folder resolve / startExport handoff still idle — do not pop the rest of a companion batch.
         if LANExportResolveState.shared.blocksPendingDrain { return }
-        // Its answer may free space and retry the stopped export first.
-        if StorageFullAlert.holdsQueue { return }
-        if session.startWaitingStorageRetry() { return }
         if let hold = drainHoldUntil {
             if Date() < hold {
                 // pCloud WebDAV is down, but a direct link does not need it. A link that fails its check is

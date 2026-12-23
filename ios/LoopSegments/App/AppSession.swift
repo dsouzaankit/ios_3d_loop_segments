@@ -269,8 +269,7 @@ final class AppSession: ObservableObject {
         return updated
     }
 
-    /// `keepPartial`: go on with the media already fetched for this file even when its checkpoint is still 0:00.
-    func startExport(item: WebDAVItem, seekMs: Int64, keepPartial: Bool = false) async throws {
+    func startExport(item: WebDAVItem, seekMs: Int64) async throws {
         guard let credentials else { throw ExportError.notSignedIn }
         if isExportRunning || exportCoordinator.isBusy {
             await prepareForNewExportHandoff()
@@ -294,14 +293,11 @@ final class AppSession: ObservableObject {
         exportCoordinator.userRequestedPause = false
         activeExportItem = item
         LANExportSourceDisplay.setRunning(item.name)
-        storageRetries.removeAll { $0.fileKey == item.fileKey }
-        StorageFullAlert.exportDidStart(item)
         let priorResume = ResumeStore.shared.resumeStatus(for: item)
         // Paused resume (incl. timed auto-pause): keep on-disk media/logs; ignore UI seek drift.
         // Vanilla WebDAV fill can resume from partial bytes even when checkpoint/Start at is still 0:00.
         let continueLANExport = priorResume.isPaused
-            && (priorResume.effectiveMs > 250 || ExportPaths.hasResumableVanillaDownload(for: item)
-                || (keepPartial && Self.hasPartialMedia(for: item)))
+            && (priorResume.effectiveMs > 250 || ExportPaths.hasResumableVanillaDownload(for: item))
         let seekMsForRun = continueLANExport ? priorResume.effectiveMs : seekMs
         let resumeCursorMs = continueLANExport ? priorResume.effectiveMs : nil
         ResumeStore.shared.beginExport(for: item, seekMs: seekMsForRun)
@@ -360,12 +356,6 @@ final class AppSession: ObservableObject {
             schedulePendingQueueDrain()
         } catch let error {
             guard generation == exportGeneration else { throw error }
-            let storageError = ExportDiskSpace.isStorageFull(error)
-                ? ExportDiskSpace.storageError(after: error) : nil
-            if let storageError {
-                // Every start comes through here, also those without an Export screen to show the error.
-                StorageFullAlert.show(item: item, error: storageError, session: self)
-            }
             if exportCoordinator.isBusy {
                 // Task/view cancelled while coordinator still exporting — keep LAN on "running".
                 LANExportSourceDisplay.setRunning(item.name)
@@ -376,7 +366,7 @@ final class AppSession: ObservableObject {
                 // Stop may have raced ahead of coordinator idle — keep trying to start the next queued item.
                 schedulePendingQueueDrain()
             } else if let directLink, pausedGeneration != generation, !(error is CancellationError),
-                      storageError == nil {
+                      !ExportDiskSpace.isStorageFull(error) {
                 LANExportSourceDisplay.clearActive()
                 queuePathExport(insteadOf: directLink, error: error)
             } else if ResumeStore.shared.exportWasInterrupted(for: item) {
@@ -389,58 +379,7 @@ final class AppSession: ObservableObject {
                 if let directLink { ExportLinkStore.remove(id: directLink.id) }
             }
             // Pause / interrupt: checkpoint + exportInProgress stay until next Start export.
-            throw storageError ?? error
-        }
-    }
-
-    // MARK: Retry after freeing storage
-
-    /// Exports to retry when the running one ends, ahead of the queue.
-    private var storageRetries: [WebDAVItem] = []
-    var storageRetryFileKeys: [String] { storageRetries.map(\.fileKey) }
-
-    /// Sparse or parked media of this file from an earlier attempt.
-    private static func hasPartialMedia(for item: WebDAVItem) -> Bool {
-        WorkingSourceSparseCatalog.readManifest()?.fileKey == item.fileKey
-            || ExportParkedMedia.resolveParkDirectory(forFileKey: item.fileKey) != nil
-    }
-
-    /// Storage pop-up → "Delete and retry". Does not interrupt an export that has started meanwhile.
-    func retryAfterStorageFreed(_ item: WebDAVItem) {
-        guard !isExportActive(for: item) else { return }
-        if isExportRunning || exportCoordinator.isBusy
-            || (LANExportTriggerControl.isEnabled && LANExportTriggerControl.hasPendingTriggerFile)
-            || LANExportResolveState.shared.blocksPendingDrain {
-            if !storageRetryFileKeys.contains(item.fileKey) { storageRetries.append(item) }
-            ExportRuntimeLog.mirror("Storage full: “\(item.name)” retries when the current export ends")
-            schedulePendingQueueDrain()
-        } else {
-            startStorageRetry(item)
-        }
-    }
-
-    /// Called by the queue drain while idle. True when a retry was started.
-    func startWaitingStorageRetry() -> Bool {
-        while !storageRetries.isEmpty {
-            let item = storageRetries.removeFirst()
-            // Removed from Paused while it waited: do not start it.
-            guard ResumeStore.shared.exportWasInterrupted(for: item) else { continue }
-            startStorageRetry(item)
-            return true
-        }
-        return false
-    }
-
-    private func startStorageRetry(_ item: WebDAVItem) {
-        // Shows "Starting…" and keeps the queue from starting something else first.
-        LANExportResolveState.shared.begin(displayName: item.name)
-        runExportUITask {
-            defer { LANExportResolveState.shared.finishStartAttempt() }
-            do {
-                try await self.startExport(item: item, seekMs: 0, keepPartial: true)
-            } catch {
-                ExportRuntimeLog.mirror("Storage full: retry of “\(item.name)” stopped: \(error.localizedDescription)")
-            }
+            throw error
         }
     }
 
@@ -536,7 +475,7 @@ final class AppSession: ObservableObject {
                 PendingExportQueue.shared.drainIfIdle(session: self)
                 if self.isExportRunning || self.isExportCoordinatorBusy { return }
                 if self.userRequestedExportPause { return }
-                if PendingExportQueue.shared.count == 0, self.storageRetries.isEmpty { return }
+                if PendingExportQueue.shared.count == 0 { return }
             }
         }
     }
@@ -548,7 +487,6 @@ final class AppSession: ObservableObject {
         ResumeStore.shared.clearPinnedCompletedExports()
         ResumeStore.shared.clearPausedExports()
         PendingExportQueue.shared.clear()
-        storageRetries = []
         // Drop seek/checkpoint for the file whose Export screen triggered clear (row may not have been in-progress).
         ResumeStore.shared.clearResume(for: referenceItem)
         LANExportSourceDisplay.clearActive()

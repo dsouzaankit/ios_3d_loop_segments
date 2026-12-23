@@ -85,10 +85,7 @@ struct RootView: View {
                 LaunchURLOpener.openIfRequested(canQuit: !session.isExportSessionActive)
             }
             syncLANServices()
-            if phase == .active {
-                PCloudInbox.shared.scan()
-                StorageFullAlert.presentIfNeeded()
-            }
+            if phase == .active { PCloudInbox.shared.scan() }
         }
         .onChange(of: session.isExportSessionActive) { _, _ in
             syncLANServices()

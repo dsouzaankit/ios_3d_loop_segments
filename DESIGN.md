@@ -279,7 +279,7 @@ ios_3d_loop_segments/
 | TLS | HTTPS WebDAV / REST only for pCloud |
 | LAN | Basic auth on WebDAV + sensitive JSON; private Wi‑Fi assumed |
 | Cellular | Warn / pace reads; dense fill per minute when segmenting |
-| Storage | Rotating ~2×60s segments + working/vanilla; Clear media / archive prune; free-space check at start/resume and before each write (`ExportDiskSpace`); a storage stop shows a pop-up that offers to delete the oldest archived or parked export and retry (`StorageFullAlert`, `ReclaimableExport`) |
+| Storage | Rotating ~2×60s segments + working/vanilla; Clear media / archive prune; free-space check at start/resume and before each write (`ExportDiskSpace`) |
 | Single job | Soft-pause handoff instead of hard-kill when starting another |
 | Sideload | AltStore refresh weekly; Trust developer after install |
 
