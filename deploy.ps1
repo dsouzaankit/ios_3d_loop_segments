@@ -15,6 +15,8 @@
     iPhone on USB with build 428+: steps 2-4 shrink to one tap on SideStore's Install dialog
     (see -SkipUsbInstall).
 
+  No arm64 Mac at GitHub within 2 minutes: the build is cancelled and started on an Intel Mac.
+
   Re-paste only (stamped IPA name, no build): .\copy-to-icloud.ps1
 
 .PARAMETER UseLatest
@@ -246,6 +248,10 @@ function Assert-Gh {
     }
 }
 
+# GitHub's Intel Macs (Xcode 26 at most) take over when no arm64 Mac is free.
+$IntelRunner = 'macos-26-intel'
+$IntelFallbackSeconds = 120
+
 function Get-LatestIpaRunId {
     $json = & gh run list --workflow=ios-build.yml --event=workflow_dispatch --status=success --limit 20 --json databaseId,displayTitle,createdAt,headBranch
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($json)) {
@@ -256,6 +262,64 @@ function Get-LatestIpaRunId {
         throw 'No successful ios-build workflow_dispatch runs found. Run without -UseLatest to trigger a build.'
     }
     return [string]$runs[0].databaseId
+}
+
+function Start-IpaRun([string] $Runner = '') {
+    # Trigger the IPA build and return its run id. $Runner: a choice of ios-build.yml's "runner" input.
+    $runArgs = @('workflow', 'run', 'ios-build.yml')
+    if ($Runner) { $runArgs += @('-f', "runner=$Runner") }
+    $triggerOut = & gh @runArgs 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) {
+        throw "gh workflow run ios-build.yml failed: $triggerOut"
+    }
+    Write-Host $triggerOut
+    if ($triggerOut -match 'actions/runs/(\d+)') { return $Matches[1] }
+    Start-Sleep -Seconds 4
+    $json = & gh run list --workflow=ios-build.yml --event=workflow_dispatch --limit 1 --json databaseId,status,headSha
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($json)) {
+        throw 'Could not resolve the new ios-build run id'
+    }
+    return [string](($json | ConvertFrom-Json)[0].databaseId)
+}
+
+function Get-IpaRunState([string] $Id) {
+    # Run status/conclusion plus the build-ipa job's status; $null when GitHub could not be asked.
+    $json = & gh run view $Id --json status,conclusion,jobs 2>$null
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($json)) { return $null }
+    $run = $json | ConvertFrom-Json
+    $job = @($run.jobs | Where-Object { $_.name -eq 'build-ipa' }) | Select-Object -First 1
+    return [pscustomobject]@{
+        Status     = [string]$run.status
+        Conclusion = [string]$run.conclusion
+        JobStatus  = if ($job) { [string]$job.status } else { '' }
+    }
+}
+
+function Resolve-IpaRunWithIntelFallback([string] $Id, [datetime] $StartedAt) {
+    # GitHub is often short of arm64 Macs: a job then waits, and is cancelled after 15 minutes.
+    # Still queued after $IntelFallbackSeconds: cancel it and build on an Intel Mac instead.
+    # Returns the run id to wait for.
+    Write-Step "Waiting for a Mac for run $Id (Intel Mac after $IntelFallbackSeconds s)"
+    $deadline = $StartedAt.AddSeconds($IntelFallbackSeconds)
+    while ($true) {
+        $state = Get-IpaRunState $Id
+        if ($state -and $state.JobStatus -and $state.JobStatus -ne 'queued') { return $Id }
+        if ((Get-Date) -ge $deadline) { break }
+        Start-Sleep -Seconds 10
+    }
+    # Only a build known to be queued is given up.
+    if (-not $state -or $state.JobStatus -ne 'queued') { return $Id }
+
+    Write-Step "No arm64 Mac available; cancelling run $Id and building on $IntelRunner"
+    & gh run cancel $Id 2>&1 | Out-Host
+    # A run that finished before the cancel reached it is used as is.
+    for ($i = 0; $i -lt 6; $i++) {
+        $state = Get-IpaRunState $Id
+        if ($state -and $state.Status -eq 'completed') { break }
+        Start-Sleep -Seconds 5
+    }
+    if ($state -and $state.Conclusion -eq 'success') { return $Id }
+    return (Start-IpaRun $IntelRunner)
 }
 
 function Wait-ForIpaRun([string] $Id) {
@@ -326,27 +390,13 @@ if (-not $resolvedRunId) {
         Write-Step 'Triggering ios-build (workflow_dispatch)'
         Push-Location $ProjectRoot
         try {
-            $triggerOut = & gh workflow run ios-build.yml 2>&1 | Out-String
-            if ($LASTEXITCODE -ne 0) {
-                throw "gh workflow run ios-build.yml failed: $triggerOut"
-            }
-            Write-Host $triggerOut
-            $resolvedRunId = $null
-            if ($triggerOut -match 'actions/runs/(\d+)') {
-                $resolvedRunId = $Matches[1]
-            }
-            if (-not $resolvedRunId) {
-                Start-Sleep -Seconds 4
-                $json = & gh run list --workflow=ios-build.yml --event=workflow_dispatch --limit 1 --json databaseId,status,headSha
-                if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($json)) {
-                    throw 'Could not resolve the new ios-build run id'
-                }
-                $resolvedRunId = [string](($json | ConvertFrom-Json)[0].databaseId)
-            }
+            $triggeredAt = Get-Date
+            $resolvedRunId = Start-IpaRun
         } finally {
             Pop-Location
         }
         Invoke-PhonePrep
+        $resolvedRunId = Resolve-IpaRunWithIntelFallback $resolvedRunId $triggeredAt
         Wait-ForIpaRun $resolvedRunId
     }
 } else {
