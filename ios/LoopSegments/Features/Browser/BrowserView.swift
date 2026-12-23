@@ -375,14 +375,8 @@ struct BrowserView: View {
 
     @ViewBuilder
     private func resumeBadge(for item: WebDAVItem) -> some View {
-        let resume = resumeByFileKey[item.fileKey]
-            ?? ResumeStatus(
-                savedSeekMs: 0,
-                checkpointMs: nil,
-                isPaused: false,
-                updatedAt: nil,
-                sourceDurationMs: nil
-            )
+        // Search results come from other folders than the one the badges were loaded for.
+        let resume = resumeByFileKey[item.fileKey] ?? resumeStore.resumeStatus(for: item)
         if session.isExportActive(for: item) {
             Text("Exporting")
                 .font(.caption2.weight(.semibold))
@@ -511,6 +505,11 @@ struct BrowserView: View {
         SearchDebugLog.ensureReady()
         isSearching = true
         searchModeNote = "Preparing pCloud search…"
+        let pausedHits = PausedExportSearch.hits(for: query)
+        if !pausedHits.isEmpty {
+            SearchDebugLog.log("UI: \(pausedHits.count) unfinished export(s) match \"\(query)\"")
+            searchResults = PausedExportSearch.merge(pausedHits, with: [])
+        }
         defer {
             isSearching = false
             refreshSearchDebugStatus()
@@ -553,15 +552,17 @@ struct BrowserView: View {
                         guard searchText.trimmingCharacters(in: .whitespacesAndNewlines) == query else {
                             return
                         }
-                        searchResults = items
+                        searchResults = PausedExportSearch.merge(pausedHits, with: items)
                         searchModeNote = note
                     }
                 }
             )
             guard !Task.isCancelled else { return }
             guard searchText.trimmingCharacters(in: .whitespacesAndNewlines) == query else { return }
-            searchResults = result.items
-            searchModeNote = result.statusNote
+            searchResults = PausedExportSearch.merge(pausedHits, with: result.items)
+            searchModeNote = result.items.isEmpty && !pausedHits.isEmpty
+                ? "Found \(pausedHits.count) unfinished export(s). Nothing else found in the folders searched."
+                : result.statusNote
             SearchDebugLog.log("UI: \(result.items.count) result(s) — \(result.statusNote)")
             refreshSearchDebugStatus()
         } catch is CancellationError {

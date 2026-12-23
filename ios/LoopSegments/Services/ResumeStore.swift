@@ -157,6 +157,7 @@ final class ResumeStore: ObservableObject {
     func beginExport(for item: WebDAVItem, seekMs: Int64, sourceDurationMs: Int64? = nil) {
         // Keep other paused rows — handoff from a running export must stay resumable.
         clearPinnedCompletedExports()
+        if let href = pCloudHref(of: item) { SearchLocationCache.recordFolder(ofFileHref: href) }
         upsert(item: item) { entry in
             entry.exportInProgress = true
             let cappedSeek = ResumeSeek.clampMs(seekMs, sourceDurationMs: sourceDurationMs ?? entry.sourceDurationMs)
@@ -169,6 +170,13 @@ final class ResumeStore: ObservableObject {
             entry.completedAt = nil
             entry.updatedAt = Date()
         }
+    }
+
+    /// The file's pCloud path; for a direct-link export, from the link's stored folder. Nil for other URLs.
+    private func pCloudHref(of item: WebDAVItem) -> String? {
+        guard item.href.lowercased().hasPrefix("http") else { return item.href }
+        guard let folder = ExportLinkStore.link(forHref: item.href)?.folderPath else { return nil }
+        return WebDAVURLBuilder.fileHref(name: item.name, inFolder: folder)
     }
 
     /// Moves every paused row (except an optional live export) onto the pending FIFO as fresh jobs.

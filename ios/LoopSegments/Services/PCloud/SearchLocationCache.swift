@@ -137,6 +137,17 @@ enum SearchLocationCache {
         )
     }
 
+    /// Search this file's folder first from now on. Exports start without listing it, so nothing else records it.
+    static func recordFolder(ofFileHref href: String) {
+        guard let path = WebDAVRenameReconcile.parentBrowsePath(forFileHref: href), path != "/" else { return }
+        var store = loadStore()
+        if let first = store.folders.first, WebDAVURLBuilder.pathsEqual(first.listingPath, path) { return }
+        store.folders.removeAll { WebDAVURLBuilder.pathsEqual($0.listingPath, path) }
+        store.folders.insert(FolderEntry(listingPath: path, recordedAt: Date()), at: 0)
+        store.folders = Array(store.folders.prefix(maxFolderEntries))
+        saveStore(store)
+    }
+
     static func recordHits(from items: [WebDAVItem]) {
         guard !items.isEmpty else { return }
         var store = loadStore()
