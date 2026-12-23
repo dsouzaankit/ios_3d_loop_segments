@@ -26,6 +26,7 @@ ios/logs/
 # Local PC config (per-machine)
 windows/loop-segments-destination.txt
 windows/loop-segments-windows.json
+windows/loop-segments-windows.json.tmp
 
 # Agent / scratch (local only)
 ai/

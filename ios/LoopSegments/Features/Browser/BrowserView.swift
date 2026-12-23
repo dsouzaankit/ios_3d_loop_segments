@@ -40,146 +40,144 @@ struct BrowserView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                    List {
-                        if isSearchActive, isSearching {
-                            HStack(alignment: .top, spacing: 8) {
-                                ProgressView()
-                                Text(searchModeNote.isEmpty ? "Searching pCloud…" : searchModeNote)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(4)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        if !isSearchActive, #unavailable(iOS 26.0), currentPath != "/" {
-                            Section {
-                                Text(currentPath)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        if !isSearchActive, pathStack.count > 1 {
-                            Button("↑ Up") { goUp() }
-                        }
-                        if !isSearchActive, !folderBookmarkEntries.isEmpty {
-                            Section {
-                                ForEach(folderBookmarkEntries) { bookmark in
-                                    Button {
-                                        openBookmark(bookmark)
-                                    } label: {
-                                        HStack(alignment: .center) {
-                                            Label(bookmark.displayName, systemImage: "folder.fill")
-                                            Spacer(minLength: 4)
-                                            Image(systemName: "chevron.right")
-                                                .font(.caption.weight(.semibold))
-                                                .foregroundStyle(.tertiary)
-                                        }
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.hapticPlain)
-                                    .swipeActions(edge: .trailing) {
-                                        Button("Remove", role: .destructive) {
-                                            folderBookmarkStore.remove(bookmark)
-                                        }
-                                    }
-                                }
-                            } header: {
-                                Text("Bookmarks")
-                            } footer: {
-                                Text("Saved folder shortcuts. Use the bookmark button in the toolbar while browsing a folder.")
-                                    .font(.footnote)
-                            }
-                        }
-                        if !isSearchActive, !pinnedSidebarEntries.isEmpty {
-                            Section {
-                                ForEach(pinnedSidebarEntries) { entry in
-                                    Button {
-                                        selectedPinnedEntry = entry
-                                    } label: {
-                                        HStack(alignment: .center) {
-                                            pinnedCompletedRow(entry: entry)
-                                            Spacer(minLength: 4)
-                                            Image(systemName: "chevron.right")
-                                                .font(.caption.weight(.semibold))
-                                                .foregroundStyle(.tertiary)
-                                        }
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.hapticPlain)
-                                    .swipeActions(edge: .trailing) {
-                                        Button("Remove", role: .destructive) {
-                                            resumeStore.dismissPinnedCompleted(entry)
-                                        }
-                                    }
-                                }
-                            } header: {
-                                Text("Last finished export")
-                            } footer: {
-                                Text(
-                                    "Only the latest finished export is pinned. Paused mid-run files are on the Paused tab. Media under `\(ExportPaths.mediaExportFolderName)/`."
-                                )
-                                    .font(.footnote)
-                            }
-                        }
-                        if isSearchActive, !searchModeNote.isEmpty, !isSearching {
-                            Text(searchModeNote)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        if isSearchActive {
-                            Toggle("pCloud REST search (account-wide)", isOn: $restAPISearchEnabled)
-                                .font(.footnote)
-                                .onChange(of: restAPISearchEnabled) { _, enabled in
-                                    PCloudSearchSettings.restAPISearchEnabled = enabled
-                                }
-                            Text(searchDebugStatus)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            Text("Search trace: LAN → \(ExportPaths.pathRelativeToExports(ExportPaths.searchDebugLogURL))")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        if isSearchActive, searchResults.isEmpty, !isSearching {
-                            ContentUnavailableView(
-                                "No results",
-                                systemImage: "magnifyingglass",
-                                description: Text(
-                                    searchModeNote.isEmpty
-                                        ? "Try another name or path fragment."
-                                        : searchModeNote
-                                )
-                            )
-                        }
-                        // In the list, so Up and the bookmarks still work while pCloud is slow to answer.
-                        if !isSearchActive, isLoading, items.isEmpty {
-                            HStack(spacing: 8) {
-                                ProgressView()
-                                Text("Loading…").foregroundStyle(.secondary)
-                            }
-                        }
-                        ForEach(displayedItems) { item in
-                            if item.isDirectory {
-                                Button {
-                                    if isSearchActive {
-                                        openFolderFromSearch(item)
-                                    } else {
-                                        enter(item)
-                                    }
-                                } label: {
-                                    Label(item.name, systemImage: "folder")
-                                }
-                                .buttonStyle(.hapticPlain)
-                            } else if item.isVideo {
-                                NavigationLink(value: item) {
-                                    videoRowLabel(for: item)
-                                }
-                                .buttonStyle(.hapticPlain)
-                            }
-                        }
+            List {
+                if isSearchActive, isSearching {
+                    HStack(alignment: .top, spacing: 8) {
+                        ProgressView()
+                        Text(searchModeNote.isEmpty ? "Searching pCloud…" : searchModeNote)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(4)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .id(currentPath)
+                }
+                if !isSearchActive, #unavailable(iOS 26.0), currentPath != "/" {
+                    Section {
+                        Text(currentPath)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if !isSearchActive, pathStack.count > 1 {
+                    Button("↑ Up") { goUp() }
+                }
+                if !isSearchActive, !folderBookmarkEntries.isEmpty {
+                    Section {
+                        ForEach(folderBookmarkEntries) { bookmark in
+                            Button {
+                                openBookmark(bookmark)
+                            } label: {
+                                HStack(alignment: .center) {
+                                    Label(bookmark.displayName, systemImage: "folder.fill")
+                                    Spacer(minLength: 4)
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.hapticPlain)
+                            .swipeActions(edge: .trailing) {
+                                Button("Remove", role: .destructive) {
+                                    folderBookmarkStore.remove(bookmark)
+                                }
+                            }
+                        }
+                    } header: {
+                        Text("Bookmarks")
+                    } footer: {
+                        Text("Saved folder shortcuts. Use the bookmark button in the toolbar while browsing a folder.")
+                            .font(.footnote)
+                    }
+                }
+                if !isSearchActive, !pinnedSidebarEntries.isEmpty {
+                    Section {
+                        ForEach(pinnedSidebarEntries) { entry in
+                            Button {
+                                selectedPinnedEntry = entry
+                            } label: {
+                                HStack(alignment: .center) {
+                                    pinnedCompletedRow(entry: entry)
+                                    Spacer(minLength: 4)
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.hapticPlain)
+                            .swipeActions(edge: .trailing) {
+                                Button("Remove", role: .destructive) {
+                                    resumeStore.dismissPinnedCompleted(entry)
+                                }
+                            }
+                        }
+                    } header: {
+                        Text("Last finished export")
+                    } footer: {
+                        Text(
+                            "Only the latest finished export is pinned. Paused mid-run files are on the Paused tab. Media under `\(ExportPaths.mediaExportFolderName)/`."
+                        )
+                            .font(.footnote)
+                    }
+                }
+                if isSearchActive, !searchModeNote.isEmpty, !isSearching {
+                    Text(searchModeNote)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if isSearchActive {
+                    Toggle("pCloud REST search (account-wide)", isOn: $restAPISearchEnabled)
+                        .font(.footnote)
+                        .onChange(of: restAPISearchEnabled) { _, enabled in
+                            PCloudSearchSettings.restAPISearchEnabled = enabled
+                        }
+                    Text(searchDebugStatus)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text("Search trace: LAN → \(ExportPaths.pathRelativeToExports(ExportPaths.searchDebugLogURL))")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                if isSearchActive, searchResults.isEmpty, !isSearching {
+                    ContentUnavailableView(
+                        "No results",
+                        systemImage: "magnifyingglass",
+                        description: Text(
+                            searchModeNote.isEmpty
+                                ? "Try another name or path fragment."
+                                : searchModeNote
+                        )
+                    )
+                }
+                // In the list, so Up and the bookmarks still work while pCloud is slow to answer.
+                if !isSearchActive, isLoading, items.isEmpty {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("Loading…").foregroundStyle(.secondary)
+                    }
+                }
+                ForEach(displayedItems) { item in
+                    if item.isDirectory {
+                        Button {
+                            if isSearchActive {
+                                openFolderFromSearch(item)
+                            } else {
+                                enter(item)
+                            }
+                        } label: {
+                            Label(item.name, systemImage: "folder")
+                        }
+                        .buttonStyle(.hapticPlain)
+                    } else if item.isVideo {
+                        NavigationLink(value: item) {
+                            videoRowLabel(for: item)
+                        }
+                        .buttonStyle(.hapticPlain)
+                    }
+                }
             }
+            .id(currentPath)
             .navigationTitle(navigationTitle)
             .navigationSubtitleIfAvailable(navigationSubtitle)
             .safeAreaInset(edge: .top, spacing: 0) {
