@@ -63,15 +63,20 @@ enum ExportLinkStore {
         if kept.count != links.count { save(kept) }
     }
 
+    /// A web link, not a pCloud path.
+    nonisolated static func isLink(href: String?) -> Bool {
+        href?.lowercased().hasPrefix("http") == true
+    }
+
     static func link(forHref href: String?) -> ExportLink? {
-        guard let href, href.lowercased().hasPrefix("http") else { return nil }
+        guard isLink(href: href) else { return nil }
         return load().last { $0.url == href }
     }
 
     /// A paused export of a link that is not stored here ("Export from URL"): its pCloud folder is not known, and
     /// the row's `folderPath` is only a piece of the link.
     static func isUnstoredLink(href: String?) -> Bool {
-        href?.lowercased().hasPrefix("http") == true && link(forHref: href) == nil
+        isLink(href: href) && link(forHref: href) == nil
     }
 
     static func hasLink(id: String) -> Bool {

@@ -28,7 +28,7 @@ enum PausedExportSearch {
                 guard !href.isEmpty, !name.isEmpty else { return nil }
                 var listedHref: String? = href
                 var searchedPath = href
-                if href.lowercased().hasPrefix("http") {
+                if ExportLinkStore.isLink(href: href) {
                     let folder = linkFolder(href)
                     listedHref = folder.flatMap { WebDAVURLBuilder.fileHref(name: name, inFolder: $0) }
                     searchedPath = folder ?? ""
@@ -49,7 +49,7 @@ enum PausedExportSearch {
     /// pCloud folders this phone knows, for finding a file by name: earlier exports, bookmarks, recent search hits.
     static func knownFolders(entries: [ResumeEntry], bookmarks: [String], recent: [String], limit: Int = 40) -> [String] {
         let exported = entries
-            .filter { $0.href?.lowercased().hasPrefix("http") != true }
+            .filter { !ExportLinkStore.isLink(href: $0.href) }
             .sorted { $0.updatedAt > $1.updatedAt }
             .compactMap(\.folderPath)
         var seen = Set<String>()

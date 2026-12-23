@@ -2076,8 +2076,8 @@ async function sendViaPhoneInbox(items) {
 
 // ---- Popup: requests still waiting in the pCloud inbox, and Resend ----
 // Read only when the popup asks. Resend nudges the app with the file names, so it need not list the folder (slow, and
-// it can time out). If the app then reports a WebDAV outage, the items are POSTed with new links. The phone skips ids
-// it already received, so a second Resend does not export twice.
+// it can time out). If the app then cannot get the files, the items are POSTed with new links. The phone skips ids it
+// already received, so a second Resend does not export twice.
 const INBOX_POSTED_KEY = "phoneInboxPosted"; // batch ids sent by POST; a file still there could not be deleted
 const INBOX_POPUP_MAX_FILES = 20; // the app reports its last 20 imported batches
 const INBOX_FILE_RE = /^\d{8}-\d{6}-([A-Za-z0-9-]{8,64})\.json$/;
@@ -2222,7 +2222,10 @@ async function withNewLinks(items, wanIp) {
   return rows;
 }
 
-/** The phone cannot get the files from pCloud: the requests that fit in the phone's queue, in one POST (newest first). Returns the ones sent. */
+/**
+ * The phone cannot get the files from pCloud: the requests that fit in the phone's queue, in one POST (newest first).
+ * Returns the ones sent.
+ */
 async function postWaitingInboxFiles(cfg, waiting) {
   const res = await fetchPhoneLan(`${lanBaseUrl(cfg)}/status.json`, { method: "GET", headers: phoneAuthHeaders(cfg) });
   if (!res.ok) throw new Error(`status.json HTTP ${res.status}`);

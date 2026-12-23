@@ -160,26 +160,8 @@ extension ExportLANServer {
     }
 
     /// Poll `status.json` for export source + LAN playback stats; lists on `status_lists.json`.
-    /// `monitorOnly` — skip pCloud bookmark fetch on list poll. `deferAutoPoll` — `/browse` during export.
-    static func htmlLANLiveRefreshScript(
-        monitorOnly: Bool = false,
-        deferAutoPoll: Bool = false
-    ) -> String {
-        let bookmarkPoll = monitorOnly
-            ? ""
-            : """
-            if (typeof window.refreshLANBookmarks === "function") {
-              window.refreshLANBookmarks().catch(function () {});
-            }
-            """
-        let autoPollStart = deferAutoPoll
-            ? ""
-            : """
-            poll();
-            setTimeout(pollLists, 5000);
-            setInterval(poll, pollMs);
-            setInterval(pollLists, listPollMs);
-            """
+    /// For `/browse` opened with no export running; otherwise it uses `htmlMonitorManualRefreshScript`.
+    static func htmlLANLiveRefreshScript() -> String {
         return """
         <script>
         (function () {
@@ -235,21 +217,6 @@ extension ExportLANServer {
               line.textContent = live.playableStatusLine;
             }
           }
-          function applyPlaybackSection(j) {
-            if (!j) return;
-            if (typeof j.playbackStatusHTML === "string") {
-              var status = document.getElementById("lan-playback-status");
-              if (status) status.innerHTML = j.playbackStatusHTML;
-            }
-            if (typeof j.playbackListHTML === "string") {
-              var files = document.getElementById("lan-playback-files");
-              if (files) files.innerHTML = j.playbackListHTML;
-            }
-            if (typeof j.exportLogsListHTML === "string") {
-              var logs = document.getElementById("lan-export-logs");
-              if (logs) logs.innerHTML = j.exportLogsListHTML;
-            }
-          }
           window.refreshLANPlayback = function () {
             return fetch("status.json", { cache: "no-store" })
               .then(function (r) { return r.json(); })
@@ -259,7 +226,10 @@ extension ExportLANServer {
                 applyPendingQueue(j.pendingExportQueue);
                 applyPCloudInbox(j.pcloudInbox);
                 applyPausedExports(j.pausedExports);
-                applyPlaybackSection(j);
+                if (typeof j.playbackStatusHTML === "string") {
+                  var status = document.getElementById("lan-playback-status");
+                  if (status) status.innerHTML = j.playbackStatusHTML;
+                }
                 return j;
               });
           };
@@ -284,26 +254,18 @@ extension ExportLANServer {
               .catch(function () {});
           }
           function poll() {
-            \(bookmarkPoll)
-            fetch("status.json", { cache: "no-store" })
-              .then(function (r) { return r.json(); })
-              .then(function (j) {
-                applyExportSource(j.exportSource);
-                applyLive(j.lanLive);
-                applyPendingQueue(j.pendingExportQueue);
-                applyPCloudInbox(j.pcloudInbox);
-                applyPausedExports(j.pausedExports);
-                if (typeof j.playbackStatusHTML === "string") {
-                  var status = document.getElementById("lan-playback-status");
-                  if (status) status.innerHTML = j.playbackStatusHTML;
-                }
-              })
-              .catch(function () {});
+            if (typeof window.refreshLANBookmarks === "function") {
+              window.refreshLANBookmarks().catch(function () {});
+            }
+            window.refreshLANPlayback().catch(function () {});
           }
           \(htmlPendingQueueClientHelpersJS())
           wirePendingQueue();
           startAutoRefresh();
-          \(autoPollStart)
+          poll();
+          setTimeout(pollLists, 5000);
+          setInterval(poll, pollMs);
+          setInterval(pollLists, listPollMs);
         })();
         </script>
         """
@@ -2556,7 +2518,7 @@ extension ExportLANServer {
     static func sendBrowseIndexHTML(_ connection: NWConnection, done: @escaping () -> Void) {
         let exportActive = ExportPlaybackState.shared.isLANExportActive
         if !exportActive {
-        refreshLANMetricsBeforeStatusResponse()
+            refreshLANMetricsBeforeStatusResponse()
         }
         let playbackStatusBlock = exportActive ? htmlPlaybackStatusLiveShell() : playbackStatusHTMLBlock()
         let mediaList: String
@@ -2623,7 +2585,7 @@ extension ExportLANServer {
             \(htmlLANCloudflareTunnelBlock())
             \(exportActive
                 ? htmlMonitorManualRefreshScript()
-                : htmlLANLiveRefreshScript(monitorOnly: false, deferAutoPoll: false))
+                : htmlLANLiveRefreshScript())
             </body></html>
             """
         sendResponse(

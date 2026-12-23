@@ -481,7 +481,7 @@ struct BrowserView: View {
     /// When a folder can't be listed: its subfolders seen before, so Browse is not a dead end.
     private func knownSubfolders(of path: String) -> [WebDAVItem] {
         let paused = resumeStore.snapshotEntries()
-            .filter { $0.href?.lowercased().hasPrefix("http") != true }
+            .filter { !ExportLinkStore.isLink(href: $0.href) }
             .compactMap(\.folderPath)
         let seen = folderBookmarkStore.bookmarks().map(\.listingPath) + SearchLocationCache.listingPaths() + paused
         return WebDAVURLBuilder.subfolders(of: path, onTheWayTo: seen).map { folder in

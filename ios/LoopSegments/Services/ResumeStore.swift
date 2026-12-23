@@ -174,7 +174,7 @@ final class ResumeStore: ObservableObject {
 
     /// The file's pCloud path; for a direct-link export, from the link's stored folder. Nil for other URLs.
     private func pCloudHref(of item: WebDAVItem) -> String? {
-        guard item.href.lowercased().hasPrefix("http") else { return item.href }
+        guard ExportLinkStore.isLink(href: item.href) else { return item.href }
         guard let folder = ExportLinkStore.link(forHref: item.href)?.folderPath else { return nil }
         return WebDAVURLBuilder.fileHref(name: item.name, inFolder: folder)
     }

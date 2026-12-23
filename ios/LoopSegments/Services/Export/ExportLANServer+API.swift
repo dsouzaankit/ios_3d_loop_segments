@@ -954,7 +954,8 @@ extension ExportLANServer {
         }
     }
 
-    /// `export_queue.json` with `"inbox": true`: items the companion also left in the pCloud inbox (WebDAV outage).
+    /// `export_queue.json` with `"inbox": true`: items the companion also left in the pCloud inbox, when the phone
+    /// could not read them there.
     /// They keep their ids and links, so the inbox copy is only deleted later, not exported again.
     static func handleInboxItemsPosted(
         _ body: Data,
