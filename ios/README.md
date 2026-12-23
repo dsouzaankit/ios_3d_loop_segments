@@ -1104,6 +1104,10 @@ After the primary pipeline is sparse + segments, each ~60s window uses **one** o
 
 Bytes already on disk do not count as missing. The pCloud HLS route only has the target check. Automatic clearing takes `archive/` and `parked/` files, oldest first, and deletes nothing when all of them would not be enough. It keeps the running export and files played over LAN in the last 10 minutes. A paused export whose partial file was cleared stays on Paused and downloads again from its checkpoint. The rules are in `ExportDiskSpace.swift` and `ExportAutoClear.swift`.
 
+**Why every 5 s:** the check is one cheap free-space query, and old exports are only listed when space is low. At 50 MB/s a download uses about 250 MB between checks, so even the 1 GB minimum target leaves time to clear or pause before the 128 MB floor.
+
+**"Played over LAN"** means the phone's LAN server is sending the file, or finished sending it less than 10 minutes ago (`LANFileUse`); a file copy to the PC counts too. Not protected: a video the player has fully buffered and not requested for 10 minutes, playback on the phone itself, and anything sent before the app last restarted.
+
 #### How to read logs
 
 - **`@ X Mbps`** on a line → pCloud WebDAV range read (dense fill or capped hybrid).
