@@ -1292,12 +1292,17 @@ enum ExportLANServer {
                 )
                 return
             }
+            // Automatic clean-up leaves files alone that someone may be watching.
+            LANFileUse.begin(fileURL)
             streamFile(
                 connection: connection,
                 handle: handle,
                 offset: byteStart,
                 remaining: bodyLength,
-                done: done
+                done: {
+                    LANFileUse.end(fileURL)
+                    done()
+                }
             )
         })
     }

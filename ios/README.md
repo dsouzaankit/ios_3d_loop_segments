@@ -14,6 +14,8 @@
 
 Build **1.0.6+** uses **AVFoundation** stream copy to `op_00.mp4` / `op_01.mp4` (no embedded ffmpeg). Required on **iOS 26.x** (ffmpeg-kit crashes at launch).
 
+**Build 503 (1.3.1):** Export → **Storage** has a free-space target (**Keep free**, 1 GB or more, default **5 GB**) and **Clear oldest exports automatically** (default on). Free space is checked at start, at resume and every 5 seconds while an export runs. Below the target, the oldest archived or partly downloaded exports are deleted until enough is free, and each one is listed in `export_latest.txt`. With clearing off, or when old exports would not free enough, the export pauses at its checkpoint, the queue waits, and a pop-up (plus a notification on a locked phone, if allowed) says how to avoid it. Replaces the 384 MB margin and the build 502 pop-up.
+
 **Build 501 (1.3.1):** Storage checks match what an export will download. Full downloads (`_vanilla_download.*`) and LAN preloads need room for every byte still missing plus 384 MB, and a resume does not count what is already on disk. 60s-segment exports still need up to 700 MB plus 384 MB. While running, an export stops before free storage drops below 128 MB, shows the storage message and keeps its checkpoint and partial file; it no longer skips minutes, tries HLS or drops a direct link when storage is full. The pCloud HLS route has no check.
 
 **Build 500 (1.3.1):** Paused direct-link exports are no longer marked unavailable (amber “Redo search and re-export”) because of a pCloud folder miss, and rows already marked that way are repaired when the **Paused** tab opens, as long as their link is still stored. These rows now keep the file's real pCloud folder instead of the link's URL path. **Browse:** after signing in it opens the first bookmark, or without bookmarks a recent folder, and that had no **↑ Up**; now it does. Up and the bookmarks also stay usable while a folder is loading. If a folder (or the top `/`) can't be listed, Browse shows its subfolders known from bookmarks, recent folders and earlier exports.
@@ -1094,12 +1096,13 @@ After the primary pipeline is sparse + segments, each ~60s window uses **one** o
 |-----------|-------|--------|
 | **Large file** | ~**1.5 GB** | Sparse temp only (not full copy); large HEVC mid-file uses dense-window export session |
 | **Mid-file byte offset** | **> 32 MB** | Treated as mid-file for prefetch / remote passthrough decisions |
-| **Free space: 60s segments** | Missing bytes, up to **700 MB**, + **384 MB** | Checked at start and resume; the export fetches minute by minute |
-| **Free space: LAN preload only** | **All** missing bytes + **384 MB** | Checked at start and resume, from any start point |
-| **Free space: vanilla** | **All** missing bytes + **384 MB** | Checked at start and resume; not possible when the server reports no file size |
-| **Free space while running** | **128 MB** floor | Checked before each download write; the export stops with the storage message, checkpoint and partial file kept |
+| **Free space target** | **5 GB** default, 1 GB minimum (Export → **Storage**) | Checked at start, at resume and every 5 s on every route; below it, the oldest exports are cleared or the export pauses |
+| **Free space: 60s segments** | Missing bytes, up to **700 MB**, + the target | Checked at start and resume; the export fetches minute by minute |
+| **Free space: LAN preload only** | **All** missing bytes + the target | Checked at start and resume, from any start point |
+| **Free space: vanilla** | **All** missing bytes + the target | Checked at start and resume; not possible when the server reports no file size |
+| **Free space floor** | **128 MB** | Last resort before each download write; the export pauses, checkpoint and partial file kept |
 
-Bytes already on disk do not count as missing. The pCloud HLS route has no free-space check. The rules are in `ExportDiskSpace.swift`.
+Bytes already on disk do not count as missing. The pCloud HLS route only has the target check. Automatic clearing takes `archive/` and `parked/` files, oldest first, and deletes nothing when all of them would not be enough. It keeps the running export and files played over LAN in the last 10 minutes. A paused export whose partial file was cleared stays on Paused and downloads again from its checkpoint. The rules are in `ExportDiskSpace.swift` and `ExportAutoClear.swift`.
 
 #### How to read logs
 

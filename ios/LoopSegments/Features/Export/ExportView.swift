@@ -27,6 +27,8 @@ struct ExportView: View {
     @State private var hlsTranscodeCutoffMultiplier = PCloudHLSLink.transcodeCutoffMultiplier
     @State private var vanillaDownloadBackup = VanillaWebDAVDownload.isBackupEnabled
     @State private var exportAutoPauseMinutes = ExportAutoPauseSettings.timeoutMinutes
+    @State private var storageTargetGB = ExportStorageSettings.targetFreeGB
+    @State private var storageAutoClear = ExportStorageSettings.isAutoClearEnabled
     @State private var exportKeepAliveEnabled = ExportKeepAliveSettings.isEnabled
     @State private var exportKeepAliveTimeoutHours = ExportKeepAliveSettings.timeoutHours
     @State private var exportKeepAlivePreferControls = ExportKeepAliveSettings.preferLockScreenControls
@@ -116,6 +118,7 @@ struct ExportView: View {
         Form {
             exportControlsSection
             exportAutoPauseSection
+            exportStorageSection
             keepAliveSection
             appearanceSection
             Section("File") {
@@ -402,6 +405,37 @@ struct ExportView: View {
             Text(
                 "While export runs, automatically pauses at the checkpoint after this duration (default 2 hours). " +
                     "Does not stop or archive — tap Start export to resume. Log line: Auto-pause: … in export_latest.txt."
+            )
+            .font(.footnote)
+        }
+    }
+
+    @ViewBuilder
+    private var exportStorageSection: some View {
+        Section {
+            Stepper(value: $storageTargetGB, in: ExportStorageSettings.targetFreeGBRange) {
+                LabeledContent("Keep free", value: "\(storageTargetGB) GB")
+            }
+            .onChange(of: storageTargetGB) { _, gb in
+                ExportStorageSettings.targetFreeGB = gb
+            }
+            Toggle("Clear oldest exports automatically", isOn: $storageAutoClear)
+                .onChange(of: storageAutoClear) { _, enabled in
+                    ExportStorageSettings.isAutoClearEnabled = enabled
+                    // Without clearing, a locked phone can only learn about a pause this way.
+                    if !enabled { LowStorageNotice.requestNotificationPermission() }
+                }
+            if let free = ExportDiskSpace.freeBytes() {
+                LabeledContent("Free now", value: ExportDiskSpace.sizeText(free))
+            }
+        } header: {
+            Text("Storage")
+        } footer: {
+            Text(
+                storageAutoClear
+                    ? "When less than this is free, exports delete the oldest archived or partly downloaded exports for good, "
+                        + "until enough is free. Deleted files are listed in export_latest.txt. Files played over LAN in the last 10 minutes are kept."
+                    : "When less than this is free, exports pause and you get a message. Nothing is deleted."
             )
             .font(.footnote)
         }
@@ -847,6 +881,10 @@ struct ExportView: View {
         } catch SegmentExporterError.readerInterrupted {
             errorMessage = "pCloud read was interrupted (not Stop). Try seek 0 min or Wi‑Fi."
             status = "Interrupted — partial segments may be in Exports"
+        } catch SegmentExporterError.insufficientDiskSpace {
+            // AppSession shows the pop-up (LowStorageNotice).
+            syncSeekFromStore()
+            status = "Paused — low storage; checkpoint kept"
         } catch {
             errorMessage = error.localizedDescription
             status = "Failed — partial segments kept in Exports"

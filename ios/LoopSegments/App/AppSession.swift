@@ -292,6 +292,7 @@ final class AppSession: ObservableObject {
         exportCoordinator.userRequestedCancel = false
         exportCoordinator.userRequestedPause = false
         activeExportItem = item
+        LowStorageNotice.clear()
         LANExportSourceDisplay.setRunning(item.name)
         let priorResume = ResumeStore.shared.resumeStatus(for: item)
         // Paused resume (incl. timed auto-pause): keep on-disk media/logs; ignore UI seek drift.
@@ -365,8 +366,14 @@ final class AppSession: ObservableObject {
                 LANExportSourceDisplay.clearActive()
                 // Stop may have raced ahead of coordinator idle — keep trying to start the next queued item.
                 schedulePendingQueueDrain()
-            } else if let directLink, pausedGeneration != generation, !(error is CancellationError),
-                      !ExportDiskSpace.isStorageFull(error) {
+            } else if ExportDiskSpace.isStorageFull(error) {
+                // A pause: also holds the queue, whose next export would hit the same limit.
+                userRequestedExportPause = true
+                LANExportSourceDisplay.setPaused(item.name)
+                if let storageError = ExportDiskSpace.storageError(after: error) {
+                    LowStorageNotice.post(itemName: item.name, error: storageError)
+                }
+            } else if let directLink, pausedGeneration != generation, !(error is CancellationError) {
                 LANExportSourceDisplay.clearActive()
                 queuePathExport(insteadOf: directLink, error: error)
             } else if ResumeStore.shared.exportWasInterrupted(for: item) {

@@ -8,19 +8,19 @@ final class ExportDiskSpaceTests: XCTestCase {
 
     func testWholeFileRoutesNeedEveryMissingByte() {
         XCTAssertEqual(
-            ExportDiskSpace.bytesNeededToStart(missingBytes: 10 * gb, wholeFile: true),
-            10 * gb + ExportDiskSpace.startMarginBytes
+            ExportDiskSpace.bytesNeededToStart(missingBytes: 10 * gb, wholeFile: true, targetBytes: 5 * gb),
+            15 * gb
         )
     }
 
     func testPerMinuteExportsNeedOnlyAWorkingSet() {
         XCTAssertEqual(
-            ExportDiskSpace.bytesNeededToStart(missingBytes: 10 * gb, wholeFile: false),
-            ExportDiskSpace.perMinuteWorkingSetBytes + ExportDiskSpace.startMarginBytes
+            ExportDiskSpace.bytesNeededToStart(missingBytes: 10 * gb, wholeFile: false, targetBytes: 5 * gb),
+            ExportDiskSpace.perMinuteWorkingSetBytes + 5 * gb
         )
         XCTAssertEqual(
-            ExportDiskSpace.bytesNeededToStart(missingBytes: 5 * mb, wholeFile: false),
-            5 * mb + ExportDiskSpace.startMarginBytes
+            ExportDiskSpace.bytesNeededToStart(missingBytes: 5 * mb, wholeFile: false, targetBytes: gb),
+            5 * mb + gb
         )
     }
 
@@ -66,5 +66,63 @@ final class ExportDiskSpaceTests: XCTestCase {
         }
         XCTAssertEqual(available, 2 * gb)
         XCTAssertGreaterThan(needed, available)
+    }
+
+    // MARK: Free-space target
+
+    func testStorageSettingsDefaultsAndMinimum() {
+        let defaults = UserDefaults.standard
+        let keys = [ExportStorageSettings.targetFreeGBKey, ExportStorageSettings.autoClearKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+        keys.forEach { defaults.removeObject(forKey: $0) }
+
+        XCTAssertEqual(ExportStorageSettings.targetFreeGB, 5)
+        XCTAssertTrue(ExportStorageSettings.isAutoClearEnabled)
+        ExportStorageSettings.targetFreeGB = 0
+        XCTAssertEqual(ExportStorageSettings.targetFreeGB, 1)
+        ExportStorageSettings.targetFreeGB = 12
+        XCTAssertEqual(ExportStorageSettings.targetFreeBytes, 12 * gb)
+        ExportStorageSettings.isAutoClearEnabled = false
+        XCTAssertFalse(ExportStorageSettings.isAutoClearEnabled)
+    }
+
+    func testAutoClearTakesOnlyTheOldestItNeeds() {
+        func export(_ name: String, day: Double, bytes: Int64) -> ReclaimableExport {
+            ReclaimableExport(
+                kind: .archived(stampSuffix: name), name: name,
+                date: Date(timeIntervalSince1970: day * 86_400), bytes: bytes
+            )
+        }
+        let exports = [
+            export("new", day: 3, bytes: 4 * gb), export("old", day: 1, bytes: gb),
+            export("middle", day: 2, bytes: 2 * gb), export("empty", day: 0, bytes: 0),
+        ]
+        func names(free: Int64, needed: Int64) -> [String] {
+            ExportAutoClear.plan(exports, freeBytes: free, neededBytes: needed).map(\.name)
+        }
+        XCTAssertEqual(names(free: 5 * gb, needed: 5 * gb), [])
+        XCTAssertEqual(names(free: 4 * gb, needed: 5 * gb), ["old"])
+        XCTAssertEqual(names(free: 3 * gb, needed: 5 * gb), ["old", "middle"])
+        XCTAssertEqual(names(free: 0, needed: 8 * gb), [], "not enough in total: delete nothing")
+    }
+
+    func testFilesPlayedOverLANCountAsInUse() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
+        XCTAssertFalse(LANFileUse.isInUse(url))
+        LANFileUse.begin(url)
+        XCTAssertTrue(LANFileUse.isInUse(url, now: .distantFuture))
+        LANFileUse.end(url)
+        XCTAssertTrue(LANFileUse.isInUse(url))
+        XCTAssertFalse(LANFileUse.isInUse(url, now: Date().addingTimeInterval(LANFileUse.recentSeconds + 1)))
+    }
+
+    func testLowStorageMessageSaysHowToAvoidIt() {
+        let error = SegmentExporterError.insufficientDiskSpace(needed: 5 * gb, available: 3 * gb)
+        let off = LowStorageNotice.message(itemName: "A.mp4", error: error, targetGB: 5, autoClear: false)
+        XCTAssertTrue(off.contains("A.mp4") && off.contains("3.0 GB") && off.contains("5.0 GB"))
+        XCTAssertTrue(off.contains("turn on “Clear oldest exports automatically”"))
+        let on = LowStorageNotice.message(itemName: "A.mp4", error: error, targetGB: 5, autoClear: true)
+        XCTAssertFalse(on.contains("turn on"))
     }
 }

@@ -367,6 +367,23 @@ enum ExportParkedMedia {
         return restored > 0
     }
 
+    /// Partial media of paused exports, with size and the time it was parked.
+    static func reclaimable() -> [ReclaimableExport] {
+        let fm = FileManager.default
+        let folders = (try? fm.contentsOfDirectory(at: parkedRootURL, includingPropertiesForKeys: nil)) ?? []
+        return folders.compactMap { dir in
+            guard let meta = readMeta(in: dir) else { return nil }
+            let files = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+            return ReclaimableExport(
+                kind: .partial(fileKey: meta.fileKey),
+                name: meta.displayName,
+                date: meta.parkedAt,
+                bytes: ReclaimableExport.allocatedBytes(of: files),
+                files: files
+            )
+        }
+    }
+
     @discardableResult
     static func removePark(forFileKey fileKey: String, log: ((String) -> Void)? = nil) -> Int {
         guard let dir = resolveParkDirectory(forFileKey: fileKey) else { return 0 }

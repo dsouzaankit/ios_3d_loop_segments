@@ -4,18 +4,21 @@ import Foundation
 /// Free-storage rules for exports: what a start or resume needs, the floor kept while writing, and
 /// which errors mean the iPhone is full. (Rules are unit-tested in ExportDiskSpaceTests.)
 enum ExportDiskSpace {
-    /// Kept free on top of the bytes an export still has to download when it starts or resumes.
-    static let startMarginBytes: Int64 = 384 * 1024 * 1024
     /// Per-minute exports fetch as they go, so their start check is capped at this many bytes.
     static let perMinuteWorkingSetBytes: Int64 = 700 * 1024 * 1024
-    /// A running export stops before a write would leave less than this.
+    /// Last resort between two checks of the free-space target: no write may leave less than this.
     static let runningFloorBytes: Int64 = 128 * 1024 * 1024
 
     // MARK: Rules
 
-    static func bytesNeededToStart(missingBytes: Int64, wholeFile: Bool) -> Int64 {
+    /// The free-space target plus what the export is about to download.
+    static func bytesNeededToStart(
+        missingBytes: Int64,
+        wholeFile: Bool,
+        targetBytes: Int64 = ExportStorageSettings.targetFreeBytes
+    ) -> Int64 {
         let missing = max(0, missingBytes)
-        return (wholeFile ? missing : min(missing, perMinuteWorkingSetBytes)) + startMarginBytes
+        return (wholeFile ? missing : min(missing, perMinuteWorkingSetBytes)) + targetBytes
     }
 
     static func missingBytes(totalLength: Int64, filledRanges: [ClosedRange<Int64>]) -> Int64 {
@@ -56,7 +59,7 @@ enum ExportDiskSpace {
         let belowFloor = freeBytes.map { $0 < runningFloorBytes } ?? false
         guard isStorageFull(error) || belowFloor else { return nil }
         let free = max(0, freeBytes ?? 0)
-        let needed = max(perMinuteWorkingSetBytes, free) + startMarginBytes
+        let needed = max(ExportStorageSettings.targetFreeBytes, free + perMinuteWorkingSetBytes)
         return .insufficientDiskSpace(needed: needed, available: free)
     }
 
@@ -71,17 +74,32 @@ enum ExportDiskSpace {
         return free.int64Value
     }
 
+    static func sizeText(_ bytes: Int64) -> String {
+        let mb = Double(bytes) / (1024 * 1024)
+        return mb >= 1024 ? String(format: "%.1f GB", mb / 1024) : String(format: "%.0f MB", mb)
+    }
+
     static func storageError(after error: Error) -> SegmentExporterError? {
         storageError(after: error, freeBytes: freeBytes())
     }
 
     /// Before a start or resume. `wholeFile`: this route downloads everything that is missing.
     static func requireToStart(missingBytes: Int64, wholeFile: Bool) throws {
-        guard let free = freeBytes() else { return }
-        let needed = bytesNeededToStart(missingBytes: missingBytes, wholeFile: wholeFile)
-        guard free >= needed else {
-            throw SegmentExporterError.insufficientDiskSpace(needed: needed, available: max(0, free))
-        }
+        try requireFree(bytesNeededToStart(missingBytes: missingBytes, wholeFile: wholeFile))
+    }
+
+    /// At start and resume, then every `targetCheckSeconds` while an export runs.
+    static func requireTarget() throws {
+        try requireFree(ExportStorageSettings.targetFreeBytes)
+    }
+
+    static let targetCheckSeconds: TimeInterval = 5
+
+    /// Clears the oldest exports first when that is allowed.
+    private static func requireFree(_ needed: Int64) throws {
+        guard let free = freeBytes(), free < needed else { return }
+        if ExportStorageSettings.isAutoClearEnabled, ExportAutoClear.makeRoom(neededBytes: needed) { return }
+        throw SegmentExporterError.insufficientDiskSpace(needed: needed, available: max(0, freeBytes() ?? free))
     }
 
     /// Before each write of a running export. The error states what a resume will need.

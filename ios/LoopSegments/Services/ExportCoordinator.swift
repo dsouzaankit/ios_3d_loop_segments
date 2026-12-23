@@ -13,6 +13,48 @@ final class ExportCoordinator {
         return active
     }
 
+    /// Set when free storage fell under the target and could not be raised: the run ends as a pause.
+    private var storageStop: SegmentExporterError?
+
+    private func currentStorageStop() -> SegmentExporterError? {
+        lock.lock()
+        defer { lock.unlock() }
+        return storageStop
+    }
+
+    private func setStorageStop(_ error: SegmentExporterError?) {
+        lock.lock()
+        storageStop = error
+        lock.unlock()
+    }
+
+    /// Checks free storage against the target while an export runs, on every download route.
+    private func startStorageMonitor() -> Task<Void, Never> {
+        Task.detached(priority: .utility) { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: UInt64(ExportDiskSpace.targetCheckSeconds * 1_000_000_000))
+                guard !Task.isCancelled, let self else { return }
+                do {
+                    try ExportDiskSpace.requireTarget()
+                } catch {
+                    // The run ended while old exports were being cleared.
+                    guard !Task.isCancelled, let storageError = error as? SegmentExporterError else { return }
+                    self.setStorageStop(storageError)
+                    self.exporter.cancel()
+                    return
+                }
+            }
+        }
+    }
+
+    private func finishPausedForStorage(_ error: SegmentExporterError, logWriter: ExportLogWriter) {
+        logWriter.log("Export paused: low storage — \(error.localizedDescription) Checkpoint and media kept.")
+        if !ExportStorageSettings.isAutoClearEnabled {
+            logWriter.log("To avoid this: turn on “Clear oldest exports automatically” in Export → Storage, or lower the target there.")
+        }
+        logWriter.finish(status: "paused")
+    }
+
     /// Ends the start-of-export file check (HEAD) early; set only while that check runs.
     private var abortFileCheck: (() -> Void)?
 
@@ -182,6 +224,10 @@ final class ExportCoordinator {
             ExportRetentionSourceCatalog.save(sourceFileName: item.name, fileKey: item.fileKey)
         }
 
+        setStorageStop(nil)
+        ExportAutoClear.protect(fileKey: item.fileKey)
+        defer { ExportAutoClear.protect(fileKey: nil) }
+
         BackgroundTaskKeeper.begin()
         defer { BackgroundTaskKeeper.end() }
 
@@ -207,6 +253,17 @@ final class ExportCoordinator {
         logHandler(
             "Logs: export_latest.txt (live), \(logWriter.historyLogFileName) (this run, kept), export_progress.txt"
         )
+        logHandler(
+            "Storage: \(ExportDiskSpace.freeBytes().map(ExportDiskSpace.sizeText) ?? "unknown") free, "
+                + "target \(ExportStorageSettings.targetFreeGB) GB, "
+                + "automatic clearing \(ExportStorageSettings.isAutoClearEnabled ? "on" : "off")"
+        )
+        do {
+            try ExportDiskSpace.requireTarget()
+        } catch let error as SegmentExporterError {
+            finishPausedForStorage(error, logWriter: logWriter)
+            throw error
+        }
         logHandler("pCloud region: \(credentials.region.displayName) (\(credentials.region.webDAVHost))")
         let isExternal = item.isExternalHTTPMedia(credentials: credentials)
         let authProvider: WebDAVAuthorizationProvider
@@ -254,6 +311,9 @@ final class ExportCoordinator {
                 logHandler("Photos: export will write to Exports only until access is allowed")
             }
         }
+
+        let storageMonitor = startStorageMonitor()
+        defer { storageMonitor.cancel() }
 
         do {
             // Export must not run on @MainActor — AVAssetReader + resource loader deadlock/crash the UI thread.
@@ -341,6 +401,10 @@ final class ExportCoordinator {
                 logWriter.finish(status: "cancelled")
                 throw SegmentExporterError.cancelled
             }
+            if let storageError = currentStorageStop() {
+                finishPausedForStorage(storageError, logWriter: logWriter)
+                throw storageError
+            }
             logHandler(
                 "Export interrupted (not Stop) — Wi‑Fi / reader cancelled mid-run; " +
                     "if this was not intentional, enable Keep Alive, stay on Wi‑Fi, then Start export to resume"
@@ -348,6 +412,11 @@ final class ExportCoordinator {
             logWriter.finish(status: "interrupted", error: SegmentExporterError.cancelled)
             throw SegmentExporterError.readerInterrupted
         } catch {
+            if let storageError = currentStorageStop()
+                ?? (ExportDiskSpace.isStorageFull(error) ? ExportDiskSpace.storageError(after: error) : nil) {
+                finishPausedForStorage(storageError, logWriter: logWriter)
+                throw storageError
+            }
             logHandler("Export failed — partial segment files kept for USB/Photos sync")
             logHandler(ExportPaths.describeExportMediaOnDisk())
             logWriter.finish(status: "failed", error: error)
