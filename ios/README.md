@@ -1211,6 +1211,14 @@ All **find-by-name** flows use **`PCloudSearchService`** with the same rules:
 
 **Paused link rows without a pCloud folder (build 506+):** an **Export from URL** row has only its link, so there is no folder to look in. Opening it from **Paused** or from a search result tries the link first and resumes from it if pCloud still serves it. If not, the same file name is checked in up to **40** folders the phone knows (bookmarks, folders of earlier exports, recent search folders), four at a time and without listing them. A file found this way is a new export: the link export's checkpoint and partial media are not used, and its row stays until you remove it. If nothing is found, the page says to send the file again from the web companion and remove the row. Before, the app looked for a piece of the link as if it were a folder, and could wait about 45 s only to say that pCloud was not responding.
 
+**When a paused export needs pCloud WebDAV:** finding it in Browse search never does (505+). Resuming it depends on how it was started. Rows marked **Unavailable** cannot be resumed.
+
+| Started from | Resuming |
+|--------------|----------|
+| pCloud path | Needs WebDAV: the rest of the file is downloaded over it, from the saved folder and filename. No folder listing unless the check of that file fails (**Paused** tab only; a Browse search hit opens without the check). While WebDAV is down, the checkpoint and partial file are kept. |
+| PC companion direct link | No WebDAV while the link works. When it has expired, or the phone's internet IP has changed, the pCloud path is exported over WebDAV from the same checkpoint time; media fetched through the link is not reused. |
+| **Export from URL** (link only) | No WebDAV while the link works. When it does not, WebDAV is used to look for the filename in known folders, and a file found there is a new export (506+). |
+
 **Folders shown while a paused row opens (build 506+):** the saved folder being checked, or for a dead link the folders being checked now and how many are done.
 
 **Default path (REST toggle off or `tokenSaved=false`):** **File cache** (last **200** hits: full `href` + filename) is checked locally first — full-path or exact-name matches return in Browse immediately; **folder cache** (last **100** parent paths) is used for PROPFIND only when file cache is not a strong match. Then WebDAV walk on **current Browse folder** + **bookmarks** (deduped), always **excluding `/`**. Cached/bookmark roots are visited **before** the pCloud user-files tree (build **232+**). **Paused/pinned resume** tries **file cache** (no network), then one PROPFIND per cached folder, then full search. Timeout scales with root count: `min(10 + 2.5×(roots−1), 22)` seconds. Cap **80 folders** visited per search. If search starts from `/`, UI + `search_debug.txt` note that root is excluded (bookmarks-only scan unless recent-hit cache has paths).
