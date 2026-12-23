@@ -133,7 +133,7 @@ final class ResumeStore: ObservableObject {
     static let maxPausedExports = 10
     @Published private(set) var revision = 0
 
-    fileprivate static let entriesKey = "resume_entries"
+    fileprivate nonisolated static let entriesKey = "resume_entries"
     private let defaults = UserDefaults.standard
     private var entriesCache: [ResumeEntry]?
 
@@ -290,7 +290,7 @@ final class ResumeStore: ObservableObject {
         if changed { persist(entries) }
     }
 
-    static let pCloudSourceUnavailableMessage =
+    nonisolated static let pCloudSourceUnavailableMessage =
         "Redo search and re-export using web companion"
 
     /// Folder one-level list missed this name — do not resume or FIFO-replay the stale path.

@@ -174,23 +174,23 @@ enum WanSpeedProbe {
     }
 
     static func run(folderPath: String? = nil, direct: DirectLink? = nil) async -> ResultSnapshot {
-        lock.lock()
-        if inFlight {
-            let busy = lastResult
-            lock.unlock()
-            var copy = busy
+        // Nil when this call starts the test.
+        let busy = lock.withLock { () -> ResultSnapshot? in
+            if inFlight { return lastResult }
+            inFlight = true
+            var runningSnap = ResultSnapshot.idle
+            runningSnap.running = true
+            runningSnap.ok = nil
+            runningSnap.checkedAt = Date()
+            lastResult = runningSnap
+            currentStep = "starting"
+            return nil
+        }
+        if var copy = busy {
             copy.running = true
             copy.error = copy.error ?? "WAN speed test already running"
             return copy
         }
-        inFlight = true
-        var runningSnap = ResultSnapshot.idle
-        runningSnap.running = true
-        runningSnap.ok = nil
-        runningSnap.checkedAt = Date()
-        lastResult = runningSnap
-        currentStep = "starting"
-        lock.unlock()
 
         let started = Date()
         let finished: ResultSnapshot
@@ -226,10 +226,10 @@ enum WanSpeedProbe {
             )
         }
 
-        lock.lock()
-        inFlight = false
-        lastResult = finished
-        lock.unlock()
+        lock.withLock {
+            inFlight = false
+            lastResult = finished
+        }
         return finished
     }
 

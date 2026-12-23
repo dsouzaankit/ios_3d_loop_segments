@@ -187,9 +187,7 @@ final class WebDAVResourceLoader: NSObject, AVAssetResourceLoaderDelegate {
         let task = Task.detached(priority: .userInitiated) { [weak self] in
             guard let self else { return }
             await self.fill(loadingRequest)
-            self.stateLock.lock()
-            self.activeFillTasks.removeValue(forKey: requestID)
-            self.stateLock.unlock()
+            self.stateLock.withLock { _ = self.activeFillTasks.removeValue(forKey: requestID) }
         }
         stateLock.lock()
         activeFillTasks[requestID] = task
@@ -439,6 +437,12 @@ final class WebDAVResourceLoader: NSObject, AVAssetResourceLoaderDelegate {
         return result
     }
 
+    private enum LengthLookup {
+        case known(Int64)
+        case running(Task<Int64, Error>)
+        case started(Task<Int64, Error>)
+    }
+
     private func resolveContentLength() async throws -> Int64 {
         if let trustedContentLength, trustedContentLength > 0 {
             storeLength(trustedContentLength)
@@ -448,31 +452,26 @@ final class WebDAVResourceLoader: NSObject, AVAssetResourceLoaderDelegate {
             storeLength(preloaded)
             return preloaded
         }
-        stateLock.lock()
-        if let cachedContentLength {
-            let value = cachedContentLength
-            stateLock.unlock()
-            return value
+        let lookup = stateLock.withLock { () -> LengthLookup in
+            if let cachedContentLength { return .known(cachedContentLength) }
+            if let lengthResolveTask { return .running(lengthResolveTask) }
+            let task = Task<Int64, Error> {
+                try await self.loadContentLengthFromServer()
+            }
+            lengthResolveTask = task
+            return .started(task)
         }
-        if let lengthResolveTask {
-            stateLock.unlock()
-            return try await lengthResolveTask.value
+        switch lookup {
+        case .known(let length):
+            return length
+        case .running(let task):
+            return try await task.value
+        case .started(let task):
+            defer { stateLock.withLock { lengthResolveTask = nil } }
+            let length = try await task.value
+            storeLength(length)
+            return length
         }
-
-        let task = Task<Int64, Error> {
-            try await self.loadContentLengthFromServer()
-        }
-        lengthResolveTask = task
-        stateLock.unlock()
-
-        defer {
-            stateLock.lock()
-            lengthResolveTask = nil
-            stateLock.unlock()
-        }
-        let length = try await task.value
-        storeLength(length)
-        return length
     }
 
     private func loadContentLengthFromServer() async throws -> Int64 {
@@ -487,9 +486,7 @@ final class WebDAVResourceLoader: NSObject, AVAssetResourceLoaderDelegate {
         }
 
         _ = try await fetchRangeChunk(offset: 0, endInclusive: 0)
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        guard let cachedContentLength else {
+        guard let cachedContentLength = stateLock.withLock({ self.cachedContentLength }) else {
             throw WebDAVResourceLoaderError.missingContentLength
         }
         logLine?("Content-Length \(cachedContentLength) bytes (probe)")

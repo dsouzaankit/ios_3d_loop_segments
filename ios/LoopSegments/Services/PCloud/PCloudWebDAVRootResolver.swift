@@ -21,17 +21,11 @@ enum PCloudWebDAVRootResolver {
         if let cached = credentials.webDAVFilesRoot, isValidFilesRoot(cached) {
             return WebDAVURLBuilder.directoryListingPath(cached)
         }
-        lock.lock()
-        if let hit = cache[credentials.email.lowercased()] {
-            lock.unlock()
-            return hit
-        }
-        lock.unlock()
+        let cacheKey = credentials.email.lowercased()
+        if let hit = lock.withLock({ cache[cacheKey] }) { return hit }
 
         let discovered = try await discover(client: WebDAVClient(credentials: credentials))
-        lock.lock()
-        cache[credentials.email.lowercased()] = discovered
-        lock.unlock()
+        lock.withLock { cache[cacheKey] = discovered }
         return discovered
     }
 

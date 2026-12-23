@@ -76,11 +76,12 @@ enum PCloudSearchService {
         let normalizedCurrentPath = WebDAVURLBuilder.directoryListingPath(rawCurrentPath)
         let initiatedFromRoot = normalizedCurrentPath == "/"
 
-        let scopedStatus: (@Sendable (String) -> Void)? = initiatedFromRoot
-            ? status.map { upstream in
-                { note in upstream("Root excluded (bookmarks-only): \(note)") }
-            }
-            : status
+        let scopedStatus: (@Sendable (String) -> Void)?
+        if initiatedFromRoot, let status {
+            scopedStatus = { note in status("Root excluded (bookmarks-only): \(note)") }
+        } else {
+            scopedStatus = status
+        }
 
         let webDAVRoots = mergedBrowsePathsForSearch(pathStack: browsePaths)
         let recentRootCount = SearchLocationCache.listingPaths().count
@@ -488,15 +489,18 @@ enum PCloudSearchService {
             SearchDebugLog.log("search: bookmarks-only walk (no user-files tree)")
         }
         let liveHits = WebDAVSearchHitBox()
-        let progressHandler: (@Sendable (WebDAVSearchProgress) -> Void)? = status.map { report in
-            { progress in
+        let progressHandler: (@Sendable (WebDAVSearchProgress) -> Void)?
+        if let status {
+            progressHandler = { progress in
                 let line = progress.uiStatusLine()
-                report(line)
+                status(line)
                 if progress.phase == .discoveringRoots
                     || (progress.foldersVisited > 0 && progress.foldersVisited % 15 == 0) {
                     SearchDebugLog.log(line)
                 }
             }
+        } else {
+            progressHandler = nil
         }
         do {
             let items = try await timed("WebDAV search", seconds: seconds) {

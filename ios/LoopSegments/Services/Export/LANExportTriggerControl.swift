@@ -604,7 +604,7 @@ enum LANExportTriggerControl {
                 )
                 return "Paused export missing href"
             }
-            var seekMs = entry.effectiveResumeSeekMs
+            let seekMs = entry.effectiveResumeSeekMs
             writeAck(
                 command: trigger.command.rawValue,
                 status: "accepted",

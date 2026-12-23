@@ -113,11 +113,7 @@ final class ExportCoordinator {
     ) async throws -> (URL, WebDAVItem) {
         let gate = FileCheckGate()
         let deadline = Self.fileCheckDeadline
-        defer {
-            lock.lock()
-            abortFileCheck = nil
-            lock.unlock()
-        }
+        defer { lock.withLock { abortFileCheck = nil } }
         return try await withCheckedThrowingContinuation { continuation in
             let work = Task {
                 do {
@@ -163,18 +159,13 @@ final class ExportCoordinator {
         resumeCursorMs: Int64? = nil,
         onMediaProgress: (@Sendable (Int64) -> Void)? = nil
     ) async throws -> SegmentExportResult {
-        lock.lock()
-        guard !active else {
-            lock.unlock()
-            throw ExportError.jobAlreadyActive
+        let claimed = lock.withLock { () -> Bool in
+            guard !active else { return false }
+            active = true
+            return true
         }
-        active = true
-        lock.unlock()
-        defer {
-            lock.lock()
-            active = false
-            lock.unlock()
-        }
+        guard claimed else { throw ExportError.jobAlreadyActive }
+        defer { lock.withLock { active = false } }
 
         var archivedPriorMediaFiles = 0
         let priorRetentionSource = ExportRetentionSourceCatalog.read()?.sourceFileName

@@ -190,9 +190,10 @@ final class AppSession: ObservableObject {
         if needsToken {
             if PCloudSearchSettings.restAPISearchEnabled {
                 SearchDebugLog.log("search prepare: fetching pCloud API token (max 45s)…")
+                let current = stored
                 do {
                     stored = try await ExportAsyncTimeout.run(seconds: 45, operation: "pCloud API login") {
-                        try await self.enrichWithAPIAccess(stored)
+                        try await self.enrichWithAPIAccess(current)
                     }
                 } catch is CancellationError {
                     throw CancellationError()

@@ -194,23 +194,23 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
 
     func ensureIndexTailOnDisk(force: Bool = false) async throws {
         guard containerFormat.needsMP4IndexAtEOF else {
-            lock.lock()
-            if headOnDisk { tailOnDisk = true }
-            lock.unlock()
+            lock.withLock {
+                if headOnDisk { tailOnDisk = true }
+            }
             return
         }
         try ensureWriteHandleForDownload()
-        lock.lock()
-        let covered = indexTailCoveredOnDiskLocked()
+        let covered = lock.withLock { () -> Bool in
+            let covered = indexTailCoveredOnDiskLocked()
+            if covered { tailOnDisk = true }
+            return covered
+        }
         if covered {
-            if !tailOnDisk { tailOnDisk = true }
-            lock.unlock()
             if force {
                 log("MP4 index already at EOF on _working.mp4 — skip pCloud re-fetch")
             }
             return
         }
-        lock.unlock()
 
         let tailLen = Self.indexTailFetchBytes(totalLength: totalLength)
         let tailStart = max(0, totalLength - tailLen)
@@ -224,18 +224,14 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
         )
         throughput.recordNetworkBytes(data.count)
         try write(data, at: tailStart)
-        lock.lock()
-        tailOnDisk = true
-        lock.unlock()
+        lock.withLock { tailOnDisk = true }
         try writeHandle?.synchronize()
         publishLANPlaybackState()
     }
 
     func ensureFileHeadOnDisk() async throws {
         try ensureWriteHandleForDownload()
-        lock.lock()
-        let hasHead = headOnDisk
-        lock.unlock()
+        let hasHead = lock.withLock { headOnDisk }
         guard !hasHead else { return }
         let headLen = min(Int64(512 * 1024), totalLength)
         guard headLen > 0 else { return }
@@ -249,9 +245,7 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
         )
         throughput.recordNetworkBytes(data.count)
         try write(data, at: 0)
-        lock.lock()
-        headOnDisk = true
-        lock.unlock()
+        lock.withLock { headOnDisk = true }
         try writeHandle?.synchronize()
         publishLANPlaybackState()
     }
@@ -659,9 +653,7 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
             if isCancelled() || Task.isCancelled { throw CancellationError() }
             let end = min(offset + Self.downloadChunkBytes - 1, rangeEnd - 1)
             let chunkLen = Int(end - offset + 1)
-            lock.lock()
-            let spans = filledRanges
-            lock.unlock()
+            let spans = lock.withLock { filledRanges }
             if !force,
                Self.rangeFullyCovered(offset: offset, length: chunkLen, spans: spans) {
                 skippedOnDisk += Int64(chunkLen)
@@ -730,30 +722,26 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
 
         var fillSpans: [(start: Int64, end: Int64)] = []
         if bridgeLANGapBeforeWindow {
-            lock.lock()
-            let spans = filledRanges
-            let anchor = playbackAnchorByteLocked(total: totalLength)
-            let frontier = Self.contiguousDenseEndFromByte(anchor, spans: spans)
-            lock.unlock()
+            let frontier = lock.withLock {
+                Self.contiguousDenseEndFromByte(playbackAnchorByteLocked(total: totalLength), spans: filledRanges)
+            }
             if frontier < range.start {
                 fillSpans.append((frontier, range.start))
             }
         }
         fillSpans.append((range.start, rangeEnd))
 
-        lock.lock()
-        let spansSnapshot = filledRanges
-        lock.unlock()
+        let spansSnapshot = lock.withLock { filledRanges }
         let allOnDisk = !force && fillSpans.allSatisfy { span in
             let len = span.end - span.start
             guard len > 0 else { return true }
             return Self.rangeFullyCovered(offset: span.start, length: Int(len), spans: spansSnapshot)
         }
         if allOnDisk {
-            lock.lock()
-            exportWindowStart = range.start
-            exportWindowContiguousEnd = max(exportWindowContiguousEnd, rangeEnd)
-            lock.unlock()
+            lock.withLock {
+                exportWindowStart = range.start
+                exportWindowContiguousEnd = max(exportWindowContiguousEnd, rangeEnd)
+            }
             log(
                 "Window \(formatBytes(range.start))–\(formatBytes(rangeEnd)) already dense on _working.mp4 — skip pCloud re-download"
             )
@@ -803,10 +791,10 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
             try await ensureIndexTailOnDisk()
         }
         try writeHandle?.synchronize()
-        lock.lock()
-        exportWindowStart = range.start
-        exportWindowContiguousEnd = max(exportWindowContiguousEnd, rangeEnd)
-        lock.unlock()
+        lock.withLock {
+            exportWindowStart = range.start
+            exportWindowContiguousEnd = max(exportWindowContiguousEnd, rangeEnd)
+        }
         logContiguousWindowOnDisk(playbackAnchorOnly: bridgeLANGapBeforeWindow)
         persistManifestNow()
         publishLANPlaybackState()
@@ -968,13 +956,14 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
                 publishLANPlaybackState(mediaCursorSeconds: durationSeconds > 0 ? durationSeconds : nil)
                 return
             }
-            lock.lock()
-            let spans = filledRanges
-            let anchor = playbackAnchorByteLocked(total: totalLength)
-            let contiguousEnd = Self.contiguousDenseEndFromByte(anchor, spans: spans)
-            let backgroundActive = downloadTask != nil && !backgroundPausedForStream
-            let storageFailure = backgroundStorageFailure
-            lock.unlock()
+            let (contiguousEnd, backgroundActive, storageFailure) = lock.withLock { () -> (Int64, Bool, Error?) in
+                let anchor = playbackAnchorByteLocked(total: totalLength)
+                return (
+                    Self.contiguousDenseEndFromByte(anchor, spans: filledRanges),
+                    downloadTask != nil && !backgroundPausedForStream,
+                    backgroundStorageFailure
+                )
+            }
             if contiguousEnd >= totalLength {
                 log("Temp copy complete — \(formatBytes(totalLength))\(averageSpeedLogSuffix())")
                 onProgress?(durationSeconds > 0 ? durationSeconds : 0)
@@ -1260,11 +1249,7 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
         )
         prefixDownloadTask = Task.detached(priority: .utility) { [weak self] in
             guard let self else { return }
-            defer {
-                self.lock.lock()
-                self.prefixDownloadTask = nil
-                self.lock.unlock()
-            }
+            defer { self.lock.withLock { self.prefixDownloadTask = nil } }
             var attempt = 0
             while !self.isCancelled(), !Task.isCancelled {
                 do {
@@ -1294,11 +1279,9 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
 
     private func runPrefixFillBeforeSeekLoop() async throws {
         while !isCancelled(), !Task.isCancelled {
-            lock.lock()
-            let paused = foregroundFillPauseDepth > 0
-            let seek = playbackStartSecondsForAnchor
-            let duration = anchorDurationSeconds
-            lock.unlock()
+            let (paused, seek, duration) = lock.withLock {
+                (foregroundFillPauseDepth > 0, playbackStartSecondsForAnchor, anchorDurationSeconds)
+            }
             if paused {
                 try await Task.sleep(nanoseconds: 500_000_000)
                 continue
@@ -1331,14 +1314,10 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
                     if self.isCancelled() { return }
                     let ns = error as NSError
                     if ns.domain == NSURLErrorDomain, ns.code == NSURLErrorCancelled { return }
-                    self.lock.lock()
-                    let foregroundPaused = self.foregroundFillPauseDepth > 0
-                    self.lock.unlock()
+                    let foregroundPaused = self.lock.withLock { self.foregroundFillPauseDepth > 0 }
                     if foregroundPaused { return }
                     if let storageError = ExportDiskSpace.storageError(after: error) {
-                        self.lock.lock()
-                        self.backgroundStorageFailure = storageError
-                        self.lock.unlock()
+                        self.lock.withLock { self.backgroundStorageFailure = storageError }
                         self.log("Background prefetch stopped — \(storageError.localizedDescription)")
                         return
                     }
@@ -1364,39 +1343,34 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
         while true {
             if isCancelled() || Task.isCancelled { throw CancellationError() }
 
-            lock.lock()
-            var start = nextBackgroundFetchOffsetLocked()
-            if start != downloadCursor {
-                downloadCursor = start
+            let start = lock.withLock { () -> Int64 in
+                let next = nextBackgroundFetchOffsetLocked()
+                if next != downloadCursor {
+                    downloadCursor = next
+                }
+                return next
             }
             if start >= totalLength {
-                lock.unlock()
                 if isByteRangeFullyOnDisk(TimelineByteRange(start: 0, end: totalLength)) {
                     recordFullDenseFileForLANIfNeeded()
                 }
                 return
             }
-            lock.unlock()
 
-            lock.lock()
-            let highWater = downloadHighWaterMark
-            lock.unlock()
+            let highWater = lock.withLock { downloadHighWaterMark }
             let stopAt = (highWater > 0) ? min(highWater, totalLength) : totalLength
             if start >= stopAt {
                 try await Task.sleep(nanoseconds: 500_000_000)
                 continue
             }
-            lock.lock()
-            let spans = filledRanges
-            let contiguousEnd = contiguousDenseEndForLANPlaybackLocked(spans: spans, total: totalLength)
-            lock.unlock()
+            let (spans, contiguousEnd) = lock.withLock {
+                (filledRanges, contiguousDenseEndForLANPlaybackLocked(spans: filledRanges, total: totalLength))
+            }
             var batch: [(offset: Int64, end: Int64, length: Int)] = []
             var scan = start
-            lock.lock()
-            let parallelism = lanPreloadExclusive
-                ? Self.lanPreloadOnlyParallelism
-                : Self.backgroundPrefetchParallelism
-            lock.unlock()
+            let parallelism = lock.withLock {
+                lanPreloadExclusive ? Self.lanPreloadOnlyParallelism : Self.backgroundPrefetchParallelism
+            }
             while scan < stopAt, batch.count < parallelism {
                 if isCancelled() || Task.isCancelled { throw CancellationError() }
                 let end = min(scan + Self.downloadChunkBytes - 1, stopAt - 1, totalLength - 1)
@@ -1404,10 +1378,10 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
                 let chunkEnd = end + 1
                 if Self.rangeFullyCovered(offset: scan, length: length, spans: spans),
                    chunkEnd <= contiguousEnd {
-                    lock.lock()
-                    if chunkEnd > downloadCursor { downloadCursor = chunkEnd }
-                    regionFilledEnd = Self.contiguousDenseEndFromByte(regionStart, spans: filledRanges)
-                    lock.unlock()
+                    lock.withLock {
+                        if chunkEnd > downloadCursor { downloadCursor = chunkEnd }
+                        regionFilledEnd = Self.contiguousDenseEndFromByte(regionStart, spans: filledRanges)
+                    }
                     scan = chunkEnd
                     continue
                 }
@@ -1415,9 +1389,7 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
                 scan = chunkEnd
             }
             if batch.isEmpty {
-                lock.lock()
-                let cursor = regionFilledEnd
-                lock.unlock()
+                let cursor = lock.withLock { regionFilledEnd }
                 logBackgroundProgressIfNeeded(
                     cursor: cursor,
                     onDisk: true,
@@ -1432,10 +1404,10 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
                 throughput.recordNetworkBytes(data.count)
                 try write(data, at: offset)
             }
-            lock.lock()
-            restoreDownloadRegionFromFilledSpansLocked()
-            let cursor = downloadCursor
-            lock.unlock()
+            let cursor = lock.withLock { () -> Int64 in
+                restoreDownloadRegionFromFilledSpansLocked()
+                return downloadCursor
+            }
             logBackgroundProgressIfNeeded(
                 cursor: cursor,
                 onDisk: false,

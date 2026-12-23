@@ -508,7 +508,9 @@ enum SegmentPassThroughExporter {
         on queue: DispatchQueue,
         from output: AVAssetReaderTrackOutput
     ) async -> CMSampleBuffer? {
-        await withCheckedContinuation { continuation in
+        // The caller waits for each sample, so `output` is used by one thread at a time.
+        nonisolated(unsafe) let output = output
+        return await withCheckedContinuation { continuation in
             queue.async {
                 continuation.resume(returning: output.copyNextSampleBuffer())
             }

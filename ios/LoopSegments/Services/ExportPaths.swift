@@ -673,7 +673,7 @@ enum ExportPaths {
             _ = reconcileVanillaPartialToPreferredDestination(preferred: destination, log: log)
         }
 
-        var onDisk = fileByteSize(at: destination)
+        let onDisk = fileByteSize(at: destination)
 
         if totalLength > 0, onDisk > 0 {
             if vanillaManifestMatchesItem(item, totalLength: totalLength) {
@@ -988,13 +988,7 @@ enum ExportPaths {
         guard names.count > cap else {
             return names.sorted { exportLogFileSortDate(fileName: $0) > exportLogFileSortDate(fileName: $1) }
         }
-        let ranked = names.map { name -> (String, Date) in
-            let url = logsDirectory.appendingPathComponent(name)
-            let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))
-                .flatMap(\.contentModificationDate)
-            let stamped = exportLogFileSortDate(fileName: name)
-            return (name, stamped ?? modified ?? .distantPast)
-        }
+        let ranked = names.map { ($0, exportLogFileSortDate(fileName: $0)) }
         return ranked.sorted { $0.1 > $1.1 }.prefix(cap).map(\.0)
     }
 
@@ -1307,7 +1301,6 @@ enum ExportPaths {
 
     /// Names and sizes of media files for post-export logs (media + logs are private; LAN :8765).
     static func describeExportMediaOnDisk() -> String {
-        let fm = FileManager.default
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
         var parts: [String] = []

@@ -47,9 +47,7 @@ final class SegmentExporter {
         logHandler: @escaping (String) -> Void,
         onMediaProgress: (@Sendable (Int64) -> Void)? = nil
     ) async throws -> SegmentExportResult {
-        cancelLock.lock()
-        isCancelled = false
-        cancelLock.unlock()
+        cancelLock.withLock { isCancelled = false }
         ExportPlaybackState.shared.setLANExportActive(true)
         defer {
             tempDownload?.flushLANPlaybackManifestForExportEnd()

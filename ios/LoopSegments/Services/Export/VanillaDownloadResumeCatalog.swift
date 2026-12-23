@@ -114,7 +114,7 @@ enum VanillaDownloadResumeCatalog {
     ) -> ResumePlan {
         guard totalLength > 0 else { return .startFresh }
         let fm = FileManager.default
-        guard let manifest = readManifest(), matches(fileKey: fileKey, totalLength: totalLength) else {
+        guard readManifest() != nil, matches(fileKey: fileKey, totalLength: totalLength) else {
             return .startFresh
         }
         if fm.fileExists(atPath: destinationURL.path) {

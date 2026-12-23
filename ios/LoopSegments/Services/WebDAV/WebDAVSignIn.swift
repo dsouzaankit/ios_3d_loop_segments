@@ -4,9 +4,8 @@ import Foundation
 enum WebDAVSignIn {
     static func verify(credentials: WebDAVCredentials) async throws -> WebDAVCredentials {
         SearchDebugLog.log("sign-in: WebDAV picker=\(credentials.region.rawValue) (no EU wait)")
-        var attempt = credentials
-        try await verifyWebDAVAccess(credentials: attempt)
-        return attempt
+        try await verifyWebDAVAccess(credentials: credentials)
+        return credentials
     }
 
     private static func verifyWebDAVAccess(credentials: WebDAVCredentials) async throws {

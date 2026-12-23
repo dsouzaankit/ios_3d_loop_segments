@@ -359,14 +359,18 @@ enum PhotosSegmentPublisher {
         defer { try? FileManager.default.removeItem(at: isolatedSource) }
 
         let asset = AVURLAsset(url: isolatedSource, options: [AVURLAssetPreferPreciseDurationAndTimingKey: false])
-        let compatible = Set(AVAssetExportSession.exportPresets(compatibleWith: asset))
         let presetCandidates = [
             AVAssetExportPreset1920x1080,
             AVAssetExportPreset1280x720,
             AVAssetExportPreset960x540,
             AVAssetExportPresetMediumQuality,
         ]
-        let presets = presetCandidates.filter { compatible.contains($0) }
+        var presets: [String] = []
+        for preset in presetCandidates {
+            if await AVAssetExportSession.compatibility(ofExportPreset: preset, with: asset, outputFileType: .mp4) {
+                presets.append(preset)
+            }
+        }
         guard !presets.isEmpty else {
             throw PhotosPublishError.changeFailed
         }
@@ -459,7 +463,9 @@ enum PhotosSegmentPublisher {
     }
 
     private static func runExportSession(_ session: AVAssetExportSession) async -> ExportSessionResult {
-        await withCheckedContinuation { continuation in
+        // Read again only in the completion handler, when the export has ended.
+        nonisolated(unsafe) let session = session
+        return await withCheckedContinuation { continuation in
             session.exportAsynchronously {
                 continuation.resume(returning: ExportSessionResult(session: session))
             }

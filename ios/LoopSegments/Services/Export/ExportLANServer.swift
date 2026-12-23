@@ -404,7 +404,7 @@ enum ExportLANServer {
         done: @escaping () -> Void
     ) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, _, error in
-            if let error {
+            if error != nil {
                 connection.cancel()
                 done()
                 return
@@ -569,7 +569,7 @@ enum ExportLANServer {
         let lower = path.lowercased()
         if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
             if let url = URL(string: path) {
-                var resolved = url.path.isEmpty ? "/" : url.path
+                let resolved = url.path.isEmpty ? "/" : url.path
                 if let query = url.query, !query.isEmpty {
                     return normalizedDAVPath(resolved) + "?" + query
                 }

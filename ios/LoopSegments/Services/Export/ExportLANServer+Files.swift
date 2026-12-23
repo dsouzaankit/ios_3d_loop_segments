@@ -139,7 +139,7 @@ extension ExportLANServer {
 
     /// Windows `net use \\host\DavWWWRoot\` issues PROPFIND/GET under `/DavWWWRoot/…`.
     static func webDAVResourcePath(_ path: String) -> String {
-        var p = normalizedDAVPath(path)
+        let p = normalizedDAVPath(path)
         let lower = p.lowercased()
         if lower == "/davwwwroot" {
             return "/"
