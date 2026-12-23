@@ -6,6 +6,14 @@ name: ios-build
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: 'Mac for the IPA build (Intel is the fallback when arm64 has no capacity)'
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-26-intel
   push:
     paths:
       - 'ios/**'
@@ -123,7 +131,7 @@ jobs:
 
   build-ipa:
     if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner }}
     steps:
       - uses: actions/checkout@v5
 
