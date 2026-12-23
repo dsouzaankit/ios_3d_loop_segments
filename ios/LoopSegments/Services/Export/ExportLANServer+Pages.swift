@@ -137,7 +137,11 @@ extension ExportLANServer {
           function poll() {
             fetch("keep_alive.json", { cache: "no-store" })
               .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
-              .then(function (j) { last = j; fetchedAt = Date.now(); failed = false; render(); })
+              .then(function (j) {
+                last = j; fetchedAt = Date.now(); failed = false; render();
+                window._lanKeepAlive = j;
+                window.dispatchEvent(new Event("lan-keep-alive"));
+              })
               .catch(function () { failed = true; render(); });
           }
           window.refreshLANKeepAlive = poll;
@@ -253,6 +257,7 @@ extension ExportLANServer {
                 applyExportSource(j.exportSource);
                 applyLive(j.lanLive);
                 applyPendingQueue(j.pendingExportQueue);
+                applyPCloudInbox(j.pcloudInbox);
                 applyPausedExports(j.pausedExports);
                 applyPlaybackSection(j);
                 return j;
@@ -286,6 +291,7 @@ extension ExportLANServer {
                 applyExportSource(j.exportSource);
                 applyLive(j.lanLive);
                 applyPendingQueue(j.pendingExportQueue);
+                applyPCloudInbox(j.pcloudInbox);
                 applyPausedExports(j.pausedExports);
                 if (typeof j.playbackStatusHTML === "string") {
                   var status = document.getElementById("lan-playback-status");
@@ -296,6 +302,7 @@ extension ExportLANServer {
           }
           \(htmlPendingQueueClientHelpersJS())
           wirePendingQueue();
+          startAutoRefresh();
           \(autoPollStart)
         })();
         </script>
@@ -579,6 +586,7 @@ extension ExportLANServer {
         // Collapsed by default (`<details>` without `open`); count stays visible on the summary.
         // The last export request's result sits above it, so a click the phone could not start shows here.
         return """
+        <p id="lan-pcloud-inbox" class="muted" role="status" style="display:none"></p>
         <p id="lan-last-export-request" role="status" style="display:none"></p>
         <script>
         (function () {
@@ -663,6 +671,40 @@ extension ExportLANServer {
     /// JS helpers for queue list + Remove/Clear and paused Clear / Move to queued (Basic auth).
     static func htmlPendingQueueClientHelpersJS() -> String {
         return """
+          // What the phone is doing with the companion's pCloud inbox; hidden when there is nothing to say.
+          function applyPCloudInbox(i) {
+            var el = document.getElementById("lan-pcloud-inbox");
+            if (!el) return;
+            var state = i && i.state;
+            if (!state || state === "ok" || state === "idle") { el.style.display = "none"; return; }
+            var bad = state === "outage" || state === "login" || state === "offline" || state === "failed";
+            el.textContent = "pCloud inbox: " + (i.message || state);
+            el.className = bad ? "" : "muted";
+            el.style.color = bad ? "var(--err)" : "";
+            el.style.display = "";
+          }
+          // Refresh status by itself after a Keep Alive poll (15 s) that shows a change, and at each poll while
+          // an export runs. Nothing while the tab is hidden, or while a click on this page is being sent.
+          function startAutoRefresh() {
+            var seen = null, busySince = 0;
+            function check() {
+              var j = window._lanKeepAlive;
+              if (!j || j.pageState === undefined || !window.refreshLANPlayback) return;
+              if (document.hidden || window._exportSourcePending) return;
+              if (busySince && Date.now() - busySince < 60000) return;
+              if (j.pageState === seen && !j.exportActive) return;
+              var state = j.pageState;
+              busySince = Date.now();
+              window.refreshLANPlayback(true)
+                .then(function (ok) { if (ok) seen = state; }, function () {})
+                .then(function () { busySince = 0; });
+            }
+            window.addEventListener("lan-keep-alive", check);
+            document.addEventListener("visibilitychange", function () {
+              if (!document.hidden && window.refreshLANKeepAlive) window.refreshLANKeepAlive();
+            });
+            check();
+          }
           function applyPendingQueue(q) {
             var ul = document.getElementById("lan-pending-queue");
             var heading = document.getElementById("lan-pending-queue-heading");
@@ -961,7 +1003,7 @@ extension ExportLANServer {
         """
     }
 
-    /// Playback line + dashboard for first paint during export (manual refresh updates thereafter).
+    /// Playback line + dashboard for first paint during export (`startAutoRefresh` updates it thereafter).
     static func htmlPlaybackStatusLiveShell() -> String {
         let line = ExportPlaybackState.shared.lanPlayableStatusLine()
         return """
@@ -1443,8 +1485,9 @@ extension ExportLANServer {
               window.refreshLANLoopPlaylist(j.files);
             }
           }
-          function refreshStatus() {
-            var btn = document.getElementById("lan-refresh-status");
+          // quiet === true: automatic refresh, leaves the button alone. Resolves to true when the phone answered.
+          function refreshStatus(quiet) {
+            var btn = quiet === true ? null : document.getElementById("lan-refresh-status");
             if (btn) btn.disabled = true;
             return fetch("status.json", { cache: "no-store" })
               .then(function (r) { return r.json(); })
@@ -1452,6 +1495,7 @@ extension ExportLANServer {
                 applyExportSource(j.exportSource);
                 applyLive(j.lanLive);
                 applyPendingQueue(j.pendingExportQueue);
+                applyPCloudInbox(j.pcloudInbox);
                 applyPausedExports(j.pausedExports);
                 if (j.wifiWwwProbe) applyWifiWwwProbe(j.wifiWwwProbe);
                 if (j.wanThroughput && window.applyWanThroughput) {
@@ -1461,8 +1505,9 @@ extension ExportLANServer {
                   var status = document.getElementById("lan-playback-status");
                   if (status) status.innerHTML = j.playbackStatusHTML;
                 }
+                return true;
               })
-              .catch(function () {})
+              .catch(function () { return false; })
               .finally(function () { if (btn) btn.disabled = false; });
           }
           function refreshLists() {
@@ -1478,7 +1523,7 @@ extension ExportLANServer {
           var listsBtn = document.getElementById("lan-refresh-lists");
           if (statusBtn) statusBtn.onclick = refreshStatus;
           if (listsBtn) listsBtn.onclick = refreshLists;
-          // /browse putTrigger refreshes through this after an accepted trigger (monitor has no auto-poll).
+          // /browse putTrigger refreshes through this after an accepted trigger; so does startAutoRefresh.
           window.refreshLANPlayback = refreshStatus;
           function applyWifiWwwProbe(j) {
             var el = document.getElementById("lan-wifi-www-probe-result");
@@ -1537,7 +1582,7 @@ extension ExportLANServer {
             });
           }
           function sleepMs(ms) { return new Promise(function (res) { setTimeout(res, ms); }); }
-          // No timers on this page: wait for the phone's ack, then refresh a few times while it switches source.
+          // Wait for the phone's ack, then refresh a few times while it switches source.
           function refreshAfterTrigger() {
             var ackUrl = "/\(LANExportTriggerControl.ackRelativePath)";
             var tries = 0;
@@ -1598,6 +1643,7 @@ extension ExportLANServer {
           }
           \(htmlPendingQueueClientHelpersJS())
           wirePendingQueue();
+          startAutoRefresh();
         })();
         </script>
         """
@@ -2469,7 +2515,7 @@ extension ExportLANServer {
                 \(htmlPendingQueueSection())
                 \(htmlPausedExportsSection())
                 <div id="lan-playback-status">\(playbackStatusInitial)</div>
-                <p class="muted">No auto-refresh (tap buttons). Use direct log link while export runs.</p>
+                <p class="muted">Export status, queue and pCloud inbox update by themselves (about every 15 s). The file list updates only with its button.</p>
                 <p>
                   <button type="button" id="lan-refresh-status">Refresh status</button>
                   <button type="button" id="lan-refresh-lists">Refresh file list</button>
@@ -2545,7 +2591,7 @@ extension ExportLANServer {
             <p><strong>Playback:</strong> <code>pcld_ios_media/loop/op_00.mp4</code> / <code>pcld_ios_media/loop/op_01.mp4</code> (DLNA can loop the <code>loop/</code> folder). In-progress: <code>_working.mp4</code> (sparse original) or <code>_working_pcloud_transcode.mp4</code> (pCloud HLS transcode — labeled on index when active).</p>
             <div id="lan-playback-status">\(playbackStatusBlock)</div>
             \(exportActive ? """
-            <p class="muted">Auto-refresh off during export (tap Refresh or use <a href="/">monitor</a>).</p>
+            <p class="muted">During export the status updates about every 15 s; tap Refresh file list for files.</p>
             <p>
               <button type="button" id="lan-refresh-status">Refresh status</button>
               <button type="button" id="lan-refresh-lists">Refresh file list</button>

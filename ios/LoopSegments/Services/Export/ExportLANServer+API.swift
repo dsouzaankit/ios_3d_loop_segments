@@ -313,9 +313,32 @@ extension ExportLANServer {
         )
     }
 
+    /// Changes when the LAN page's export line, queue, last request or pCloud inbox line would. The page polls
+    /// `keep_alive.json` anyway and fetches `status.json` only when this differs (or while an export runs).
+    @MainActor
+    static func lanPageState() -> String {
+        let source = LANExportSourceDisplay.resolve()
+        let last = lastExportRequestPayload()
+        let inbox = PCloudInbox.shared
+        let parts: [String] = [
+            source?.phase ?? "",
+            source?.displayName ?? "",
+            String(PendingExportQueue.shared.revision),
+            last?["receivedAt"] as? String ?? "",
+            last?["status"] as? String ?? "",
+            last?["message"] as? String ?? "",
+            inbox.state.rawValue,
+            inbox.message,
+            String(ExportPlaybackState.shared.isLANExportActive),
+        ]
+        return parts.joined(separator: "|")
+    }
+
     static func sendKeepAliveGET(connection: NWConnection, done: @escaping () -> Void) {
         Task { @MainActor in
             var payload = ExportBackgroundKeepAlive.shared.statusPayload()
+            payload["pageState"] = lanPageState()
+            payload["exportActive"] = ExportPlaybackState.shared.isLANExportActive
             payload["endpoint"] = "/keep_alive.json"
             payload["methods"] = ["GET", "POST"]
             payload["auth"] = "Basic (LAN WebDAV login)"
