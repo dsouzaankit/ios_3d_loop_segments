@@ -15,7 +15,7 @@
     iPhone on USB with build 428+: steps 2-4 shrink to one tap on SideStore's Install dialog
     (see -SkipUsbInstall).
 
-  No arm64 Mac at GitHub within 2 minutes: an Intel Mac builds it as well; the first to succeed is
+  No arm64 Mac at GitHub within 30 seconds: an Intel Mac builds it as well; the first to succeed is
   used and the other cancelled.
 
   Re-paste only (stamped IPA name, no build): .\copy-to-icloud.ps1
@@ -251,7 +251,7 @@ function Assert-Gh {
 
 # GitHub's Intel Macs (Xcode 26 at most) build too when no arm64 Mac is free.
 $IntelRunner = 'macos-26-intel'
-$IntelFallbackSeconds = 120
+$IntelFallbackSeconds = 30
 
 function Get-LatestIpaRunId {
     $json = & gh run list --workflow=ios-build.yml --event=workflow_dispatch --status=success --limit 20 --json databaseId,displayTitle,createdAt,headBranch
