@@ -265,6 +265,7 @@ function Get-LatestIpaRunId {
 }
 
 function Start-IpaRun([string] $Runner = '') {
+    $ErrorActionPreference = 'Continue' # PowerShell 5.1 would stop on any gh stderr text
     # Trigger the IPA build and return its run id. $Runner: a choice of ios-build.yml's "runner" input.
     $runArgs = @('workflow', 'run', 'ios-build.yml')
     if ($Runner) { $runArgs += @('-f', "runner=$Runner") }
@@ -283,6 +284,7 @@ function Start-IpaRun([string] $Runner = '') {
 }
 
 function Get-IpaRunState([string] $Id) {
+    $ErrorActionPreference = 'Continue' # PowerShell 5.1 would stop on any gh stderr text
     # Run status/conclusion plus the build-ipa job's status; $null when GitHub could not be asked.
     $json = & gh run view $Id --json status,conclusion,jobs 2>$null
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($json)) { return $null }
@@ -296,6 +298,7 @@ function Get-IpaRunState([string] $Id) {
 }
 
 function Resolve-IpaRunWithIntelFallback([string] $Id, [datetime] $StartedAt) {
+    $ErrorActionPreference = 'Continue' # PowerShell 5.1 would stop on any gh stderr text
     # GitHub is often short of arm64 Macs: a job then waits, and is cancelled after 15 minutes.
     # Still queued after $IntelFallbackSeconds: cancel it and build on an Intel Mac instead.
     # Returns the run id to wait for.
