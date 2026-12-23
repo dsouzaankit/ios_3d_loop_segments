@@ -847,6 +847,10 @@ struct ExportView: View {
         } catch SegmentExporterError.readerInterrupted {
             errorMessage = "pCloud read was interrupted (not Stop). Try seek 0 min or Wi‑Fi."
             status = "Interrupted — partial segments may be in Exports"
+        } catch SegmentExporterError.insufficientDiskSpace {
+            // AppSession shows the pop-up (StorageFullAlert).
+            status = "Stopped — iPhone storage is full; partial segments kept in Exports"
+            syncSeekFromStore()
         } catch {
             errorMessage = error.localizedDescription
             status = "Failed — partial segments kept in Exports"
