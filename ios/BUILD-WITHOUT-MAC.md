@@ -111,7 +111,7 @@ Pick one:
 **Manual:**
 
 1. Push this repo to **GitHub** (public repos get **unlimited** macOS runner time; private repos share ~2,000 min/month on the free plan).
-2. Open the repo → **Actions** → **ios-build** → **Run workflow** (manual run builds the IPA; pushes only run the simulator smoke test). **runner**: keep `macos-26`, or pick `macos-26-intel` when no arm64 Mac is free.
+2. Open the repo → **Actions** → **ios-build** → **Run workflow** (manual run builds the IPA; pushes only run the simulator build and unit tests). **runner**: keep `macos-26`, or pick `macos-26-intel` when no arm64 Mac is free.
 3. When the run finishes, open the run → **Artifacts** → download **`LoopSegments-ipa`** → unzip → `LoopSegments.ipa`.  
    On this PC you can keep it at `ios\build artifacts\ipa\LoopSegments.ipa` (see [Refresh the IPA later](#refresh-the-ipa-later)), or copy to iCloud Drive → Downloads for AltStore on the phone.
 4. Install with [SideStore nightly](#2a-install-with-sidestore-nightly-preferred-when-altstore-flakes) or [AltStore](#2-install-with-altstore-windows).
@@ -299,9 +299,9 @@ Details: Codemagic [iOS code signing](https://docs.codemagic.io/yaml-code-signin
 
 ### GitHub Actions
 
-[`.github/workflows/ios-build.yml`](../.github/workflows/ios-build.yml) — **push** runs a simulator smoke build; **Run workflow** produces a device **IPA** artifact (unsigned by default, or signed with Apple ID secrets) on the Mac picked as **runner** (`macos-26` or `macos-26-intel`). XcodeGen comes from Homebrew on arm64; Homebrew has no Intel build of it (compiling took 7 minutes), so Intel uses the release zip, pinned by version and SHA-256 in the workflow.
+[`.github/workflows/ios-build.yml`](../.github/workflows/ios-build.yml) — **push** runs a simulator smoke build and the unit tests (through [`ios-tests.yml`](../.github/workflows/ios-tests.yml)); **Run workflow** produces a device **IPA** artifact (unsigned by default, or signed with Apple ID secrets) on the Mac picked as **runner** (`macos-26` or `macos-26-intel`). XcodeGen comes from Homebrew on arm64; Homebrew has no Intel build of it (compiling took 7 minutes), so Intel uses the release zip, pinned by version and SHA-256 in the workflow.
 
-The **push** simulator build (with the unit tests) runs on arm64 only, with no Intel fallback. If no arm64 Mac is free for 15 minutes, GitHub cancels it and the run shows as failed without having run any step: that says nothing about the code, so re-run it later from the Actions page. Deploys do not wait for it.
+A **push** starts **ios-tests** on an arm64 Mac, and on an Intel Mac too when the arm64 one is still queued after 30 s (`.github/scripts/run-ios-tests.sh`, on a Linux runner). The first to pass counts and the other is cancelled, so a cancelled **ios-tests** run is normal: the result is the **ios-build** run's. If neither kind of Mac is free for 15 minutes, GitHub cancels both and the run fails without having tested anything: re-run it later from the Actions page. Deploys do not wait for it.
 
 ### Cloud Mac (one session)
 

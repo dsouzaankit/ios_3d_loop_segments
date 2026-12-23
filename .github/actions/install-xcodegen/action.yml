@@ -1,0 +1,23 @@
+name: Install XcodeGen
+description: Homebrew on arm64 Macs, the pinned release zip on Intel ones
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        if [[ "$(uname -m)" != "x86_64" ]]; then
+          brew install xcodegen
+          exit 0
+        fi
+        # Homebrew has no Intel build of XcodeGen and compiles it for 7 minutes: use the release zip.
+        VERSION=2.49.1
+        SHA256=85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
+        cd "$RUNNER_TEMP"
+        curl -fsSL --retry 3 -o xcodegen.zip "https://github.com/yonaskolb/XcodeGen/releases/download/$VERSION/xcodegen.zip"
+        echo "$SHA256  xcodegen.zip" | shasum -a 256 -c -
+        unzip -q xcodegen.zip -d xcodegen-release
+        BIN="$(find "$PWD/xcodegen-release" -path '*/bin/xcodegen' -type f | head -1)"
+        chmod +x "$BIN"
+        "$BIN" --version
+        dirname "$BIN" >> "$GITHUB_PATH"

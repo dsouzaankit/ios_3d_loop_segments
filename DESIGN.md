@@ -240,7 +240,7 @@ PC DLNA library path (e.g. `F:\f1_media\3d_fullsbs_trans`) is **your** media ser
 | Piece | Role |
 |-------|------|
 | `ios/project.yml` | XcodeGen → `LoopSegments.xcodeproj` (iOS 17+, `com.loopsegments.app`) |
-| `.github/workflows/ios-build.yml` | Simulator smoke on push; **workflow_dispatch** IPA artifact, on arm64 or Intel (`runner` input; `deploy.ps1` races both when arm64 is delayed) |
+| `.github/workflows/ios-build.yml` | Simulator build and unit tests on push (`ios-tests.yml`, arm64 with an Intel fallback); **workflow_dispatch** IPA artifact, on arm64 or Intel (`runner` input; `deploy.ps1` races both when arm64 is delayed) |
 | `deploy.ps1` | Trigger/watch Actions → download IPA → `copy-to-icloud.ps1` |
 | `copy-to-icloud.ps1` | Stamp `LoopSegments-b{build}-{time}.ipa` into iCloud Downloads; prune older |
 | Install | AltStore **My Apps → +** on the phone (primary); ~7-day free cert refresh via AltServer |

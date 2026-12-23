@@ -1,5 +1,5 @@
 # Builds iOS on GitHub-hosted macOS (no local Mac).
-# - push / PR: simulator smoke build (no secrets)
+# - push / PR: simulator smoke build and unit tests, in ios-tests.yml (no secrets)
 # - workflow_dispatch: device IPA artifact (unsigned, or signed if Apple ID secrets set)
 
 name: ios-build
@@ -17,11 +17,11 @@ on:
   push:
     paths:
       - 'ios/**'
-      - '.github/workflows/ios-build.yml'
+      - '.github/**'
   pull_request:
     paths:
       - 'ios/**'
-      - '.github/workflows/ios-build.yml'
+      - '.github/**'
 
 permissions:
   contents: read
@@ -30,104 +30,25 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
-  build-simulator:
-    # The push run already builds this commit. A deploy only needs build-ipa.
+  # Starts ios-tests.yml on a Mac and waits for it (arm64, plus Intel when no arm64 Mac is free after 30 s).
+  tests:
     if: github.event_name != 'workflow_dispatch'
-    runs-on: macos-26
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@v5
 
-      - name: Select Xcode (latest on macOS 26 runner)
-        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
-        with:
-          xcode-version: latest-stable
-
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Generate project
-        working-directory: ios
-        run: xcodegen generate
-
-      - name: Verify Xcode project lists KeepAlive MP3
-        working-directory: ios
-        run: |
-          set -euo pipefail
-          grep -q 'KeepAlive_silence.mp3' LoopSegments.xcodeproj/project.pbxproj
-          echo "OK: KeepAlive_silence.mp3 in Xcode project"
-          for f in xr-player.html xr-components.js xr-app.js aframe.min.js; do
-            grep -q "$f" LoopSegments.xcodeproj/project.pbxproj
-          done
-          echo "OK: /xr player files in Xcode project"
-
-      - name: Check /xr player scripts parse
-        working-directory: ios/LoopSegments/Resources
-        run: |
-          node --check xr-components.js
-          node --check xr-app.js
-
-      - name: Resolve Swift packages
-        working-directory: ios
-        run: |
-          xcodebuild -project LoopSegments.xcodeproj \
-            -scheme LoopSegments \
-            -resolvePackageDependencies
-
-      - name: Build (simulator, unsigned smoke test)
-        working-directory: ios
-        run: |
-          xcodebuild -project LoopSegments.xcodeproj \
-            -scheme LoopSegments \
-            -destination 'generic/platform=iOS Simulator' \
-            -configuration Debug \
-            build CODE_SIGNING_ALLOWED=NO
-
-      - name: Unit tests (simulator)
-        working-directory: ios
-        run: |
-          set -euo pipefail
-          # Newest available iPhone simulator; names change with each Xcode release.
-          SIM_ID="$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          devices = json.load(sys.stdin)["devices"]
-          runtimes = sorted(k for k in devices if "iOS" in k)
-          ids = [d["udid"] for k in runtimes for d in devices[k] if d.get("isAvailable") and d["name"].startswith("iPhone")]
-          print(ids[-1] if ids else "")')"
-          if [[ -z "$SIM_ID" ]]; then
-            echo "ERROR: no available iPhone simulator"
-            xcrun simctl list devices available
-            exit 1
-          fi
-          echo "Testing on simulator $SIM_ID"
-          xcodebuild test -project LoopSegments.xcodeproj \
-            -scheme LoopSegments \
-            -destination "id=$SIM_ID" \
-            CODE_SIGNING_ALLOWED=NO
-
-      - name: Verify KeepAlive_silence.mp3 in app bundle
-        working-directory: ios
-        run: |
-          set -euo pipefail
-          APP="$(find ~/Library/Developer/Xcode/DerivedData -path '*/Build/Products/*-iphonesimulator/LoopSegments.app' -type d 2>/dev/null | head -1)"
-          if [[ -z "$APP" ]]; then
-            APP="$(find build/DerivedData -path '*/Build/Products/*-iphonesimulator/LoopSegments.app' -type d 2>/dev/null | head -1)"
-          fi
-          if [[ -z "$APP" ]]; then
-            echo "LoopSegments.app not found — skipping KeepAlive bundle check"
-            exit 0
-          fi
-          FOUND="$(find "$APP" -name 'KeepAlive_silence.mp3' -print | head -1)"
-          if [[ -z "$FOUND" ]]; then
-            echo "ERROR: KeepAlive_silence.mp3 not in $APP (list bundle):"
-            find "$APP" -maxdepth 3 -type f | head -40
-            exit 1
-          fi
-          SIZE="$(stat -f%z "$FOUND" 2>/dev/null || stat -c%s "$FOUND")"
-          echo "OK: $FOUND ($SIZE bytes)"
-          if [[ "$SIZE" -lt 4096 ]]; then
-            echo "ERROR: KeepAlive_silence.mp3 too small"
-            exit 1
-          fi
+      - name: Simulator build and unit tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF: ${{ github.head_ref || github.ref_name }}
+          SHA: ${{ github.sha }}
+          TAG: Tests for ios-build ${{ github.run_id }}.${{ github.run_attempt }},
+        run: bash .github/scripts/run-ios-tests.sh
 
   build-ipa:
     if: github.event_name == 'workflow_dispatch'
@@ -141,23 +62,7 @@ jobs:
           xcode-version: latest-stable
 
       - name: Install XcodeGen
-        run: |
-          set -euo pipefail
-          if [[ "$(uname -m)" != "x86_64" ]]; then
-            brew install xcodegen
-            exit 0
-          fi
-          # Homebrew has no Intel build of XcodeGen and compiles it for 7 minutes: use the release zip.
-          VERSION=2.49.1
-          SHA256=85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
-          cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 -o xcodegen.zip "https://github.com/yonaskolb/XcodeGen/releases/download/$VERSION/xcodegen.zip"
-          echo "$SHA256  xcodegen.zip" | shasum -a 256 -c -
-          unzip -q xcodegen.zip -d xcodegen-release
-          BIN="$(find "$PWD/xcodegen-release" -path '*/bin/xcodegen' -type f | head -1)"
-          chmod +x "$BIN"
-          "$BIN" --version
-          dirname "$BIN" >> "$GITHUB_PATH"
+        uses: ./.github/actions/install-xcodegen
 
       - name: Generate project
         working-directory: ios
