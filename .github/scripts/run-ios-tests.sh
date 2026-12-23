@@ -37,12 +37,12 @@ is_failed() { case "$1" in failure | cancelled | timed_out | startup_failure | a
 
 # Also when this job is cancelled: leave no test run behind.
 cancel_unfinished() {
-  local id
+  local id state
   for id in $arm_id $intel_id; do
-    case "$(run_state "$id")" in
-      success | failure | cancelled | timed_out | startup_failure) ;;
-      *) say "Cancelling run $id"; gh run cancel "$id" >&2 || true ;;
-    esac
+    state="$(run_state "$id")"
+    if [[ "$state" == success ]] || is_failed "$state"; then continue; fi
+    say "Cancelling run $id"
+    gh run cancel "$id" >&2 || true
   done
 }
 trap cancel_unfinished EXIT

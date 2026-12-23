@@ -314,7 +314,7 @@ Neither waits for the other, and neither tests real downloads or exports: only t
 
 [`.github/workflows/ios-build.yml`](../.github/workflows/ios-build.yml) — **push** runs a simulator smoke build and the unit tests (through [`ios-tests.yml`](../.github/workflows/ios-tests.yml)); **Run workflow** produces a device **IPA** artifact (unsigned by default, or signed with Apple ID secrets) on the Mac picked as **runner** (`macos-26` or `macos-26-intel`). XcodeGen comes from Homebrew on arm64; Homebrew has no Intel build of it (compiling took 7 minutes), so Intel uses the release zip, pinned by version and SHA-256 in the workflow.
 
-A **push** starts **ios-tests** on an arm64 Mac, and on an Intel Mac too when the arm64 one is still queued after 30 s (`.github/scripts/run-ios-tests.sh`, on a Linux runner). The first to pass counts and the other is cancelled, so a cancelled **ios-tests** run is normal: the result is the **ios-build** run's. If neither kind of Mac is free for 15 minutes, GitHub cancels both and the run fails without having tested anything: re-run it later from the Actions page. Deploys do not wait for it.
+A **push** starts **ios-tests** on an arm64 Mac, and on an Intel Mac too when the arm64 one is still queued after 30 s (`.github/scripts/run-ios-tests.sh`, on a Linux runner). The first to pass counts and the other is cancelled, so a cancelled **ios-tests** run is normal: the result is the **ios-build** run's. If neither kind of Mac is free for 15 minutes, GitHub cancels both and the run fails without having tested anything: re-run it later from the Actions page.
 
 ### Cloud Mac (one session)
 
