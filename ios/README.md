@@ -14,6 +14,8 @@
 
 Build **1.0.6+** uses **AVFoundation** stream copy to `op_00.mp4` / `op_01.mp4` (no embedded ffmpeg). Required on **iOS 26.x** (ffmpeg-kit crashes at launch).
 
+**Build 504 (1.3.1):** No app changes: a new build number to test the deploy and the USB install.
+
 **Build 503 (1.3.1):** Export → **Storage** has a free-space target (**Keep free**, 1 GB or more, default **5 GB**) and **Clear oldest exports automatically** (default on). Free space is checked at start, at resume and every 5 seconds while an export runs. Below the target, the oldest archived or partly downloaded exports are deleted until enough is free, and each one is listed in `export_latest.txt`. With clearing off, or when old exports would not free enough, the export pauses at its checkpoint, the queue waits, and a pop-up (plus a notification on a locked phone, if allowed) says how to avoid it. Replaces the 384 MB margin and the build 502 pop-up.
 
 **Build 501 (1.3.1):** Storage checks match what an export will download. Full downloads (`_vanilla_download.*`) and LAN preloads need room for every byte still missing plus 384 MB, and a resume does not count what is already on disk. 60s-segment exports still need up to 700 MB plus 384 MB. While running, an export stops before free storage drops below 128 MB, shows the storage message and keeps its checkpoint and partial file; it no longer skips minutes, tries HLS or drops a direct link when storage is full. The pCloud HLS route has no check.
