@@ -298,32 +298,38 @@ function Get-IpaRunState([string] $Id) {
     }
 }
 
-function Wait-ForFirstIpaRun([string] $Id, [datetime] $StartedAt) {
+function Start-IntelFallback([string] $Id, [datetime] $StartedAt) {
     # GitHub is often short of arm64 Macs: a job then waits, and is cancelled after 15 minutes.
-    # Still queued after $IntelFallbackSeconds: build on an Intel Mac too, use whichever succeeds
-    # first and cancel the other. Returns the id of the successful run.
+    # Still queued after $IntelFallbackSeconds: build on an Intel Mac too. Returns that run's id,
+    # or '' when the arm64 build has a Mac (or the Intel one could not be started).
     $ErrorActionPreference = 'Continue' # PowerShell 5.1 would stop on any gh stderr text
     Write-Step "Waiting for a Mac for run $Id (Intel Mac too after $IntelFallbackSeconds s)"
     $deadline = $StartedAt.AddSeconds($IntelFallbackSeconds)
     while ($true) {
         $state = Get-IpaRunState $Id
         if ($state -and $state.JobStatus -and $state.JobStatus -ne 'queued') { break }
-        if ((Get-Date) -ge $deadline) { break }
-        Start-Sleep -Seconds 10
+        $left = ($deadline - (Get-Date)).TotalSeconds
+        if ($left -le 0) { break }
+        Start-Sleep -Milliseconds ([int](1000 * [math]::Min(10, $left)))
     }
-    $intelId = ''
     # Only a build known to be queued gets a second one.
     if ($state -and $state.JobStatus -eq 'queued') {
         Write-Step "No arm64 Mac yet; building on $IntelRunner as well"
-        try { $intelId = Start-IpaRun $IntelRunner }
+        try { return Start-IpaRun $IntelRunner }
         catch { Write-Warning ("Intel build not started, still waiting for arm64: {0}" -f $_.Exception.Message) }
     }
-    if (-not $intelId) {
+    return ''
+}
+
+function Wait-ForFirstIpaRun([string] $Id, [string] $IntelId) {
+    # Returns the id of the run that succeeds first and cancels the other. No $IntelId: waits for $Id only.
+    $ErrorActionPreference = 'Continue' # PowerShell 5.1 would stop on any gh stderr text
+    if (-not $IntelId) {
         Wait-ForIpaRun $Id | Out-Host
         return $Id
     }
 
-    $names = [ordered]@{ $Id = 'arm64'; $intelId = 'Intel' }
+    $names = [ordered]@{ $Id = 'arm64'; $IntelId = 'Intel' }
     $shown = @{}
     $giveUp = (Get-Date).AddMinutes(60)
     while ((Get-Date) -lt $giveUp) {
@@ -345,11 +351,11 @@ function Wait-ForFirstIpaRun([string] $Id, [datetime] $StartedAt) {
             return $run
         }
         if ($failed -eq $names.Count) {
-            throw "Both ios-build runs failed. See: gh run view $Id --web and gh run view $intelId --web"
+            throw "Both ios-build runs failed. See: gh run view $Id --web and gh run view $IntelId --web"
         }
         Start-Sleep -Seconds 10
     }
-    throw "No ios-build run finished within 60 minutes. See: gh run view $Id --web and gh run view $intelId --web"
+    throw "No ios-build run finished within 60 minutes. See: gh run view $Id --web and gh run view $IntelId --web"
 }
 
 function Wait-ForIpaRun([string] $Id) {
@@ -422,11 +428,13 @@ if (-not $resolvedRunId) {
         try {
             $triggeredAt = Get-Date
             $resolvedRunId = Start-IpaRun
+            # Before the phone prep, which would delay the Intel build.
+            $intelRunId = Start-IntelFallback $resolvedRunId $triggeredAt
         } finally {
             Pop-Location
         }
         Invoke-PhonePrep
-        $resolvedRunId = Wait-ForFirstIpaRun $resolvedRunId $triggeredAt
+        $resolvedRunId = Wait-ForFirstIpaRun $resolvedRunId $intelRunId
     }
 } else {
     Write-Step "Using run id $resolvedRunId"
