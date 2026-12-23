@@ -1807,9 +1807,12 @@ async function phoneIsExportingName(cfg, saveName) {
 // Each item has its pCloud path plus a direct link and the internet IP the link was signed for; the phone uses
 // the link while it has that same IP, else the path. If the phone's LAN server is up, a nudge makes it look now;
 // otherwise it looks at its next foreground, or when the popup's Resend is clicked. The items are POSTed only when
-// the phone reports a WebDAV outage or the file could not be written.
+// the phone cannot get the file (see INBOX_POST_STATES) or it could not be written.
 const PHONE_INBOX_MAX_ITEMS = 50; // PendingExportQueue.maxItems
-const PHONE_INBOX_WAIT_MS = 100 * 1000;
+const PHONE_INBOX_WAIT_MS = 20 * 1000; // a healthy pickup takes about 5 s
+// The app is up but cannot get the file: WebDAV down, still 404 for a file pCloud already has, or no result in
+// time. The app remembers item ids, so finding the file later does not export it twice.
+const INBOX_POST_STATES = ["outage", "not_uploaded", "timeout"];
 const PHONE_INBOX_LINK_WORKERS = 4;
 const PHONE_INBOX_DEFAULT_FOLDER = "/all_scripts/iOS apps/ios_3d_loop_segments/phone_inbox/"; // as in PCloudInbox.swift
 const PHONE_INBOX_UPLOAD_MS = 25 * 1000; // all tries together
@@ -1976,7 +1979,7 @@ async function nudgePhoneInbox(cfg, batchIds, files, folderPath) {
   return { state: "timeout", message: last?.message || "no answer" };
 }
 
-/** WebDAV outage on the phone: send the same items, same ids, straight to its queue. */
+/** The phone cannot get the file from pCloud: send the same items, same ids, straight to its queue. */
 async function postPhoneInboxBatch(cfg, batch) {
   const endpoint = `${lanBaseUrl(cfg)}/export_queue.json`;
   const res = await fetchPhoneLan(endpoint, {
@@ -2038,10 +2041,14 @@ async function sendViaPhoneInbox(items) {
       ? await nudgePhoneInbox(cfg, [batch.id], [written.file], written.folderPath)
       : { state: "outage" };
   }
-  if (outcome.state === "outage") {
+  if (INBOX_POST_STATES.includes(outcome.state)) {
     try {
       const status = await postPhoneInboxBatch(cfg, batch);
-      await log(true, "pCloud WebDAV is not used now: items POSTed to the phone", { httpStatus: status });
+      await log(true, "the phone could not read the file from pCloud: items POSTed to it", {
+        httpStatus: status,
+        reason: outcome.state,
+        detail: outcome.message,
+      });
       outcome = { state: "imported" };
       await rememberInboxPosted([batch.id]);
     } catch (err) {
@@ -2215,7 +2222,7 @@ async function withNewLinks(items, wanIp) {
   return rows;
 }
 
-/** WebDAV outage: the requests that fit in the phone's queue, in one POST (newest first). Returns the ones sent. */
+/** The phone cannot get the files from pCloud: the requests that fit in the phone's queue, in one POST (newest first). Returns the ones sent. */
 async function postWaitingInboxFiles(cfg, waiting) {
   const res = await fetchPhoneLan(`${lanBaseUrl(cfg)}/status.json`, { method: "GET", headers: phoneAuthHeaders(cfg) });
   if (!res.ok) throw new Error(`status.json HTTP ${res.status}`);
@@ -2268,12 +2275,12 @@ async function resendWaitingInboxInner(names) {
     await deleteInboxFiles(folderPath, waiting.map((f) => f.file));
     return { ok: true, message: `the phone took ${waiting.length} request(s)` };
   }
-  if (outcome.state === "outage") {
+  if (INBOX_POST_STATES.includes(outcome.state)) {
     const sent = await postWaitingInboxFiles(cfg, waiting);
     await deleteInboxFiles(folderPath, sent.map((f) => f.file));
     return {
       ok: sent.length === waiting.length,
-      message: `pCloud WebDAV is down on the phone: ${sent.length} of ${waiting.length} request(s) sent directly`,
+      message: `the phone could not read from pCloud (${outcome.state}): ${sent.length} of ${waiting.length} request(s) sent directly`,
     };
   }
   return { ok: false, message: `still waiting (${outcome.state}): ${outcome.message || "no details"}` };
