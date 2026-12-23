@@ -139,7 +139,7 @@ final class AppSession: ObservableObject {
                 )
             }
             if let start = await firstSignedInBrowsePath() {
-                browserPathStack = [start]
+                browserPathStack = WebDAVURLBuilder.folderStack(forListingPath: start)
             }
             PCloudWebDAVRootResolver.clearCache()
             credentialStore.save(verified)

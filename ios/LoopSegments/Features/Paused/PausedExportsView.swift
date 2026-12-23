@@ -205,6 +205,7 @@ struct PausedExportsView: View {
 
     private func refresh() {
         let activeKey = session.activeExportFileKey
+        resumeStore.repairDirectLinkRows()
         entries = resumeStore.interruptedEntries(excludingFileKey: activeKey)
         selectedKeys.formIntersection(selectableKeys)
         if isSelecting && selectableKeys.isEmpty {

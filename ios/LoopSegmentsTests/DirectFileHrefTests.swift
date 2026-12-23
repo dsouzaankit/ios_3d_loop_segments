@@ -28,4 +28,16 @@ final class DirectFileHrefTests: XCTestCase {
         XCTAssertNil(WebDAVURLBuilder.fileHref(name: "../a.mp4", inFolder: "/media/"))
         XCTAssertNil(WebDAVURLBuilder.fileHref(name: "", inFolder: "/media/"))
     }
+
+    func testFolderStackReachesTheRoot() {
+        XCTAssertEqual(WebDAVURLBuilder.folderStack(forListingPath: "/a/b c/"), ["/", "/a/", "/a/b c/"])
+        XCTAssertEqual(WebDAVURLBuilder.folderStack(forListingPath: "/"), ["/"])
+    }
+
+    func testSubfoldersOnTheWayToKnownFolders() {
+        let seen = ["/m/vr/50-58 mbps/", "/m/vr/", "/m/2D/", "/other/x/"]
+        XCTAssertEqual(WebDAVURLBuilder.subfolders(of: "/", onTheWayTo: seen), ["/m/", "/other/"])
+        XCTAssertEqual(WebDAVURLBuilder.subfolders(of: "/m/", onTheWayTo: seen), ["/m/2D/", "/m/vr/"])
+        XCTAssertEqual(WebDAVURLBuilder.subfolders(of: "/m/vr/50-58 mbps/", onTheWayTo: seen), [])
+    }
 }

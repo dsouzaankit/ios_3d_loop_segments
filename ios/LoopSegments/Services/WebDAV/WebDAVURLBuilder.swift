@@ -28,6 +28,31 @@ enum WebDAVURLBuilder {
         return trimmed
     }
 
+    /// Browse stack from the root down to a folder, so "Up" works wherever Browse was opened.
+    static func folderStack(forListingPath listingPath: String) -> [String] {
+        let dir = directoryListingPath(listingPath)
+        guard dir != "/" else { return ["/"] }
+        var stack = ["/"]
+        let trimmed = dir.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        var accumulated = ""
+        for part in trimmed.split(separator: "/") {
+            accumulated += "/\(part)"
+            stack.append(directoryListingPath(accumulated))
+        }
+        return stack
+    }
+
+    /// The folders directly inside `parent` that lie on the way to one of `paths`, sorted, without repeats.
+    static func subfolders(of parent: String, onTheWayTo paths: [String]) -> [String] {
+        let depth = folderStack(forListingPath: parent).count
+        let children = paths.compactMap { path -> String? in
+            let stack = folderStack(forListingPath: path)
+            guard stack.count > depth, pathsEqual(stack[depth - 1], parent) else { return nil }
+            return stack[depth]
+        }
+        return Set(children).sorted()
+    }
+
     static func fileURL(href: String, baseURL: URL) -> URL {
         let path = normalizedHrefPath(href)
         return fileURLForPath(path, baseURL: baseURL)

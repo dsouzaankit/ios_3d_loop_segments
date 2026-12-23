@@ -41,9 +41,6 @@ struct BrowserView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if isLoading && !isSearchActive && (displayedItems.isEmpty || pathStack.count > 1) {
-                    ProgressView("Loading…")
-                } else {
                     List {
                         if isSearchActive, isSearching {
                             HStack(alignment: .top, spacing: 8) {
@@ -154,6 +151,13 @@ struct BrowserView: View {
                                 )
                             )
                         }
+                        // In the list, so Up and the bookmarks still work while pCloud is slow to answer.
+                        if !isSearchActive, isLoading, items.isEmpty {
+                            HStack(spacing: 8) {
+                                ProgressView()
+                                Text("Loading…").foregroundStyle(.secondary)
+                            }
+                        }
                         ForEach(displayedItems) { item in
                             if item.isDirectory {
                                 Button {
@@ -175,7 +179,6 @@ struct BrowserView: View {
                         }
                     }
                     .id(currentPath)
-                }
             }
             .navigationTitle(navigationTitle)
             .navigationSubtitleIfAvailable(navigationSubtitle)
@@ -357,7 +360,7 @@ struct BrowserView: View {
         searchText = ""
         searchResults = []
         isSearching = false
-        pathStack = pathStack(forFolderListingPath: bookmark.listingPath)
+        pathStack = WebDAVURLBuilder.folderStack(forListingPath: bookmark.listingPath)
         items = []
         resumeByFileKey = [:]
         isLoading = true
@@ -429,24 +432,11 @@ struct BrowserView: View {
         searchText = ""
         searchResults = []
         isSearching = false
-        pathStack = pathStack(forFolderListingPath: item.href)
+        pathStack = WebDAVURLBuilder.folderStack(forListingPath: item.href)
         items = []
         resumeByFileKey = [:]
         isLoading = true
         listToken += 1
-    }
-
-    private func pathStack(forFolderListingPath listingPath: String) -> [String] {
-        let dir = WebDAVURLBuilder.directoryListingPath(listingPath)
-        guard dir != "/" else { return ["/"] }
-        var stack = ["/"]
-        let trimmed = dir.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        var accumulated = ""
-        for part in trimmed.split(separator: "/") {
-            accumulated += "/\(part)"
-            stack.append(WebDAVURLBuilder.directoryListingPath(accumulated))
-        }
-        return stack
     }
 
     private func goUp() {
@@ -464,7 +454,8 @@ struct BrowserView: View {
         guard let credentials = session.credentials else { return }
         let path = currentPath
         isLoading = true
-        defer { isLoading = false }
+        // A listing left behind by a folder change must not hide the new folder's "Loading…".
+        defer { if WebDAVURLBuilder.pathsEqual(path, currentPath) { isLoading = false } }
         do {
             let client = WebDAVClient(credentials: credentials)
             let loaded = try await client.list(path: path)
@@ -478,7 +469,26 @@ struct BrowserView: View {
         } catch {
             guard !Task.isCancelled else { return }
             guard WebDAVURLBuilder.pathsEqual(path, currentPath) else { return }
+            if items.isEmpty { items = knownSubfolders(of: path) }
+            // Some accounts get 404 for "/" over WebDAV: the known folders are the best list there is.
+            if case WebDAVError.httpStatus(404, _) = error, path == "/", !items.isEmpty { return }
             errorMessage = error.localizedDescription
+        }
+    }
+
+    /// When a folder can't be listed: its subfolders seen before, so Browse is not a dead end.
+    private func knownSubfolders(of path: String) -> [WebDAVItem] {
+        let paused = resumeStore.snapshotEntries()
+            .filter { $0.href?.lowercased().hasPrefix("http") != true }
+            .compactMap(\.folderPath)
+        let seen = folderBookmarkStore.bookmarks().map(\.listingPath) + SearchLocationCache.listingPaths() + paused
+        return WebDAVURLBuilder.subfolders(of: path, onTheWayTo: seen).map { folder in
+            WebDAVItem(
+                href: folder,
+                name: (folder as NSString).lastPathComponent,
+                isDirectory: true,
+                contentLength: nil
+            )
         }
     }
 

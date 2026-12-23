@@ -266,6 +266,22 @@ final class ResumeStore: ObservableObject {
         _ = ExportParkedMedia.removePark(forFileKey: entry.fileKey)
     }
 
+    /// Before build 500, opening a direct-link row looked for the file in the link's own URL path and marked
+    /// the row unavailable. While the link is stored, undo that and set the real pCloud folder.
+    func repairDirectLinkRows() {
+        var entries = load()
+        var changed = false
+        for index in entries.indices where entries[index].exportInProgress {
+            guard let link = ExportLinkStore.link(forHref: entries[index].href) else { continue }
+            if entries[index].sourceUnavailable != nil || entries[index].folderPath != link.folderPath {
+                entries[index].sourceUnavailable = nil
+                entries[index].folderPath = link.folderPath
+                changed = true
+            }
+        }
+        if changed { persist(entries) }
+    }
+
     static let pCloudSourceUnavailableMessage =
         "Redo search and re-export using web companion"
 
@@ -289,6 +305,8 @@ final class ResumeStore: ObservableObject {
                     || (nameL as NSString).deletingPathExtension == (needle as NSString).deletingPathExtension
             )
             guard hrefMatch || nameMatch else { continue }
+            // It runs from its link: a folder miss says nothing about that.
+            guard ExportLinkStore.link(forHref: entries[index].href) == nil else { continue }
             entries[index].sourceUnavailable = true
             entries[index].updatedAt = Date()
             changed = true
@@ -666,7 +684,10 @@ final class ResumeStore: ObservableObject {
             entry.displayName = resolvedName
         }
         entry.href = item.href
-        if let parent = AlternateExportFilePicker.parentFolderPath(for: item) {
+        if let link = ExportLinkStore.link(forHref: item.href) {
+            // The parent of a signed link is not a pCloud folder.
+            entry.folderPath = link.folderPath
+        } else if let parent = AlternateExportFilePicker.parentFolderPath(for: item) {
             entry.folderPath = parent
         }
         mutate(&entry)
