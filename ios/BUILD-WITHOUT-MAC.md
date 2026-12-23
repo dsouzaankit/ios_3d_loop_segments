@@ -301,6 +301,8 @@ Details: Codemagic [iOS code signing](https://docs.codemagic.io/yaml-code-signin
 
 [`.github/workflows/ios-build.yml`](../.github/workflows/ios-build.yml) — **push** runs a simulator smoke build; **Run workflow** produces a device **IPA** artifact (unsigned by default, or signed with Apple ID secrets) on the Mac picked as **runner** (`macos-26` or `macos-26-intel`). XcodeGen comes from Homebrew on arm64; Homebrew has no Intel build of it (compiling took 7 minutes), so Intel uses the release zip, pinned by version and SHA-256 in the workflow.
 
+The **push** simulator build (with the unit tests) runs on arm64 only, with no Intel fallback. If no arm64 Mac is free for 15 minutes, GitHub cancels it and the run shows as failed without having run any step: that says nothing about the code, so re-run it later from the Actions page. Deploys do not wait for it.
+
 ### Cloud Mac (one session)
 
 ```bash
