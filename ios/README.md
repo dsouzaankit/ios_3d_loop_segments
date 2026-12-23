@@ -14,6 +14,8 @@
 
 Build **1.0.6+** uses **AVFoundation** stream copy to `op_00.mp4` / `op_01.mp4` (no embedded ffmpeg). Required on **iOS 26.x** (ffmpeg-kit crashes at launch).
 
+**Build 506 (1.3.1):** Opening a paused **Export from URL** row no longer hangs. The app tries the link first, then checks the same file name in the pCloud folders the phone knows, and otherwise says to send the file again. Before, it looked for a piece of the link as if it were a folder. While a paused row opens, the page shows which folders are being checked.
+
 **Build 505 (1.3.1):** Browse search shows matching paused exports at the top at once, without waiting for pCloud. This includes direct-link (CDN) exports from the PC companion and **Export from URL** ones, which search could not find before. Search results also show the paused / resume time, and starting an export puts its folder first in the search folder cache.
 
 **Build 504 (1.3.1):** No app changes: a new build number to test the deploy and the USB install.
