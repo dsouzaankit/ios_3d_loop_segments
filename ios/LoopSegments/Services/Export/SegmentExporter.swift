@@ -188,7 +188,6 @@ final class SegmentExporter {
         logHandler(
             "Dense fill — each minute downloads to temp before passthrough (mid-file uses capped hybrid reader; seek 0 uses on-disk file when dense)."
         )
-        try Self.ensureExportDiskSpace(fileBytes: fileSize)
 
         if fileSize > Self.streamOnlyThresholdBytes {
             logHandler(
@@ -338,13 +337,12 @@ final class SegmentExporter {
             resumeCursorSeconds: resumeCursorMs.map { Double($0) / 1000.0 }
         )
         if lanPrefetch.prepareHeadAndIndex {
-            if seekSeconds <= 0.5 {
-                try Self.ensureExportDiskSpace(
-                    fileBytes: fileSize,
-                    lanPrefetchToEOF: lanPrefetch.prefetchHorizonToEOF
+            if lanPrefetch.prefetchHorizonToEOF {
+                // Fills the whole file from any start point (0:00 → seek is filled too).
+                try ExportDiskSpace.requireToStart(
+                    missingBytes: downloader.missingBytesOnDisk(),
+                    wholeFile: true
                 )
-            } else {
-                try Self.ensureExportDiskSpace(fileBytes: fileSize)
             }
             try await preloadWorkingSourceForLANPlayback(
                 downloader: downloader,
@@ -647,6 +645,10 @@ final class SegmentExporter {
                     mediaCursorSeconds = boundary.nextSegmentStartSeconds
                 } catch {
                     try checkCancelled()
+                    if let storageError = ExportDiskSpace.storageError(after: error) {
+                        try? FileManager.default.removeItem(at: stagingURL)
+                        throw storageError
+                    }
                     if !Self.shouldSkipMinuteAndContinue(after: error) {
                         throw error
                     }

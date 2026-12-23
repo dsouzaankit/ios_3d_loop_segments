@@ -294,6 +294,10 @@ extension SegmentExporter {
                 mediaCursorSeconds = boundary.nextSegmentStartSeconds
             } catch {
                 if isCancelled() { throw SegmentExporterError.cancelled }
+                if let storageError = ExportDiskSpace.storageError(after: error) {
+                    try? FileManager.default.removeItem(at: stagingURL)
+                    throw storageError
+                }
                 if !Self.shouldSkipMinuteAndContinue(after: error) { throw error }
                 skippedSegmentCount += 1
                 try? FileManager.default.removeItem(at: stagingURL)

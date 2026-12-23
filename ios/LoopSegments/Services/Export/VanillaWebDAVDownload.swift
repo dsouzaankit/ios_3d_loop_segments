@@ -51,17 +51,17 @@ enum VanillaWebDAVDownload {
         var offset: Int64 = 0
         switch plan {
         case .startFresh:
-            try WebDAVTempFileDownload.ensureFreeDiskSpace(forBytes: expectedLength)
             if fm.fileExists(atPath: destinationURL.path) {
                 try fm.removeItem(at: destinationURL)
             }
+            try ExportDiskSpace.requireToStart(missingBytes: expectedLength, wholeFile: true)
             guard fm.createFile(atPath: destinationURL.path, contents: nil) else {
                 throw SegmentExporterError.writerSetupFailed
             }
             VanillaDownloadResumeCatalog.save(fileKey: fileKey, totalLength: expectedLength, href: sourceHref)
         case .resume(let partial):
             let remaining = expectedLength - partial
-            try WebDAVTempFileDownload.ensureFreeDiskSpace(forBytes: remaining)
+            try ExportDiskSpace.requireToStart(missingBytes: remaining, wholeFile: true)
             offset = partial
             log(
                 "Vanilla download resume — \(formatBytes(offset)) / \(formatBytes(expectedLength)) on disk " +
@@ -156,6 +156,11 @@ enum VanillaWebDAVDownload {
                 }
                 throw WebDAVResourceLoaderError.invalidResponse
             }
+            try ExportDiskSpace.requireToWrite(
+                data.count,
+                wholeFile: true,
+                missingBytes: expectedLength - offset
+            )
             try handle?.seek(toOffset: UInt64(offset))
             try handle?.write(contentsOf: data)
             offset = end + 1
@@ -276,11 +281,11 @@ enum VanillaWebDAVDownload {
         guard size > 0 else {
             throw WebDAVResourceLoaderError.missingContentLength
         }
-        try WebDAVTempFileDownload.ensureFreeDiskSpace(forBytes: size)
         if fm.fileExists(atPath: destinationURL.path) {
             try fm.removeItem(at: destinationURL)
         }
-        try fm.copyItem(at: tempURL, to: destinationURL)
+        // Move, not copy: the file is already on this phone and needs no more space.
+        try fm.moveItem(at: tempURL, to: destinationURL)
         VanillaDownloadResumeCatalog.save(fileKey: fileKey, totalLength: size, href: sourceHref)
         onDownloadedBytes?(size)
         log("Vanilla download via full GET — \(formatBytes(size)) → \(destinationURL.lastPathComponent)")

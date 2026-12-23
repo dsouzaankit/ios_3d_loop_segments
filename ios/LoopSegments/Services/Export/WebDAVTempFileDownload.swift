@@ -66,6 +66,8 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
     private let containerFormat: MediaContainerFormat
     private var manifestSaveTask: Task<Void, Never>?
     private var suppressManifestPersist = false
+    /// Set when the background fill stopped because storage is full (it does not retry then).
+    private var backgroundStorageFailure: Error?
 
     init(
         fileKey: String,
@@ -83,8 +85,6 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
         guard let total = rangeCache.contentLengthValue(), total > 0 else {
             throw WebDAVResourceLoaderError.missingContentLength
         }
-        try Self.ensureFreeDiskSpace(forBytes: total)
-
         self.remoteURL = remoteURL
         self.authorizationProvider = authorizationProvider
         self.isCancelled = isCancelled
@@ -104,6 +104,7 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
             tailOnDisk = adopted.tailOnDisk
             restoreDownloadRegionFromFilledSpansLocked()
             lock.unlock()
+            try ExportDiskSpace.requireToStart(missingBytes: missingBytesOnDisk(), wholeFile: false)
             let denseBytes = adopted.filledRanges.reduce(Int64(0)) { sum, span in
                 sum + span.upperBound - span.lowerBound + 1
             }
@@ -116,6 +117,13 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
         } else {
             WorkingSourceSparseCatalog.remove()
             try? FileManager.default.removeItem(at: fileURL)
+            do {
+                // After the old copy is gone, so its space counts as free.
+                try ExportDiskSpace.requireToStart(missingBytes: total, wholeFile: false)
+            } catch {
+                suppressManifestPersist = true
+                throw error
+            }
             guard FileManager.default.createFile(atPath: fileURL.path, contents: nil) else {
                 throw SegmentExporterError.writerSetupFailed
             }
@@ -442,6 +450,13 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
             sum += span.upperBound - span.lowerBound + 1
         }
         return Int(min(100, sum * 100 / total))
+    }
+
+    /// Bytes of the file that are not on disk yet.
+    func missingBytesOnDisk() -> Int64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return ExportDiskSpace.missingBytes(totalLength: totalLength, filledRanges: filledRanges)
     }
 
     func ensureWriteHandleForDownload() throws {
@@ -958,6 +973,7 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
             let anchor = playbackAnchorByteLocked(total: totalLength)
             let contiguousEnd = Self.contiguousDenseEndFromByte(anchor, spans: spans)
             let backgroundActive = downloadTask != nil && !backgroundPausedForStream
+            let storageFailure = backgroundStorageFailure
             lock.unlock()
             if contiguousEnd >= totalLength {
                 log("Temp copy complete — \(formatBytes(totalLength))\(averageSpeedLogSuffix())")
@@ -979,6 +995,7 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
                     lastLoggedPercent: &lastLoggedPercent
                 )
             }
+            if let storageFailure { throw storageFailure }
             if !backgroundActive {
                 log(
                     "Background prefetch finished (paused for segment export) — \(formatBytes(contiguousEnd)) contiguous on disk; export loop done"
@@ -1212,6 +1229,14 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
 
     private func write(_ data: Data, at offset: Int64) throws {
         guard let writeHandle else { return }
+        lock.lock()
+        let wholeFile = lanPreloadExclusive
+        lock.unlock()
+        try ExportDiskSpace.requireToWrite(
+            data.count,
+            wholeFile: wholeFile,
+            missingBytes: missingBytesOnDisk()
+        )
         try writeHandle.seek(toOffset: UInt64(offset))
         try writeHandle.write(contentsOf: data)
         lock.lock()
@@ -1249,6 +1274,10 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
                     return
                 } catch {
                     if self.isCancelled() { return }
+                    if let storageError = ExportDiskSpace.storageError(after: error) {
+                        self.log("LAN prefix fill stopped — \(storageError.localizedDescription)")
+                        return
+                    }
                     let delaySec = Self.backgroundRetryDelaysSeconds[
                         min(attempt, Self.backgroundRetryDelaysSeconds.count - 1)
                     ]
@@ -1286,6 +1315,9 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
 
     private func startBackgroundDownload() {
         downloadTask?.cancel()
+        lock.lock()
+        backgroundStorageFailure = nil
+        lock.unlock()
         downloadTask = Task.detached(priority: .userInitiated) { [weak self] in
             guard let self else { return }
             var attempt = 0
@@ -1303,6 +1335,13 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
                     let foregroundPaused = self.foregroundFillPauseDepth > 0
                     self.lock.unlock()
                     if foregroundPaused { return }
+                    if let storageError = ExportDiskSpace.storageError(after: error) {
+                        self.lock.lock()
+                        self.backgroundStorageFailure = storageError
+                        self.lock.unlock()
+                        self.log("Background prefetch stopped — \(storageError.localizedDescription)")
+                        return
+                    }
                     let delaySec = Self.backgroundRetryDelaysSeconds[
                         min(attempt, Self.backgroundRetryDelaysSeconds.count - 1)
                     ]
@@ -1468,21 +1507,6 @@ final class WebDAVTempFileDownload: @unchecked Sendable {
         defer { lock.unlock() }
         guard exportWindowStart == range.start else { return 0 }
         return max(0, exportWindowContiguousEnd - range.start)
-    }
-
-    static func ensureFreeDiskSpace(forBytes needed: Int64) throws {
-        let path = ExportPaths.exportDiskSpaceCheckDirectory.path
-        guard let attrs = try? FileManager.default.attributesOfFileSystem(forPath: path),
-              let freeNumber = attrs[.systemFreeSize] as? NSNumber else {
-            return
-        }
-        let free = freeNumber.int64Value
-        let margin: Int64 = 128 * 1024 * 1024
-        let reserveCap: Int64 = 900 * 1024 * 1024
-        let reserve = min(needed, reserveCap) + margin
-        if free < reserve {
-            throw SegmentExporterError.insufficientDiskSpace(needed: reserve, available: max(0, free))
-        }
     }
 
     static func fetchRemoteRange(

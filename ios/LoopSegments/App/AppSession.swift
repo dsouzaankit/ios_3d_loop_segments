@@ -365,7 +365,8 @@ final class AppSession: ObservableObject {
                 LANExportSourceDisplay.clearActive()
                 // Stop may have raced ahead of coordinator idle — keep trying to start the next queued item.
                 schedulePendingQueueDrain()
-            } else if let directLink, pausedGeneration != generation, !(error is CancellationError) {
+            } else if let directLink, pausedGeneration != generation, !(error is CancellationError),
+                      !ExportDiskSpace.isStorageFull(error) {
                 LANExportSourceDisplay.clearActive()
                 queuePathExport(insteadOf: directLink, error: error)
             } else if ResumeStore.shared.exportWasInterrupted(for: item) {

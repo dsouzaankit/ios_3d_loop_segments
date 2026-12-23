@@ -2,12 +2,10 @@ import AVFoundation
 import CoreMedia
 import Foundation
 
-/// Disk checks and per-minute segment export (temp file, stream, mid-file, capped asset).
+/// Per-minute segment export (temp file, stream, mid-file, capped asset).
 extension SegmentExporter {
     /// Files above this or that do not fit on disk are exported by range reads (no full temp copy).
     static let streamOnlyThresholdBytes: Int64 = 1_500_000_000
-    static let diskMarginBytes: Int64 = 384 * 1024 * 1024
-    static let streamingWorkingSetBytes: Int64 = 700 * 1024 * 1024
 
     func publishValidatedSegment(
         minuteIndex: Int,
@@ -70,26 +68,6 @@ extension SegmentExporter {
             log("Segment \(finalURL.lastPathComponent) published (~60s cadence)")
         } else {
             log("DLNA slot \(finalURL.lastPathComponent) published (~60s wall-clock cadence)")
-        }
-    }
-
-    static func freeDiskBytes() -> Int64? {
-        let path = ExportPaths.exportDiskSpaceCheckDirectory.path
-        guard let attrs = try? FileManager.default.attributesOfFileSystem(forPath: path),
-              let freeNumber = attrs[.systemFreeSize] as? NSNumber else {
-            return nil
-        }
-        return freeNumber.int64Value
-    }
-
-    static func ensureExportDiskSpace(fileBytes: Int64, lanPrefetchToEOF: Bool = false) throws {
-        guard let free = freeDiskBytes() else { return }
-        let budget = lanPrefetchToEOF
-            ? max(fileBytes, 0)
-            : min(max(fileBytes, 0), streamingWorkingSetBytes)
-        let needed = budget + diskMarginBytes
-        guard free >= needed else {
-            throw SegmentExporterError.insufficientDiskSpace(needed: needed, available: max(0, free))
         }
     }
 
@@ -957,6 +935,7 @@ extension SegmentExporter {
     static func shouldTryExportSessionAfterHTTPSManualFailure(_ error: Error) -> Bool {
         if case SegmentExporterError.cancelled = error { return false }
         if case SegmentExporterError.readerInterrupted = error { return false }
+        if ExportDiskSpace.isStorageFull(error) { return false }
         return true
     }
 }

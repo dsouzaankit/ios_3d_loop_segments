@@ -129,6 +129,7 @@ extension SegmentExporter {
 
     /// Per-minute failsafe: keep dense-filling the sparse temp and serving it on LAN; do not abort the whole export.
     static func shouldSkipMinuteAndContinue(after error: Error) -> Bool {
+        if ExportDiskSpace.isStorageFull(error) { return false }
         if let exportError = error as? SegmentExporterError {
             switch exportError {
             case .cancelled, .paused, .readerInterrupted, .seekPastEnd, .noVideoTrack,
@@ -144,6 +145,7 @@ extension SegmentExporter {
     }
 
     static func shouldStreamFallback(after error: Error) -> Bool {
+        if ExportDiskSpace.isStorageFull(error) { return false }
         if let exportError = error as? SegmentExporterError {
             switch exportError {
             case .readerSetupFailed, .segmentOutputTooSmall:

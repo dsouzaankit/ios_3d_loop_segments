@@ -526,6 +526,10 @@ extension SegmentExporter {
                 if isCancelled() || error is CancellationError {
                     throw SegmentExporterError.cancelled
                 }
+                if let storageError = ExportDiskSpace.storageError(after: error) {
+                    logHandler("Vanilla download stopped — \(storageError.localizedDescription) Partial file kept for resume.")
+                    throw storageError
+                }
                 vanillaFailure = error
                 logHandler("Vanilla download failed — \(error.localizedDescription)")
                 if let partial = await finishRecoveryWithPartialVanillaIfPossible(

@@ -142,12 +142,11 @@ enum URLMediaDownload {
             throw DownloadError.incomplete(expected: expected, got: tempSize)
         }
 
-        try WebDAVTempFileDownload.ensureFreeDiskSpace(forBytes: tempSize)
         ExportPaths.ensureDownloadsDirectory()
         if fm.fileExists(atPath: destinationURL.path) {
             try fm.removeItem(at: destinationURL)
         }
-        try fm.copyItem(at: tempURL, to: destinationURL)
+        try fm.moveItem(at: tempURL, to: destinationURL)
         log(
             "URL download — GET \(http.statusCode) finished → \(destinationURL.lastPathComponent) " +
                 "(\(formatBytes(tempSize)))"
