@@ -5,11 +5,24 @@
 #
 # The PC cannot switch an iPhone's Wi-Fi. It switches its own Bluetooth off and on (Restart-PcBluetooth.ps1);
 # the iPhone's automation for that disconnect runs the shortcut 'Reset WiFi', which first asks this PC
-# (http://<pc-name>.local:18769/wifi-reset) and goes on only when the answer is 'yes'. The PC listens there only
+# (http://wifiresetter-pc.local:18769/wifi-reset, PcMdnsName.ps1; this PC's own .local name works too) and goes on only when the answer is 'yes'. The PC listens there only
 # during a reset, says 'yes' once, and only to the phone's address. So any other Bluetooth disconnect
 # (out of range, PC asleep) resets nothing.
 
 $script:PhoneWifiResetPort = 18769
+$script:PhoneWifiResetDefaultName = 'wifiresetter-pc.local'
+. (Join-Path $PSScriptRoot 'PcMdnsName.ps1')
+
+# The .local name to answer to: questPhoneWifiResetterPcName, else the default (also when it is not a valid one).
+function Get-PhoneWifiResetName {
+    param($Config)
+    $name = ''
+    if ($Config -and $Config.Contains('questPhoneWifiResetterPcName')) { $name = ([string]$Config['questPhoneWifiResetterPcName']).Trim().TrimEnd('.').ToLowerInvariant() }
+    if (-not $name) { return $script:PhoneWifiResetDefaultName }
+    if ($name -match '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.local$') { return $name }
+    Write-QuestLog "Phone Wi-Fi reset: questPhoneWifiResetterPcName '$name' is not a <name>.local name - using $($script:PhoneWifiResetDefaultName)."
+    return $script:PhoneWifiResetDefaultName
+}
 
 # What the Quest gets from <PhoneHost>:<Port>:
 #   up           the page answers
@@ -112,7 +125,7 @@ function Get-PhoneForWifiReset {
 
 # Have the phone reset its Wi-Fi and wait until the Quest gets the page from it. Returns $true then.
 function Invoke-PhoneWifiReset {
-    param([string] $DeviceSerial, [string] $PhoneHost, [int] $Port, [int] $AskTimeoutSec = 45, [int] $BackTimeoutSec = 60)
+    param([string] $DeviceSerial, [string] $PhoneHost, [int] $Port, [int] $AskTimeoutSec = 45, [int] $BackTimeoutSec = 60, [string] $Name = $script:PhoneWifiResetDefaultName)
     $phone = Get-PhoneForWifiReset
     if (-not $phone) { return $false }
     $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Any, $script:PhoneWifiResetPort)
@@ -120,6 +133,7 @@ function Invoke-PhoneWifiReset {
         Write-QuestLog "Phone Wi-Fi reset: port $($script:PhoneWifiResetPort) is in use on this PC - not started."
         return $false
     }
+    $mdns = Open-PcMdnsName -Name $Name -PeerHost $PhoneHost
     try {
         Write-QuestLog "Phone Wi-Fi reset: switching this PC's Bluetooth off and on, so '$phone' runs its Reset WiFi shortcut."
         $bt = Start-PcBluetoothRestart
@@ -129,6 +143,7 @@ function Invoke-PhoneWifiReset {
         $btChecked = $false
         while ($true) {
             $now = [DateTime]::UtcNow
+            Invoke-PcMdnsReplies -Responder $mdns
             if (Invoke-PhoneWifiResetReplies -Listener $listener -PhoneHost $PhoneHost -Allow ($null -eq $asked)) {
                 $asked = [DateTime]::UtcNow
                 Write-QuestLog ("Phone Wi-Fi reset: the phone asked after {0:0} s - its Wi-Fi goes off and on now." -f ($asked - $start).TotalSeconds)
@@ -142,7 +157,7 @@ function Invoke-PhoneWifiReset {
             }
             if ($null -eq $asked) {
                 if (($now - $start).TotalSeconds -ge $AskTimeoutSec) {
-                    Write-QuestLog "Phone Wi-Fi reset: the phone did not ask within $AskTimeoutSec s. Check its Bluetooth automation, and that Reset WiFi asks http://$($env:COMPUTERNAME.ToLowerInvariant()).local:$($script:PhoneWifiResetPort)/wifi-reset. By hand: turn the phone's Wi-Fi off and on."
+                    Write-QuestLog "Phone Wi-Fi reset: the phone did not ask within $AskTimeoutSec s. Check its Bluetooth automation, and that Reset WiFi asks http://$($Name):$($script:PhoneWifiResetPort)/wifi-reset$(if ($mdns -and $mdns.Answered) { ' (it did look that name up)' }). By hand: turn the phone's Wi-Fi off and on."
                     return $false
                 }
             } elseif (($now - $asked).TotalSeconds -ge 8) {
@@ -161,15 +176,15 @@ function Invoke-PhoneWifiReset {
                     return $false
                 }
             }
-            Start-Sleep -Milliseconds 300
+            Start-Sleep -Milliseconds 200
         }
-    } finally { $listener.Stop() }
+    } finally { $listener.Stop(); Close-PcMdnsName -Responder $mdns }
 }
 
 # After a failed open of -PageUrl: find out why, reset the phone's Wi-Fi if that is the fault. Returns $true
 # when the page is worth opening once more. The last log line says why not (the button shows it).
 function Invoke-QuestPhoneRecovery {
-    param([string] $DeviceSerial, [string] $PageUrl, [scriptblock] $OnReset = $null)
+    param([string] $DeviceSerial, [string] $PageUrl, [scriptblock] $OnReset = $null, $Config = $null)
     $u = [Uri]$PageUrl
     $reach = Get-QuestPhoneReach -DeviceSerial $DeviceSerial -PhoneHost $u.Host -Port $u.Port
     switch ($reach) {
@@ -184,5 +199,5 @@ function Invoke-QuestPhoneRecovery {
     }
     Write-QuestLog "The Quest gets no answer from the phone ($($u.Host)) on this Wi-Fi."
     if ($OnReset) { & $OnReset }
-    return (Invoke-PhoneWifiReset -DeviceSerial $DeviceSerial -PhoneHost $u.Host -Port $u.Port)
+    return (Invoke-PhoneWifiReset -DeviceSerial $DeviceSerial -PhoneHost $u.Host -Port $u.Port -Name (Get-PhoneWifiResetName -Config $Config))
 }

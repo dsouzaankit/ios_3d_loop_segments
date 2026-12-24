@@ -1171,7 +1171,7 @@ Set-QuestOpenStatus 'opening'
 $opened = [bool](Open-QuestLanTab -DeviceSerial $w.Serial)
 if (-not $opened -and $ResetPhoneWifi -and -not ($script:Cfg -and $script:Cfg.Contains('questPhoneWifiReset') -and $script:Cfg.questPhoneWifiReset -eq $false)) {
     $again = $false
-    try { $again = [bool](Invoke-QuestPhoneRecovery -DeviceSerial $w.Serial -PageUrl $Url -OnReset { Set-QuestOpenStatus 'phonewifi' }) }
+    try { $again = [bool](Invoke-QuestPhoneRecovery -DeviceSerial $w.Serial -PageUrl $Url -Config $script:Cfg -OnReset { Set-QuestOpenStatus 'phonewifi' }) }
     catch { Write-QuestLog "Phone Wi-Fi reset: $($_.Exception.Message)" }
     Set-QuestOpenStatus 'opening'
     if ($again) { $opened = [bool](Open-QuestLanTab -DeviceSerial $w.Serial) }

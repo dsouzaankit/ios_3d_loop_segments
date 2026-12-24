@@ -73,6 +73,8 @@ function Get-DefaultLoopSegmentsWindowsSettings {
         # Open on Quest: the Quest gets no answer from the phone on the same Wi-Fi: have the phone switch its
         # Wi-Fi off and on (this PC's Bluetooth, the phone's 'Reset WiFi' shortcut), then open the page again.
         questPhoneWifiReset     = $true
+        # The .local name this PC answers to during that reset. Must match the URL in the 'Reset WiFi' shortcut.
+        questPhoneWifiResetterPcName = 'wifiresetter-pc.local'
         # deploy.ps1 USB install: Windows Wi-Fi profile to move the PC to while SideStore installs (off the
         # phoneLanHost subnet, with www). Empty = first saved profile in range that is off that subnet.
         ipaInstallWifiProfile   = ''

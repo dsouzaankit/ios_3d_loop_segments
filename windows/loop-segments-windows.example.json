@@ -21,6 +21,8 @@
   "questAdbExe": "",
   "questAdbRediscoverSec": 60,
   "questHistoryRetryMinutes": 120,
+  "questPhoneWifiReset": true,
+  "questPhoneWifiResetterPcName": "wifiresetter-pc.local",
   "questWifiOffOnExit": true,
   "ipaInstallWifiProfile": "",
   "questSendLanLogin": true,

@@ -238,13 +238,13 @@ adb -s <quest-serial> shell ping -c 4 <phoneLanHost>
 
 ### Automatic phone Wi-Fi reset
 
-For the fault above: when **Open on Quest** fails, the PC asks the headset what it gets from the phone. "No route to host" or no answer = the network fault, so the PC has the phone switch its Wi-Fi off and on, waits until the Quest gets the page, and opens it **once** more (about a minute; the button says *queued*). "Connection refused" or no reply = Loop Segments is not running on the phone: nothing is reset, the log says to open it. Nothing is reset on the iPhone hotspot, and a 3d_playlist_local workflow never resets the phone. A running export is not checked: the phone's Wi-Fi is off for about 5-15 s.
+For the fault above: when **Open on Quest** fails, the PC asks the headset what it gets from the phone. "No route to host" or no answer = the network fault, so the PC has the phone switch its Wi-Fi off and on, waits until the Quest gets the page, and opens it **once** more (about a minute; the button says *queued*). "Connection refused" or no reply = Loop Segments is not running on the phone: nothing is reset, the log says to open it. Nothing is reset on the iPhone hotspot, and a 3d_playlist_local workflow never resets the phone. A running export is not checked: the phone's Wi-Fi is off for about 5-20 s.
 
 The PC cannot switch an iPhone's Wi-Fi itself (pymobiledevice3's `set-wifi-power` has no effect on an unsupervised iPhone, iOS 26.5). Instead ([`PhoneWifiReset.ps1`](PhoneWifiReset.ps1)):
 
 1. The PC switches its own Bluetooth off for 6 s and on again ([`Restart-PcBluetooth.ps1`](Restart-PcBluetooth.ps1), no admin rights). Other Bluetooth devices on the PC drop out too.
 2. The iPhone's automation for that disconnect runs the shortcut `Reset WiFi`. No USB cable; works while the phone is locked.
-3. The shortcut asks `http://<pc-name>.local:18769/wifi-reset` and goes on only on the answer `yes`. The PC listens there only during a reset, says `yes` once, and only to the phone's address, so any other disconnect (out of range, PC asleep) resets nothing.
+3. The shortcut asks `http://wifiresetter-pc.local:18769/wifi-reset` and goes on only on the answer `yes`. The PC listens there only during a reset, says `yes` once, and only to the phone's address, so any other disconnect (out of range, PC asleep) resets nothing.
 
 Tested 2026-12-24 with `EDNA` working: the phone found the PC by its `.local` name and asked 17 s after the toggle, its Wi-Fi was off for about 6 s and it came back at the same address, 26 s in all. An earlier run without the question to the PC worked with the phone locked. With the Quest, starting from a pretend failed open: 45 s from the failure to the page open and signed in on the headset. **Real fault, same day at 15:27** (**Open on Quest** button, no test code): the page did not load and the Quest got no answer from the phone; the phone asked the PC 2 s after the toggle, the Quest reached it again 11 s after the toggle, and the page was open and signed in 30 s after the failure. So the phone does reach the PC by its `.local` name during the fault.
 
@@ -252,14 +252,14 @@ Tested 2026-12-24 with `EDNA` working: the phone found the PC by its `.local` na
 
 1. Pair it with this PC (Phone Link > iPhone). **Settings > Bluetooth** must show the PC as *Connected*.
 2. **Shortcuts** > new shortcut, named `Reset WiFi`:
-   1. **Get Contents of URL**: `http://<pc-name>.local:18769/wifi-reset` (this PC's name in lower case, e.g. `ankit-s5406s.local`)
+   1. **Get Contents of URL**: `http://wifiresetter-pc.local:18769/wifi-reset` (the same on every PC; `questPhoneWifiResetterPcName`)
    2. **Get Text from Input**: *Contents of URL* (without it, **If** only offers *has any value*, which is also true for `no`)
    3. **If** *Text* **is** `yes`
    4. **Set Wi-Fi** Off, **Wait** 5 seconds, **Set Wi-Fi** On
    5. **End If**
-3. **Automation** > **Bluetooth** > this PC > **Is Disconnected** > **Run Immediately** > run `Reset WiFi`.
+3. **Automation** > **Bluetooth** > this PC > **Is Disconnected** only > **Run Immediately** > run `Reset WiFi`. Leave **Is Connected** unticked: the shortcut would run a second time when Bluetooth comes back. The PC answers that with `no` or not at all, so nothing is reset, but it can show a needless "could not connect" message, also each time the phone comes back into range.
 
-Use the `.local` name, not the PC's address, which can change. The PC answers to it itself (mDNS). The plain name without `.local` does not work on `EDNA`: only the router knows it, and `EDNA` gives devices the internet provider's DNS servers. When the phone does not ask, the log shows the URL the shortcut should use. On other disconnects the PC does not listen, so the shortcut stops with a "could not connect" message; that is expected.
+`wifiresetter-pc.local` is whichever PC is doing the reset: it answers to that name only during a reset and only to the phone ([`PcMdnsName.ps1`](PcMdnsName.ps1)), so a renamed or second PC needs no change in the shortcut, only its own pairing and automation. The PC's own name (`<pc-name>.local`) works too; its address does not last. Tested from the iPhone 2026-12-24 with `EDNA` working: it looked the name up, asked 23 s after the toggle, Wi-Fi off for about 17 s, 43 s in all. Not yet seen during the real fault (the 15:27 recovery used the PC's own name). The plain name without `.local` does not work on `EDNA`: only the router knows it, and `EDNA` gives devices the internet provider's DNS servers. When the phone does not ask, the log shows the URL the shortcut should use. On other disconnects the PC does not listen, so the shortcut stops with a "could not connect" message; that is expected.
 
 **Bluetooth is the weak link.** An iPhone that is paired but not connected: the PC restarts its Bluetooth once and gives the phone 30 s to reconnect. Still not connected: the log says to turn the phone's Wi-Fi off and on by hand.
 
@@ -299,6 +299,7 @@ Log: `%TEMP%\loopsegments-quest-lantab.log`.
 | `questClearHistoryOnExit` | `true` | Companion close: delete the Quest Browser history entries on the phone LAN page, the control page and every page in quest_tools' shared origin list (other history is kept) |
 | `hotspotScreenOnQuestOpen` | `true` | Open on Quest on the USB tether: show the iPhone's Personal Hotspot screen first (step 0 of [Open on Quest](#open-on-quest-normal-tab-signed-in)) |
 | `questPhoneWifiReset` | `true` | Open on Quest: the Quest gets no answer from the phone: have the phone switch its Wi-Fi off and on, then open the page once more ([Automatic phone Wi-Fi reset](#automatic-phone-wi-fi-reset)) |
+| `questPhoneWifiResetterPcName` | `"wifiresetter-pc.local"` | The `.local` name this PC answers to during that reset. Change it here and in the `Reset WiFi` shortcut's URL together |
 | `questWifiOffOnExit` | `true` | Companion close: open Settings > Wi-Fi, then switch the headset's Wi-Fi off as the last step (see [Wi-Fi off at close](#wi-fi-off-at-close)) |
 | `questHistoryRetryMinutes` | `120` | The quit could not delete the history (headset not worn / not on adb): a background helper deletes it once the headset is worn, for up to this many minutes. `0` = off |
 | `questClearHistoryFallback` | `"day"` | If that selective delete fails (at quit or in the after-quit helper): clear **all** history from this range instead (`hour`, `day`, `week`, `fourweeks`, `all`; `none` = no fallback) |
