@@ -180,7 +180,7 @@ py -3.12 -m pip install -U pymobiledevice3
 # Phone: Settings → Privacy & Security → Developer Mode → On
 # Unlock phone, then:
 .\usb\Launch-LoopSegmentsViaUsb.ps1
-# If Developer Disk Image is already mounted:
+# Skip the up-front Developer Disk Image check (faster; still mounted if the core-device fallback needs it):
 .\usb\Launch-LoopSegmentsViaUsb.ps1 -SkipMount
 ```
 
@@ -196,7 +196,7 @@ py -3.12 -m pip install -U pymobiledevice3
 | “already mounted” | Harmless — DDI is up; script skips remount (or use `-SkipMount`) |
 | Background launch | **Not supported** — USB launch opens/foregrounds the app (DVT **`--no-kill-existing`** unless `-ForceRelaunch`); lock only after Keep Alive is running (app setting) |
 | Kill / stop LAN | USB Home leaves Keep Alive (and `:8765`) running. To stop the LAN page from the PC: `usb\Kill-LoopSegmentsViaUsb.ps1` (DVT kill). Foreground-only kill remains in `Probe-LoopSegmentsForeground.py --kill` (SideStore prep) |
-| iOS 17+ / 26 launch | Tries **`dvt launch --userspace --no-kill-existing`** first (no admin). `core-device --userspace` RSD handshake timeouts are collapsed to one line and the next method is tried. If DVT also fails: elevated `py -3.12 -m pymobiledevice3 remote tunneld`, then `.\usb\Launch-LoopSegmentsViaUsb.ps1 -UseTunneld -SkipMount` |
+| iOS 17+ / 26 launch | Tries **`dvt launch --userspace --no-kill-existing`** first (no admin). DVT needs no Developer Disk Image on iOS 26; the `core-device --userspace` fallback does (“Failed to start service” without it), so the script mounts it first if it is missing, even with `-SkipMount`. `core-device` may restart a running app (ending an export). A failed method's traceback is collapsed to one `skipped (<actual error>)` line and the next is tried. If all fail: elevated `py -3.12 -m pymobiledevice3 remote tunneld`, then `.\usb\Launch-LoopSegmentsViaUsb.ps1 -UseTunneld -SkipMount` |
 
 <a id="iphone-usb-tethering-personal-hotspot-over-usb"></a>
 
@@ -224,14 +224,14 @@ The app only opens `shortcuts://run-shortcut` links whose shortcut name starts w
 | "Charger is Connected" automation | Automation > Charger > Is Connected > Run Immediately > Set Personal Hotspot On | No PC step at all, but it also fires on any wall charger, and the PC does not decide when |
 | Leave Personal Hotspot on | "Allow Others to Join" stays on; at companion start its SSID is in range, so the PC joins it with no shortcut | The unplug automation below turns it off again, and the Wi-Fi name still stops being advertised with no client joined (the Hotspot screen is still needed for the Quest) |
 
-**Once, on the iPhone: create the `Hotspot Screen On` and `Hotspot Off Unless Held` shortcuts**
+**Once, on the iPhone: create the `Hotspot Screen On`, `Hotspot Off Unless Held` and `Save Hotspot Hold` shortcuts**
 
 1. Open **Shortcuts** > **Shortcuts** tab > **+** (new shortcut).
 2. Search actions for **Personal Hotspot** and add **Set Personal Hotspot**. Leave it as *Turn Personal Hotspot **On***.
 3. Add **Open URLs** after it, URL `prefs:root=INTERNET_TETHERING` (the Personal Hotspot screen). No **Go to Home Screen** here: the screen has to stay open (below); the PC sends the phone Home itself once a client has joined.
 4. Tap the name at the top and rename it to exactly **`Hotspot Screen On`** (the scripts open `shortcuts://run-shortcut?name=Hotspot%20Screen%20On`; the name must match, spaces included). Tap **Done**.
-5. Add `Hotspot Off Unless Held` (iCloud link in [env_setup/ios_3d_loop_segments](../../env_setup/ios_3d_loop_segments/README.md) > **Add Shortcut**; steps to build it by hand: [windows_tools](https://github.com/dsouzaankit/windows_tools) README, *Set-HotspotHold.ps1*), named exactly **`Hotspot Off Unless Held`**. It turns Hotspot off unless `hotspot_hold.txt` says a session on the PC still uses it. Only the unplug automation below runs it; nothing on the PC does.
-6. Run each once by hand, and allow anything iOS asks for, so the USB runs don't stop on a prompt.
+5. Add `Hotspot Off Unless Held` (iCloud link in [env_setup/ios_3d_loop_segments](../../env_setup/ios_3d_loop_segments/README.md) > **Add Shortcut**; steps to build it by hand: [windows_tools](https://github.com/dsouzaankit/windows_tools) README, *Set-HotspotHold.ps1*), named exactly **`Hotspot Off Unless Held`**. It turns Hotspot off unless `hotspot_hold.txt` says a session on the PC still uses it. Only the unplug automation below runs it; nothing on the PC does. Then add `Save Hotspot Hold` (link in the same place) and its **Bluetooth** automation, which bring that file to the phone within seconds; steps: the same *Set-HotspotHold.ps1* section. The Quest's `Reset WiFi` shortcut is separate: [quest/README.md](quest/README.md), *Automatic phone Wi-Fi reset*.
+6. Run each once by hand (`Save Hotspot Hold` then says it could not connect, since the PC only answers during a change; that is expected), and allow anything iOS asks for, so the USB runs don't stop on a prompt.
 7. Make sure **Settings > Personal Hotspot** works on your carrier plan.
 
 **Or import `Hotspot Screen On`** instead of steps 1–4: signed export and iCloud link in [env_setup/ios_3d_loop_segments](../../env_setup/ios_3d_loop_segments/README.md) (keep the name; still do steps 5–7). Re-exports go there too.
