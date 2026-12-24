@@ -232,6 +232,8 @@ adb -s <quest-serial> shell ping -c 4 <phoneLanHost>
 
 **Fix:** move the phone, Quest and PC to `ATT-WIFI-5pmY_5GHz` or the iPhone hotspot, and forget `EDNA` on the headset so it does not rejoin by itself (it has done so mid-session when the hotspot dropped). The advice above against forgetting a network is about `ATT-WIFI-3pKe`, not `EDNA`. If you have to stay on `EDNA`, **turn the phone's Wi-Fi off and on**: on 2026-12-24 at 11:42 that brought back both PC → phone and Quest → phone (6 of 6 pings, LAN page answers). How long it lasts is not known. Reconnecting the Quest's Wi-Fi did not help; restarting the router's Wi-Fi has not been tested.
 
+**The Quest then asks for credentials:** cancel the prompt and click **Open on Quest** again; it reuses the tab and signs in. The tab left by the failed open never signed in, because the phone was unreachable when the login was sent, so reloading it (or opening the address by hand) loads the page without the login. To type it instead: `admin` / the app password.
+
 ### Test
 
 With the headset awake, from `windows\`:
