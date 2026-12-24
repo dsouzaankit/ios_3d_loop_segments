@@ -2528,7 +2528,7 @@ function Test-CompanionPhoneBluetooth {
         # The hotspot hold (windows_tools) looks for the same phone.
         if ($cfg.phoneBluetoothName -and -not $env:WINDOWS_TOOLS_PHONE_NAME) { $env:WINDOWS_TOOLS_PHONE_NAME = [string]$cfg.phoneBluetoothName }
         . (Join-Path (Split-Path -Parent $PSScriptRoot) 'quest\PhoneWifiReset.ps1')
-        $r = Confirm-PhoneBluetooth -Config $cfg
+        $r = Confirm-PhoneBluetooth -PhoneName (Get-PhoneBluetoothNameSetting -Config $cfg) -PairedOnly
         if ($r.Ok) { Write-Host "[run] iPhone Bluetooth: $($r.Message)" }
         else {
             Write-Warning "[run] iPhone Bluetooth: $($r.Message)"

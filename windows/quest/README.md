@@ -238,11 +238,11 @@ adb -s <quest-serial> shell ping -c 4 <phoneLanHost>
 
 ### Automatic phone Wi-Fi reset
 
-For the fault above: when **Open on Quest** fails, the PC asks the headset what it gets from the phone. "No route to host" or no answer = the network fault, so the PC has the phone switch its Wi-Fi off and on, waits until the Quest gets the page, and opens it **once** more (about a minute; the button says *queued*). "Connection refused" or no reply = Loop Segments is not running on the phone: nothing is reset, the log says to open it. Nothing is reset on the iPhone hotspot, and a 3d_playlist_local workflow never resets the phone. A running export is not checked: the phone's Wi-Fi is off for about 5-20 s.
+For the fault above: when **Open on Quest** fails, the PC asks the headset what it gets from the phone. "No route to host" or no answer = the network fault, so the PC has the phone switch its Wi-Fi off and on, waits until the Quest gets the page, and opens it **once** more (about a minute; the button says *queued*). "Connection refused" or no reply = Loop Segments is not running on the phone: nothing is reset, the log says to open it. Nothing is reset on the iPhone hotspot. A 3d_playlist_local workflow does the same when the phone page it opens at start fails. A running export is not checked: the phone's Wi-Fi is off for about 5-20 s.
 
-The PC cannot switch an iPhone's Wi-Fi itself (pymobiledevice3's `set-wifi-power` has no effect on an unsupervised iPhone, iOS 26.5). Instead ([`PhoneWifiReset.ps1`](PhoneWifiReset.ps1)):
+The PC cannot switch an iPhone's Wi-Fi itself (pymobiledevice3's `set-wifi-power` has no effect on an unsupervised iPhone, iOS 26.5). Instead (windows_tools' [`lib\PhoneWifiReset.ps1`](../../../../windows_tools/lib/PhoneWifiReset.ps1), see its [README](../../../../windows_tools/README.md#iphone-wi-fi-reset); [`PhoneWifiReset.ps1`](PhoneWifiReset.ps1) here is the Quest side. Without windows_tools there is no reset, only a log line):
 
-1. The PC switches its own Bluetooth off for 6 s and on again ([`Restart-PcBluetooth.ps1`](Restart-PcBluetooth.ps1), no admin rights). Other Bluetooth devices on the PC drop out too.
+1. The PC switches its own Bluetooth off for 6 s and on again ([`Restart-PcBluetooth.ps1`](../../../../windows_tools/lib/Restart-PcBluetooth.ps1), no admin rights). Other Bluetooth devices on the PC drop out too.
 2. The iPhone's automation for that disconnect runs the shortcut `Reset WiFi`. No USB cable; works while the phone is locked.
 3. The shortcut asks `http://wifiresetter-pc.local:18769/wifi-reset` and goes on only on the answer `yes`. The PC listens there only during a reset, says `yes` once, and only to the phone's address, so any other disconnect (out of range, PC asleep) resets nothing.
 
@@ -250,7 +250,7 @@ Tested 2026-12-24 with `EDNA` working: the phone found the PC by its `.local` na
 
 **Once, on the iPhone:**
 
-1. Pair it with this PC (Phone Link > iPhone). **Settings > Bluetooth** must show the PC as *Connected*.
+1. Pair it with this PC (Phone Link > iPhone). **Settings > Bluetooth** must list the PC; it need not stay *Connected*, the PC connects when needed.
 2. Open the [iCloud link for `Reset WiFi`](https://www.icloud.com/shortcuts/7abf0e232e834ff39deed374e92e232a) and tap **Add Shortcut**. If you changed `questPhoneWifiResetterPcName`, change the URL in it too. Or build it by hand, as a new shortcut named `Reset WiFi`:
    1. **Get Contents of URL**: `http://wifiresetter-pc.local:18769/wifi-reset` (the same on every PC; `questPhoneWifiResetterPcName`)
    2. **Get Text from Input**: *Contents of URL* (without it, **If** only offers *has any value*, which is also true for `no`)
@@ -259,9 +259,9 @@ Tested 2026-12-24 with `EDNA` working: the phone found the PC by its `.local` na
    5. **End If**
 3. **Automation** > **Bluetooth** > this PC > **Is Disconnected** only > **Run Immediately** > run `Reset WiFi`. Leave **Is Connected** unticked: the shortcut would run a second time when Bluetooth comes back. The PC answers that with `no` or not at all, so nothing is reset, but it can show a needless "could not connect" message, also each time the phone comes back into range.
 
-`wifiresetter-pc.local` is whichever PC is doing the reset: it answers to that name only during a reset and only to the phone ([`PcMdnsName.ps1`](PcMdnsName.ps1)), so a renamed or second PC needs no change in the shortcut, only its own pairing and automation. The PC's own name (`<pc-name>.local`) works too; its address does not last. Tested from the iPhone 2026-12-24 with `EDNA` working: it looked the name up, asked 23 s after the toggle, Wi-Fi off for about 17 s, 43 s in all. Not yet seen during the real fault (the 15:27 recovery used the PC's own name). The plain name without `.local` does not work on `EDNA`: only the router knows it, and `EDNA` gives devices the internet provider's DNS servers. When the phone does not ask, the log shows the URL the shortcut should use. On other disconnects the PC does not listen, so the shortcut stops with a "could not connect" message; that is expected.
+`wifiresetter-pc.local` is whichever PC is doing the reset: it answers to that name only during a reset and only to the phone ([`LocalNames.ps1`](../../../../windows_tools/lib/LocalNames.ps1)), so a renamed or second PC needs no change in the shortcut, only its own pairing and automation. The PC's own name (`<pc-name>.local`) works too; its address does not last. Tested from the iPhone 2026-12-24 with `EDNA` working: it looked the name up, asked 23 s after the toggle, Wi-Fi off for about 17 s, 43 s in all. Not yet seen during the real fault (the 15:27 recovery used the PC's own name). The plain name without `.local` does not work on `EDNA`: only the router knows it, and `EDNA` gives devices the internet provider's DNS servers. When the phone does not ask, the log shows the URL the shortcut should use. On other disconnects the PC does not listen, so the shortcut stops with a "could not connect" message; that is expected.
 
-**Bluetooth is the weak link.** An iPhone that is paired but not connected: the PC restarts its Bluetooth once and gives the phone 30 s to reconnect. Still not connected: the log says to turn the phone's Wi-Fi off and on by hand. The companion also checks this at every start (`[run] iPhone Bluetooth:`) and warns when the phone is not paired or, after one Bluetooth restart, not connected. Pairing itself has to be confirmed on the phone, so it is not automated. The check looks for `phoneBluetoothName`, or any iPhone when that is empty.
+**Bluetooth is the weak link.** An iPhone often is paired but not connected, and does not always reconnect by itself (seen 2026-12-25, also after a Bluetooth restart). So the PC connects to it ([`Connect-PhoneBluetooth.ps1`](../../../../windows_tools/lib/Connect-PhoneBluetooth.ps1), 1 to 2 s), and the iPhone closes that unused connection after about 6 s, so **Settings > Bluetooth** may show the PC as *Not Connected* in between. iOS can skip the automation for 2 minutes after a run that did not finish, so after a reset that got no answer, wait 2 minutes before the next try. If connecting fails, the PC restarts its Bluetooth once and tries again for up to 30 s. Still not connected: the log says to turn the phone's Wi-Fi off and on by hand. The companion checks at every start (`[run] iPhone Bluetooth:`) only that the phone is paired: a test connection would start the automations with nobody answering. Pairing itself has to be confirmed on the phone, so it is not automated. The check looks for `phoneBluetoothName`, or any iPhone when that is empty.
 
 **Checking it afterwards:** the log is `%TEMP%\loopsegments-quest-lantab.log`. The latest lines about a reset:
 
@@ -269,7 +269,7 @@ Tested 2026-12-24 with `EDNA` working: the phone found the PC by its `.local` na
 Select-String "$env:TEMP\loopsegments-quest-lantab.log" -Pattern 'Phone Wi-Fi reset|The Quest |did not load|Opened http' | Select-Object -Last 15 | ForEach-Object Line
 ```
 
-A recovery reads, in order: `did not load` > `The Quest gets no answer from the phone` > `switching this PC's Bluetooth off and on` > `the phone asked after ... s` > `the Quest reaches the phone again` > `Opened http://...`. If it stops earlier:
+A recovery reads, in order: `did not load` > `The Quest gets no answer from the phone` > `switching this PC's Bluetooth off and on` > `the phone asked after ... s` > `the phone is reachable again` > `Opened http://...`. If it stops earlier:
 
 | Last line | Meaning |
 |---|---|
