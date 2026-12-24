@@ -2508,7 +2508,7 @@ function Invoke-PauseRunningExportOnFinish {
 function Invoke-CompanionPcHolds {
     param([switch] $Hold)
     # Windows can join the iPhone hotspot by itself while the companion reaches the phone over a router.
-    # Then no hotspot hold: each change of its file opens Files on the phone. Release always runs.
+    # Then no hotspot hold: each change of it drops this PC's Bluetooth for a moment. Release always runs.
     $skipHotspot = ''
     if ($Hold) {
         $phoneHost = Get-LanConfigPhoneHost
@@ -2519,8 +2519,26 @@ function Invoke-CompanionPcHolds {
         -SkipRgbWebcam $(if ($KeepRgbWebcam) { '-KeepRgbWebcam' }) -SkipPcAwake $(if ($AllowPcSleep) { '-AllowPcSleep' })
 }
 
-# First finish step: end this companion's hotspot hold, so iCloud has the rest of the finish to bring
-# hotspot_hold.txt to the phone before the cable comes out (the unplug automation then turns Hotspot
+# The Wi-Fi reset after a failed Open on Quest and the hotspot hold both reach the phone through its Bluetooth
+# connection to this PC: say so at the start when it is missing. Never throws.
+function Test-CompanionPhoneBluetooth {
+    try {
+        $cfg = Get-LoopSegmentsWindowsSettings
+        if ($cfg.questPhoneWifiReset -eq $false -and [string](Get-LanConfigPhoneHost) -notlike '172.20.*') { return }
+        # The hotspot hold (windows_tools) looks for the same phone.
+        if ($cfg.phoneBluetoothName -and -not $env:WINDOWS_TOOLS_PHONE_NAME) { $env:WINDOWS_TOOLS_PHONE_NAME = [string]$cfg.phoneBluetoothName }
+        . (Join-Path (Split-Path -Parent $PSScriptRoot) 'quest\PhoneWifiReset.ps1')
+        $r = Confirm-PhoneBluetooth -Config $cfg
+        if ($r.Ok) { Write-Host "[run] iPhone Bluetooth: $($r.Message)" }
+        else {
+            Write-Warning "[run] iPhone Bluetooth: $($r.Message)"
+            Write-Host "[run] Without it: no automatic phone Wi-Fi reset, and the hotspot hold waits for iCloud." -ForegroundColor Yellow
+        }
+    } catch { Write-Warning "[run] iPhone Bluetooth check: $($_.Exception.Message)" }
+}
+
+# First finish step: end this companion's hotspot hold, so it is on the phone (by Bluetooth, else
+# iCloud) before the cable comes out (the unplug automation then turns Hotspot
 # off). The other holds are released at the end. Never throws.
 function Release-CompanionHotspotHold {
     try {
@@ -2910,6 +2928,8 @@ if (-not $DetachChromium) {
     }
 }
 
+# Before the holds: the hotspot hold goes to the phone by Bluetooth.
+if (-not $script:CompanionShutdownRequested) { Test-CompanionPhoneBluetooth }
 if (-not $script:CompanionShutdownRequested) { Invoke-CompanionPcHolds -Hold }
 if (-not $script:CompanionShutdownRequested) {
     try {

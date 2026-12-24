@@ -261,7 +261,7 @@ Tested 2026-12-24 with `EDNA` working: the phone found the PC by its `.local` na
 
 `wifiresetter-pc.local` is whichever PC is doing the reset: it answers to that name only during a reset and only to the phone ([`PcMdnsName.ps1`](PcMdnsName.ps1)), so a renamed or second PC needs no change in the shortcut, only its own pairing and automation. The PC's own name (`<pc-name>.local`) works too; its address does not last. Tested from the iPhone 2026-12-24 with `EDNA` working: it looked the name up, asked 23 s after the toggle, Wi-Fi off for about 17 s, 43 s in all. Not yet seen during the real fault (the 15:27 recovery used the PC's own name). The plain name without `.local` does not work on `EDNA`: only the router knows it, and `EDNA` gives devices the internet provider's DNS servers. When the phone does not ask, the log shows the URL the shortcut should use. On other disconnects the PC does not listen, so the shortcut stops with a "could not connect" message; that is expected.
 
-**Bluetooth is the weak link.** An iPhone that is paired but not connected: the PC restarts its Bluetooth once and gives the phone 30 s to reconnect. Still not connected: the log says to turn the phone's Wi-Fi off and on by hand.
+**Bluetooth is the weak link.** An iPhone that is paired but not connected: the PC restarts its Bluetooth once and gives the phone 30 s to reconnect. Still not connected: the log says to turn the phone's Wi-Fi off and on by hand. The companion also checks this at every start (`[run] iPhone Bluetooth:`) and warns when the phone is not paired or, after one Bluetooth restart, not connected. Pairing itself has to be confirmed on the phone, so it is not automated. The check looks for `phoneBluetoothName`, or any iPhone when that is empty.
 
 **Checking it afterwards:** the log is `%TEMP%\loopsegments-quest-lantab.log`. The latest lines about a reset:
 
@@ -317,6 +317,7 @@ Log: `%TEMP%\loopsegments-quest-lantab.log`.
 | `hotspotScreenOnQuestOpen` | `true` | Open on Quest on the USB tether: show the iPhone's Personal Hotspot screen first (step 0 of [Open on Quest](#open-on-quest-normal-tab-signed-in)) |
 | `questPhoneWifiReset` | `true` | Open on Quest: the Quest gets no answer from the phone: have the phone switch its Wi-Fi off and on, then open the page once more ([Automatic phone Wi-Fi reset](#automatic-phone-wi-fi-reset)) |
 | `questPhoneWifiResetterPcName` | `"wifiresetter-pc.local"` | The `.local` name this PC answers to during that reset. Change it here and in the `Reset WiFi` shortcut's URL together |
+| `phoneBluetoothName` | `""` | The iPhone's name in this PC's Bluetooth list (**Settings > General > About > Name** on the phone). Empty = any device with *iPhone* in its name |
 | `questWifiOffOnExit` | `true` | Companion close: open Settings > Wi-Fi, then switch the headset's Wi-Fi off as the last step (see [Wi-Fi off at close](#wi-fi-off-at-close)) |
 | `questHistoryRetryMinutes` | `120` | The quit could not delete the history (headset not worn / not on adb): a background helper deletes it once the headset is worn, for up to this many minutes. `0` = off |
 | `questClearHistoryFallback` | `"day"` | If that selective delete fails (at quit or in the after-quit helper): clear **all** history from this range instead (`hour`, `day`, `week`, `fourweeks`, `all`; `none` = no fallback) |

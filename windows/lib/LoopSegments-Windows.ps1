@@ -75,6 +75,8 @@ function Get-DefaultLoopSegmentsWindowsSettings {
         questPhoneWifiReset     = $true
         # The .local name this PC answers to during that reset. Must match the URL in the 'Reset WiFi' shortcut.
         questPhoneWifiResetterPcName = 'wifiresetter-pc.local'
+        # The iPhone's name in this PC's Bluetooth list, checked at companion start. '' = any iPhone.
+        phoneBluetoothName      = ''
         # deploy.ps1 USB install: Windows Wi-Fi profile to move the PC to while SideStore installs (off the
         # phoneLanHost subnet, with www). Empty = first saved profile in range that is off that subnet.
         ipaInstallWifiProfile   = ''

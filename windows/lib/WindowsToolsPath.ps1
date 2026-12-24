@@ -33,9 +33,9 @@ function Get-WindowsToolsScript {
     return $null
 }
 
-# At the end of a finish, when hotspot_hold.txt changed: open Files on the phone for a few seconds, so iOS
-# fetches it from iCloud before the cable comes out, then go back to the app in front. Other changes do this
-# by themselves (windows_tools\Set-HotspotHold.ps1 -RefreshPhone; shared with the playlist workflows).
+# At the end of a finish: when the phone has not saved the ended hotspot hold yet, send it once more by
+# Bluetooth (windows_tools\Set-HotspotHold.ps1 -RefreshPhone; shared with the playlist workflows). Every
+# change is sent by itself first, so usually there is nothing left to do.
 # Never throws.
 function Update-PhoneHotspotHold {
     param([string] $Prefix = '[run] ')

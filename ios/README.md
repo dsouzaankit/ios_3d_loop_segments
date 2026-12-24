@@ -651,7 +651,6 @@ curl.exe -u "admin:<password>" -X POST "http://<phone-ip>:8765/keep_alive.json" 
 
 4. **Start the PC companion before SOCKS.** With the iPhone on USB, the companion (when the LAN page is down or pCloud is not signed in), LAN recovery and `deploy.ps1` can bring Loop Segments to the front, which quits SOCKS. Start SOCKS again afterwards.
 5. **Avoid Low Power Mode** and other audio apps; either can end Keep Alive.
-6. **A hotspot hold can quit SOCKS.** With the iPhone on USB and unlocked, each change of `hotspot_hold.txt` opens Files on the phone for a few seconds, which quits SOCKS. While this PC's Wi-Fi is on the iPhone hotspot that is about every 20 min, for the companion (only when its phone address is `172.20.x.x`) and any playlist workflow; also when the hold starts or ends, and when you toggle it by hand. Unplug the cable to avoid it (the unplug automation may then turn Hotspot off), or start SOCKS again afterwards. Details: [windows_tools](https://github.com/dsouzaankit/windows_tools) README, *Set-HotspotHold.ps1*.
 
 **Check:** `http://<phone-ip>:8765/` shows Loop Segments and `http://<phone-ip>:8766/` shows "SOCKS Proxy Debug". If Loop Segments does get suspended, companion Downloads wait in the [pCloud inbox](../DESIGN.md#pcloud-inbox-companion--phone) until you next open it.
 

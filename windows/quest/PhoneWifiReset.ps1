@@ -11,6 +11,7 @@
 
 $script:PhoneWifiResetPort = 18769
 $script:PhoneWifiResetDefaultName = 'wifiresetter-pc.local'
+$script:PhoneBluetoothName = ''   # phoneBluetoothName: only this phone; '' = any whose name has 'iPhone'
 . (Join-Path $PSScriptRoot 'PcMdnsName.ps1')
 
 # The .local name to answer to: questPhoneWifiResetterPcName, else the default (also when it is not a valid one).
@@ -43,12 +44,55 @@ function Get-QuestPhoneReach {
     return 'unknown'
 }
 
+# phoneBluetoothName from -Config. Straight and curly apostrophes count as the same.
+function Set-PhoneBluetoothName {
+    param($Config)
+    $script:PhoneBluetoothName = if ($Config -and $Config.Contains('phoneBluetoothName')) { ([string]$Config['phoneBluetoothName']).Trim() } else { '' }
+}
+
+function Test-PhoneBluetoothName {
+    param([string] $Name)
+    if (-not $script:PhoneBluetoothName) { return $Name -match 'iPhone' }
+    return ($Name.Trim() -replace "[\u2018\u2019]", "'") -eq ($script:PhoneBluetoothName -replace "[\u2018\u2019]", "'")
+}
+
+# For the companion's start: is the iPhone paired and connected? Paired but not connected: restart this PC's
+# Bluetooth once and wait for it. Pairing itself has to be confirmed on the phone. Ok and one line of text.
+function Confirm-PhoneBluetooth {
+    param($Config, [int] $ReconnectSec = 20)
+    Set-PhoneBluetoothName -Config $Config
+    $phones = @(Get-PcBluetoothIphone)
+    if ($phones.Count) { return [pscustomobject]@{ Ok = $true; Message = "$($phones[0]) is connected." } }
+    $paired = @(Get-PcBluetoothIphone -Paired)
+    if (-not $paired.Count) {
+        $what = 'no iPhone is paired with this PC'
+        if ($script:PhoneBluetoothName) {
+            $what = "'$($script:PhoneBluetoothName)' (phoneBluetoothName) is not paired with this PC"
+            $script:PhoneBluetoothName = ''
+            $others = @(Get-PcBluetoothIphone -Paired)
+            if ($others.Count) { return [pscustomobject]@{ Ok = $false; Message = "$what, but '$($others -join "', '")' is. Renamed? Then change phoneBluetoothName." } }
+        }
+        return [pscustomobject]@{ Ok = $false; Message = "$what. Pair it: Phone Link > iPhone, and confirm on the phone." }
+    }
+    $bt = Start-PcBluetoothRestart
+    if ($bt.WaitForExit(40000) -and $bt.ExitCode -ne 0) {
+        return [pscustomobject]@{ Ok = $false; Message = "$($paired[0]) is paired but not connected: $($bt.StandardOutput.ReadToEnd().Trim())." }
+    }
+    $until = [DateTime]::UtcNow.AddSeconds($ReconnectSec)
+    while ([DateTime]::UtcNow -lt $until) {
+        $phones = @(Get-PcBluetoothIphone)
+        if ($phones.Count) { return [pscustomobject]@{ Ok = $true; Message = "$($phones[0]) is connected, after restarting this PC's Bluetooth." } }
+        Start-Sleep -Seconds 1
+    }
+    return [pscustomobject]@{ Ok = $false; Message = "$($paired[0]) is paired but did not connect. On the phone: Settings > Bluetooth > tap this PC." }
+}
+
 # Names of the iPhones connected to this PC by Bluetooth now (-Paired: also those not connected).
 function Get-PcBluetoothIphone {
     param([switch] $Paired)
     $key = '{83DA6326-97A6-4088-9453-A1923F573B29} 15'   # DEVPKEY_Device_IsConnected
     $names = foreach ($d in @(Get-PnpDevice -Class Bluetooth -PresentOnly -ErrorAction SilentlyContinue)) {
-        if ($d.InstanceId -notmatch '^BTH(ENUM|LE)\\DEV_' -or [string]$d.FriendlyName -notmatch 'iPhone') { continue }
+        if ($d.InstanceId -notmatch '^BTH(ENUM|LE)\\DEV_' -or -not (Test-PhoneBluetoothName $d.FriendlyName)) { continue }
         if ($Paired) { [string]$d.FriendlyName; continue }
         $p = Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName $key -ErrorAction SilentlyContinue
         if ($p -and $p.Data -eq $true) { [string]$d.FriendlyName }
@@ -201,5 +245,6 @@ function Invoke-QuestPhoneRecovery {
     }
     Write-QuestLog "The Quest gets no answer from the phone ($($u.Host)) on this Wi-Fi."
     if ($OnReset) { & $OnReset }
+    Set-PhoneBluetoothName -Config $Config
     return (Invoke-PhoneWifiReset -DeviceSerial $DeviceSerial -PhoneHost $u.Host -Port $u.Port -Name (Get-PhoneWifiResetName -Config $Config))
 }

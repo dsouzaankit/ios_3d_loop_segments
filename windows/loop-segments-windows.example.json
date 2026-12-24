@@ -23,6 +23,7 @@
   "questHistoryRetryMinutes": 120,
   "questPhoneWifiReset": true,
   "questPhoneWifiResetterPcName": "wifiresetter-pc.local",
+  "phoneBluetoothName": "",
   "questWifiOffOnExit": true,
   "ipaInstallWifiProfile": "",
   "questSendLanLogin": true,
