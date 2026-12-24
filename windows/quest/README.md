@@ -246,7 +246,7 @@ The PC cannot switch an iPhone's Wi-Fi itself (pymobiledevice3's `set-wifi-power
 2. The iPhone's automation for that disconnect runs the shortcut `Reset WiFi`. No USB cable; works while the phone is locked.
 3. The shortcut asks `http://<pc-name>.local:18769/wifi-reset` and goes on only on the answer `yes`. The PC listens there only during a reset, says `yes` once, and only to the phone's address, so any other disconnect (out of range, PC asleep) resets nothing.
 
-Tested 2026-12-24 with `EDNA` working: the phone found the PC by its `.local` name and asked 17 s after the toggle, its Wi-Fi was off for about 6 s and it came back at the same address, 26 s in all. An earlier run without the question to the PC worked with the phone locked. **Not tested yet:** the whole chain during the real fault, including whether the phone reaches the PC then, and with the Quest.
+Tested 2026-12-24 with `EDNA` working: the phone found the PC by its `.local` name and asked 17 s after the toggle, its Wi-Fi was off for about 6 s and it came back at the same address, 26 s in all. An earlier run without the question to the PC worked with the phone locked. With the Quest, starting from a pretend failed open: 45 s from the failure to the page open and signed in on the headset. **Real fault, same day at 15:27** (**Open on Quest** button, no test code): the page did not load and the Quest got no answer from the phone; the phone asked the PC 2 s after the toggle, the Quest reached it again 11 s after the toggle, and the page was open and signed in 30 s after the failure. So the phone does reach the PC by its `.local` name during the fault.
 
 **Once, on the iPhone:**
 
