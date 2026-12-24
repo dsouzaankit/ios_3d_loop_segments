@@ -206,11 +206,21 @@ Seen 2026-12-23 / 24, all three on `EDNA`:
 
 | Path | Result |
 |------|--------|
-| PC → phone | Ping fine, LAN page answers (HTTP 401 = its login prompt) |
+| PC → phone | Ping fine, LAN page answers (HTTP 401 = its login prompt), but only while the PC has the phone's address saved (below) |
 | Quest → PC, Quest → router | Ping fine, so adb, the control page and 3d_playlist_local's XR page (served by the PC) all work |
 | Quest → phone | 0 of 20 pings, port 8765 `No route to host`, `ip neigh` on the Quest shows the phone as `FAILED` |
 
-The Quest gets no ARP reply from the phone. The likely cause is the router not passing traffic between those two devices (a stale Wi-Fi association or client isolation); which one is not confirmed.
+The Quest gets no ARP reply from the phone ("who has this address?", a broadcast), so it never contacts the app. **Likely cause: broadcasts on `EDNA` do not reach the phone.** The PC only seemed fine because it still had the phone's address saved: on 2026-12-24 at about 11:30, `arp -d` made it forget the address, and from then on the PC could not reach the phone either (ping timed out, LAN page dead, address entry `Incomplete`), while it still reached the router and the Quest. So it is not specific to the Quest, and the PC can lose the phone (and **L:**) on `EDNA` too.
+
+Reconnecting the phone's Wi-Fi cleared it for both. That fits a phone left with an out-of-date Wi-Fi group key (the shared key for broadcasts; direct traffic uses another key), but this is not confirmed, nor is whether the router or the phone is at fault. The app was running throughout: it answered over USB while Wi-Fi lookups failed. Ordinary client isolation does not fit: it would also block Quest → PC. A stale connection on the Quest is unlikely: the fault was back at 11:22 after the Quest's Wi-Fi had been off since 01:13.
+
+To repeat the test (administrator PowerShell; not during an export or while **L:** is in use, because it cuts PC → phone when the fault is there):
+
+```powershell
+arp -d <phoneLanHost>; ping -n 4 <phoneLanHost>
+```
+
+With Clash / Mihomo running, a failed lookup shows as `Request timed out` rather than `Destination host unreachable`; `Get-NetNeighbor -IPAddress <phoneLanHost>` shows `Incomplete`.
 
 **What it breaks:** everything the Quest loads straight from the phone: Open on Quest, the phone's `/xr` page and SKYBOX over WebDAV.
 
@@ -220,7 +230,7 @@ The Quest gets no ARP reply from the phone. The likely cause is the router not p
 adb -s <quest-serial> shell ping -c 4 <phoneLanHost>
 ```
 
-**Fix:** move the phone, Quest and PC to `ATT-WIFI-5pmY_5GHz` or the iPhone hotspot, and forget `EDNA` on the headset so it does not rejoin by itself (it has done so mid-session when the hotspot dropped). The advice above against forgetting a network is about `ATT-WIFI-3pKe`, not `EDNA`. If `EDNA` is the only network there is, turning Wi-Fi off and on (phone, then Quest) or restarting the router's Wi-Fi may help; neither has been tested.
+**Fix:** move the phone, Quest and PC to `ATT-WIFI-5pmY_5GHz` or the iPhone hotspot, and forget `EDNA` on the headset so it does not rejoin by itself (it has done so mid-session when the hotspot dropped). The advice above against forgetting a network is about `ATT-WIFI-3pKe`, not `EDNA`. If you have to stay on `EDNA`, **turn the phone's Wi-Fi off and on**: on 2026-12-24 at 11:42 that brought back both PC → phone and Quest → phone (6 of 6 pings, LAN page answers). How long it lasts is not known. Reconnecting the Quest's Wi-Fi did not help; restarting the router's Wi-Fi has not been tested.
 
 ### Test
 
