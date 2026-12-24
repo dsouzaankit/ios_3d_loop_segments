@@ -251,7 +251,7 @@ Tested 2026-12-24 with `EDNA` working: the phone found the PC by its `.local` na
 **Once, on the iPhone:**
 
 1. Pair it with this PC (Phone Link > iPhone). **Settings > Bluetooth** must show the PC as *Connected*.
-2. **Shortcuts** > new shortcut, named `Reset WiFi`:
+2. Open the [iCloud link for `Reset WiFi`](https://www.icloud.com/shortcuts/7abf0e232e834ff39deed374e92e232a) and tap **Add Shortcut**. If you changed `questPhoneWifiResetterPcName`, change the URL in it too. Or build it by hand, as a new shortcut named `Reset WiFi`:
    1. **Get Contents of URL**: `http://wifiresetter-pc.local:18769/wifi-reset` (the same on every PC; `questPhoneWifiResetterPcName`)
    2. **Get Text from Input**: *Contents of URL* (without it, **If** only offers *has any value*, which is also true for `no`)
    3. **If** *Text* **is** `yes`
