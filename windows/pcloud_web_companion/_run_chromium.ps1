@@ -2537,9 +2537,8 @@ function Test-CompanionPhoneBluetooth {
     } catch { Write-Warning "[run] iPhone Bluetooth check: $($_.Exception.Message)" }
 }
 
-# First finish step: end this companion's hotspot hold, so it is on the phone (by Bluetooth, else
-# iCloud) before the cable comes out (the unplug automation then turns Hotspot
-# off). The other holds are released at the end. Never throws.
+# First finish step: end this companion's hotspot hold, so it is on the phone (by Bluetooth, else iCloud)
+# before the cable comes out (the unplug automation then turns Hotspot off). The other holds are released at the end. Never throws.
 function Release-CompanionHotspotHold {
     try {
         $holdPs1 = Get-WindowsToolsScript -Name 'Set-HotspotHold.ps1'

@@ -1,7 +1,8 @@
 # Open on Quest: when the Quest gets no answer from the phone although the phone is on the same Wi-Fi
 # (seen on the EDNA router), have the phone switch its Wi-Fi off and on, then let the page open again.
 # Dot-sourced by Watch-LoopSegmentsQuestLanTab.ps1 (-ResetPhoneWifi); needs quest_tools' Invoke-Adb and
-# Write-QuestLog. How it works and the iPhone setup: README.md, "Automatic phone Wi-Fi reset".
+# Write-QuestLog. The companion loads it at start too, for Confirm-PhoneBluetooth only.
+# How it works and the iPhone setup: README.md, "Automatic phone Wi-Fi reset".
 #
 # The PC cannot switch an iPhone's Wi-Fi. It switches its own Bluetooth off and on (Restart-PcBluetooth.ps1);
 # the iPhone's automation for that disconnect runs the shortcut 'Reset WiFi', which first asks this PC
@@ -44,25 +45,25 @@ function Get-QuestPhoneReach {
     return 'unknown'
 }
 
-# phoneBluetoothName from -Config. Straight and curly apostrophes count as the same.
-function Set-PhoneBluetoothName {
-    param($Config)
-    $script:PhoneBluetoothName = if ($Config -and $Config.Contains('phoneBluetoothName')) { ([string]$Config['phoneBluetoothName']).Trim() } else { '' }
-}
-
+# Straight and curly apostrophes count as the same.
 function Test-PhoneBluetoothName {
     param([string] $Name)
     if (-not $script:PhoneBluetoothName) { return $Name -match 'iPhone' }
     return ($Name.Trim() -replace "[\u2018\u2019]", "'") -eq ($script:PhoneBluetoothName -replace "[\u2018\u2019]", "'")
 }
 
-# For the companion's start: is the iPhone paired and connected? Paired but not connected: restart this PC's
-# Bluetooth once and wait for it. Pairing itself has to be confirmed on the phone. Ok and one line of text.
+# Is the iPhone (phoneBluetoothName) paired and connected? Paired but not connected: -OnRestart, then restart
+# this PC's Bluetooth once, which makes iPhones in range reconnect, and wait for it. Pairing itself has to be
+# confirmed on the phone. Also run at companion start, so nothing here may log. Message: one line of text.
 function Confirm-PhoneBluetooth {
-    param($Config, [int] $ReconnectSec = 20)
-    Set-PhoneBluetoothName -Config $Config
+    param($Config, [int] $ReconnectSec = 20, [scriptblock] $OnRestart = $null)
+    $script:PhoneBluetoothName = if ($Config -and $Config.Contains('phoneBluetoothName')) { ([string]$Config['phoneBluetoothName']).Trim() } else { '' }
+    $result = [pscustomobject]@{ Ok = $false; Name = ''; Restarted = $false; Message = '' }
     $phones = @(Get-PcBluetoothIphone)
-    if ($phones.Count) { return [pscustomobject]@{ Ok = $true; Message = "$($phones[0]) is connected." } }
+    if ($phones.Count) {
+        $result.Ok = $true; $result.Name = $phones[0]; $result.Message = "$($phones[0]) is connected."
+        return $result
+    }
     $paired = @(Get-PcBluetoothIphone -Paired)
     if (-not $paired.Count) {
         $what = 'no iPhone is paired with this PC'
@@ -70,21 +71,33 @@ function Confirm-PhoneBluetooth {
             $what = "'$($script:PhoneBluetoothName)' (phoneBluetoothName) is not paired with this PC"
             $script:PhoneBluetoothName = ''
             $others = @(Get-PcBluetoothIphone -Paired)
-            if ($others.Count) { return [pscustomobject]@{ Ok = $false; Message = "$what, but '$($others -join "', '")' is. Renamed? Then change phoneBluetoothName." } }
+            if ($others.Count) {
+                $result.Message = "$what, but '$($others -join "', '")' is. Renamed? Then change phoneBluetoothName."
+                return $result
+            }
         }
-        return [pscustomobject]@{ Ok = $false; Message = "$what. Pair it: Phone Link > iPhone, and confirm on the phone." }
+        $result.Message = "$what. Pair it: Phone Link > iPhone, and confirm on the phone."
+        return $result
     }
+    if ($OnRestart) { & $OnRestart }
+    $result.Restarted = $true
     $bt = Start-PcBluetoothRestart
     if ($bt.WaitForExit(40000) -and $bt.ExitCode -ne 0) {
-        return [pscustomobject]@{ Ok = $false; Message = "$($paired[0]) is paired but not connected: $($bt.StandardOutput.ReadToEnd().Trim())." }
+        $result.Message = "$($paired[0]) is paired but not connected: $($bt.StandardOutput.ReadToEnd().Trim())."
+        return $result
     }
     $until = [DateTime]::UtcNow.AddSeconds($ReconnectSec)
     while ([DateTime]::UtcNow -lt $until) {
         $phones = @(Get-PcBluetoothIphone)
-        if ($phones.Count) { return [pscustomobject]@{ Ok = $true; Message = "$($phones[0]) is connected, after restarting this PC's Bluetooth." } }
+        if ($phones.Count) {
+            $result.Ok = $true; $result.Name = $phones[0]
+            $result.Message = "$($phones[0]) is connected, after restarting this PC's Bluetooth."
+            return $result
+        }
         Start-Sleep -Seconds 1
     }
-    return [pscustomobject]@{ Ok = $false; Message = "$($paired[0]) is paired but did not connect. On the phone: Settings > Bluetooth > tap this PC." }
+    $result.Message = "$($paired[0]) is paired but did not connect. On the phone: Settings > Bluetooth > tap this PC."
+    return $result
 }
 
 # Names of the iPhones connected to this PC by Bluetooth now (-Paired: also those not connected).
@@ -140,47 +153,32 @@ function Invoke-PhoneWifiResetReplies {
     return $said
 }
 
-# The connected iPhone's name. Paired but not connected: restart this PC's Bluetooth once, which makes
-# iPhones in range reconnect, and wait for that. '' when there is none (logged).
+# The connected iPhone's name (Confirm-PhoneBluetooth). '' when there is none (logged).
 function Get-PhoneForWifiReset {
-    param([int] $ReconnectSec = 30)
-    $byHand = "Turn the phone's Wi-Fi off and on by hand, then click Open on Quest again."
-    $phones = @(Get-PcBluetoothIphone)
-    if ($phones.Count) { return $phones[0] }
-    if (@(Get-PcBluetoothIphone -Paired).Count -eq 0) {
-        Write-QuestLog "Phone Wi-Fi reset: no iPhone is paired with this PC by Bluetooth. $byHand"
+    param($Config, [int] $ReconnectSec = 30)
+    $r = Confirm-PhoneBluetooth -Config $Config -ReconnectSec $ReconnectSec -OnRestart {
+        Write-QuestLog "Phone Wi-Fi reset: the iPhone is paired but not connected by Bluetooth - restarting this PC's Bluetooth so it reconnects."
+    }
+    if (-not $r.Ok) {
+        Write-QuestLog "Phone Wi-Fi reset: $($r.Message) Or turn the phone's Wi-Fi off and on by hand, then click Open on Quest again."
         return ''
     }
-    Write-QuestLog "Phone Wi-Fi reset: the iPhone is paired but not connected by Bluetooth - restarting this PC's Bluetooth so it reconnects."
-    $bt = Start-PcBluetoothRestart
-    if ($bt.WaitForExit(40000) -and $bt.ExitCode -ne 0) {
-        Write-QuestLog "Phone Wi-Fi reset: $($bt.StandardOutput.ReadToEnd().Trim()). $byHand"
-        return ''
-    }
-    $until = [DateTime]::UtcNow.AddSeconds($ReconnectSec)
-    while ([DateTime]::UtcNow -lt $until) {
-        $phones = @(Get-PcBluetoothIphone)
-        if ($phones.Count) {
-            Start-Sleep -Seconds 3   # let the phone register the connection before it is dropped again
-            return $phones[0]
-        }
-        Start-Sleep -Seconds 1
-    }
-    Write-QuestLog "Phone Wi-Fi reset: the iPhone did not connect to this PC by Bluetooth. $byHand"
-    return ''
+    if ($r.Restarted) { Start-Sleep -Seconds 3 }   # let the phone register the connection before it is dropped again
+    return $r.Name
 }
 
 # Have the phone reset its Wi-Fi and wait until the Quest gets the page from it. Returns $true then.
 function Invoke-PhoneWifiReset {
-    param([string] $DeviceSerial, [string] $PhoneHost, [int] $Port, [int] $AskTimeoutSec = 45, [int] $BackTimeoutSec = 60, [string] $Name = $script:PhoneWifiResetDefaultName)
-    $phone = Get-PhoneForWifiReset
+    param([string] $DeviceSerial, [string] $PhoneHost, [int] $Port, [int] $AskTimeoutSec = 45, [int] $BackTimeoutSec = 60, $Config = $null)
+    $phone = Get-PhoneForWifiReset -Config $Config
     if (-not $phone) { return $false }
+    $name = Get-PhoneWifiResetName -Config $Config
     $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Any, $script:PhoneWifiResetPort)
     try { $listener.Start() } catch {
         Write-QuestLog "Phone Wi-Fi reset: port $($script:PhoneWifiResetPort) is in use on this PC - not started."
         return $false
     }
-    $mdns = Open-PcMdnsName -Name $Name -PeerHost $PhoneHost
+    $mdns = Open-PcMdnsName -Name $name -PeerHost $PhoneHost
     try {
         Write-QuestLog "Phone Wi-Fi reset: switching this PC's Bluetooth off and on, so '$phone' runs its Reset WiFi shortcut."
         $bt = Start-PcBluetoothRestart
@@ -203,7 +201,7 @@ function Invoke-PhoneWifiReset {
             }
             if ($null -eq $asked) {
                 if (($now - $start).TotalSeconds -ge $AskTimeoutSec) {
-                    Write-QuestLog "Phone Wi-Fi reset: the phone did not ask within $AskTimeoutSec s. Check its Bluetooth automation, and that Reset WiFi asks http://$($Name):$($script:PhoneWifiResetPort)/wifi-reset$(if ($mdns -and $mdns.Answered) { ' (it did look that name up)' }). By hand: turn the phone's Wi-Fi off and on."
+                    Write-QuestLog "Phone Wi-Fi reset: the phone did not ask within $AskTimeoutSec s. Check its Bluetooth automation, and that Reset WiFi asks http://$($name):$($script:PhoneWifiResetPort)/wifi-reset$(if ($mdns -and $mdns.Answered) { ' (it did look that name up)' }). By hand: turn the phone's Wi-Fi off and on."
                     return $false
                 }
             } elseif (($now - $asked).TotalSeconds -ge 8) {
@@ -245,6 +243,5 @@ function Invoke-QuestPhoneRecovery {
     }
     Write-QuestLog "The Quest gets no answer from the phone ($($u.Host)) on this Wi-Fi."
     if ($OnReset) { & $OnReset }
-    Set-PhoneBluetoothName -Config $Config
-    return (Invoke-PhoneWifiReset -DeviceSerial $DeviceSerial -PhoneHost $u.Host -Port $u.Port -Name (Get-PhoneWifiResetName -Config $Config))
+    return (Invoke-PhoneWifiReset -DeviceSerial $DeviceSerial -PhoneHost $u.Host -Port $u.Port -Config $Config)
 }

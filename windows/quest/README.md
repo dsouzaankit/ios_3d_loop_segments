@@ -275,7 +275,7 @@ A recovery reads, in order: `did not load` > `The Quest gets no answer from the 
 |---|---|
 | `the phone did not ask within 45 s` | The automation did not run, or the phone did not find the PC. The line gives the URL the shortcut should use; `(it did look that name up)` = the name was found, so look at the automation's error on the phone |
 | `the Quest still cannot reach ...` | The phone asked, but its Wi-Fi did not come back in time or at the same address, or the reset did not clear the fault |
-| `did not connect to this PC by Bluetooth`, `no iPhone is paired` | Reconnect or pair it, or turn the phone's Wi-Fi off and on by hand |
+| `is paired but did not connect`, `is paired but not connected: ...`, `is not paired`, `no iPhone is paired` | No Bluetooth connection to the phone; the line says why. Reconnect or pair it, or turn the phone's Wi-Fi off and on by hand |
 | `Loop Segments is not running there`, `does not answer` | The Quest reaches the phone, so it is not (or no longer) the network fault: open the app on the phone |
 
 The log has only the PC's and the Quest's side; an error in the shortcut itself shows as a notification on the iPhone.
