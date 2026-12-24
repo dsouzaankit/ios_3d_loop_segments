@@ -200,7 +200,7 @@ The quit and the helper do not check the PC's network yet, so this is not handle
 
 #### Do not use the `EDNA` router with the Quest
 
-> **Warning:** do not run a Quest session on the `EDNA` Wi-Fi (`192.168.10.x`). The Quest may not be able to reach the phone there, even with the phone, Quest and PC all on it. Use the phone network (`ATT-WIFI-5pmY_5GHz`) or the iPhone hotspot for all three.
+> **Warning:** do not run a Quest session on the `EDNA` Wi-Fi (`192.168.10.x`). The Quest may not be able to reach the phone there, even with the phone, Quest and PC all on it. Use the phone network (`ATT-WIFI-5pmY_5GHz`) or the iPhone hotspot for all three. The 3d_playlist_local workflows are not affected: their XR page, control page and adb run between the Quest and the PC; only the phone LAN page they also open at start can fail.
 
 Seen 2026-12-23 / 24, all three on `EDNA`:
 
