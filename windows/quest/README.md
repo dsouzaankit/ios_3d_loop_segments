@@ -263,6 +263,23 @@ Tested 2026-12-24 with `EDNA` working: the phone found the PC by its `.local` na
 
 **Bluetooth is the weak link.** An iPhone that is paired but not connected: the PC restarts its Bluetooth once and gives the phone 30 s to reconnect. Still not connected: the log says to turn the phone's Wi-Fi off and on by hand.
 
+**Checking it afterwards:** the log is `%TEMP%\loopsegments-quest-lantab.log`. The latest lines about a reset:
+
+```powershell
+Select-String "$env:TEMP\loopsegments-quest-lantab.log" -Pattern 'Phone Wi-Fi reset|The Quest |did not load|Opened http' | Select-Object -Last 15 | ForEach-Object Line
+```
+
+A recovery reads, in order: `did not load` > `The Quest gets no answer from the phone` > `switching this PC's Bluetooth off and on` > `the phone asked after ... s` > `the Quest reaches the phone again` > `Opened http://...`. If it stops earlier:
+
+| Last line | Meaning |
+|---|---|
+| `the phone did not ask within 45 s` | The automation did not run, or the phone did not find the PC. The line gives the URL the shortcut should use; `(it did look that name up)` = the name was found, so look at the automation's error on the phone |
+| `the Quest still cannot reach ...` | The phone asked, but its Wi-Fi did not come back in time or at the same address, or the reset did not clear the fault |
+| `did not connect to this PC by Bluetooth`, `no iPhone is paired` | Reconnect or pair it, or turn the phone's Wi-Fi off and on by hand |
+| `Loop Segments is not running there`, `does not answer` | The Quest reaches the phone, so it is not (or no longer) the network fault: open the app on the phone |
+
+The log has only the PC's and the Quest's side; an error in the shortcut itself shows as a notification on the iPhone.
+
 `"questPhoneWifiReset": false` in `loop-segments-windows.json` turns this off.
 
 ### Test
