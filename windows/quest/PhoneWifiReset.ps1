@@ -5,9 +5,9 @@
 #
 # The PC cannot switch an iPhone's Wi-Fi. It switches its own Bluetooth off and on (Restart-PcBluetooth.ps1);
 # the iPhone's automation for that disconnect runs the shortcut 'Reset WiFi', which first asks this PC
-# (http://wifiresetter-pc.local:18769/wifi-reset, PcMdnsName.ps1; this PC's own .local name works too) and goes on only when the answer is 'yes'. The PC listens there only
-# during a reset, says 'yes' once, and only to the phone's address. So any other Bluetooth disconnect
-# (out of range, PC asleep) resets nothing.
+# (http://wifiresetter-pc.local:18769/wifi-reset, PcMdnsName.ps1; this PC's own .local name works too) and
+# goes on only when the answer is 'yes'. The PC listens there only during a reset, says 'yes' once, and only
+# to the phone's address. So any other Bluetooth disconnect (out of range, PC asleep) resets nothing.
 
 $script:PhoneWifiResetPort = 18769
 $script:PhoneWifiResetDefaultName = 'wifiresetter-pc.local'
@@ -109,7 +109,10 @@ function Get-PhoneForWifiReset {
     }
     Write-QuestLog "Phone Wi-Fi reset: the iPhone is paired but not connected by Bluetooth - restarting this PC's Bluetooth so it reconnects."
     $bt = Start-PcBluetoothRestart
-    [void]$bt.WaitForExit(40000)
+    if ($bt.WaitForExit(40000) -and $bt.ExitCode -ne 0) {
+        Write-QuestLog "Phone Wi-Fi reset: $($bt.StandardOutput.ReadToEnd().Trim()). $byHand"
+        return ''
+    }
     $until = [DateTime]::UtcNow.AddSeconds($ReconnectSec)
     while ([DateTime]::UtcNow -lt $until) {
         $phones = @(Get-PcBluetoothIphone)
@@ -139,7 +142,6 @@ function Invoke-PhoneWifiReset {
         $bt = Start-PcBluetoothRestart
         $start = [DateTime]::UtcNow
         $asked = $null
-        $reach = 'unreachable'
         $btChecked = $false
         while ($true) {
             $now = [DateTime]::UtcNow

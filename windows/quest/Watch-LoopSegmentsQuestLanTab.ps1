@@ -29,6 +29,10 @@
                    up to 90 s for the Quest to join (an old build's fallback also relaunches Loop Segments).
                    -StatusFile gets 'hotspot' meanwhile. Soft: the page is opened whatever it returns.
                    hotspotScreenOnQuestOpen = false turns it off.
+  -ResetPhoneWifi : (opening the page; the button passes it) when the open fails and the Quest gets no
+                   answer from the phone, have the phone switch its Wi-Fi off and on (PhoneWifiReset.ps1),
+                   then open the page once more. -StatusFile gets 'phonewifi' meanwhile.
+                   questPhoneWifiReset = false turns it off.
   -EnsureFlags   : only the chrome://flags fix of step 3, for any phone LAN origin missing from
                    the flag (by hand; the companion no longer runs it at startup).
   -ClearHistory  : (-CloseLanTabs first closes every tab on a phone LAN origin; -SkipHistoryClear
