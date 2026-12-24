@@ -232,7 +232,38 @@ adb -s <quest-serial> shell ping -c 4 <phoneLanHost>
 
 **Fix:** move the phone, Quest and PC to `ATT-WIFI-5pmY_5GHz` or the iPhone hotspot, and forget `EDNA` on the headset so it does not rejoin by itself (it has done so mid-session when the hotspot dropped). The advice above against forgetting a network is about `ATT-WIFI-3pKe`, not `EDNA`. If you have to stay on `EDNA`, **turn the phone's Wi-Fi off and on**: on 2026-12-24 at 11:42 that brought back both PC → phone and Quest → phone (6 of 6 pings, LAN page answers). How long it lasts is not known. Reconnecting the Quest's Wi-Fi did not help; restarting the router's Wi-Fi has not been tested.
 
+**Open on Quest** does this by itself once the phone is set up for it: [Automatic phone Wi-Fi reset](#automatic-phone-wi-fi-reset).
+
 **The Quest then asks for credentials:** cancel the prompt and click **Open on Quest** again; it reuses the tab and signs in. The tab left by the failed open never signed in, because the phone was unreachable when the login was sent, so reloading it (or opening the address by hand) loads the page without the login. To type it instead: `admin` / the app password.
+
+### Automatic phone Wi-Fi reset
+
+For the fault above: when **Open on Quest** fails, the PC asks the headset what it gets from the phone. "No route to host" or no answer = the network fault, so the PC has the phone switch its Wi-Fi off and on, waits until the Quest gets the page, and opens it **once** more (about a minute; the button says *queued*). "Connection refused" or no reply = Loop Segments is not running on the phone: nothing is reset, the log says to open it. Nothing is reset on the iPhone hotspot, and a 3d_playlist_local workflow never resets the phone. A running export is not checked: the phone's Wi-Fi is off for about 5-15 s.
+
+The PC cannot switch an iPhone's Wi-Fi itself (pymobiledevice3's `set-wifi-power` has no effect on an unsupervised iPhone, iOS 26.5). Instead ([`PhoneWifiReset.ps1`](PhoneWifiReset.ps1)):
+
+1. The PC switches its own Bluetooth off for 6 s and on again ([`Restart-PcBluetooth.ps1`](Restart-PcBluetooth.ps1), no admin rights). Other Bluetooth devices on the PC drop out too.
+2. The iPhone's automation for that disconnect runs the shortcut `Reset WiFi`. No USB cable; works while the phone is locked.
+3. The shortcut asks `http://<pc-name>.local:18769/wifi-reset` and goes on only on the answer `yes`. The PC listens there only during a reset, says `yes` once, and only to the phone's address, so any other disconnect (out of range, PC asleep) resets nothing.
+
+Tested 2026-12-24 with `EDNA` working: the phone found the PC by its `.local` name and asked 17 s after the toggle, its Wi-Fi was off for about 6 s and it came back at the same address, 26 s in all. An earlier run without the question to the PC worked with the phone locked. **Not tested yet:** the whole chain during the real fault, including whether the phone reaches the PC then, and with the Quest.
+
+**Once, on the iPhone:**
+
+1. Pair it with this PC (Phone Link > iPhone). **Settings > Bluetooth** must show the PC as *Connected*.
+2. **Shortcuts** > new shortcut, named `Reset WiFi`:
+   1. **Get Contents of URL**: `http://<pc-name>.local:18769/wifi-reset` (this PC's name in lower case, e.g. `ankit-s5406s.local`)
+   2. **Get Text from Input**: *Contents of URL* (without it, **If** only offers *has any value*, which is also true for `no`)
+   3. **If** *Text* **is** `yes`
+   4. **Set Wi-Fi** Off, **Wait** 5 seconds, **Set Wi-Fi** On
+   5. **End If**
+3. **Automation** > **Bluetooth** > this PC > **Is Disconnected** > **Run Immediately** > run `Reset WiFi`.
+
+Use the `.local` name, not the PC's address, which can change. The PC answers to it itself (mDNS). The plain name without `.local` does not work on `EDNA`: only the router knows it, and `EDNA` gives devices the internet provider's DNS servers. When the phone does not ask, the log shows the URL the shortcut should use. On other disconnects the PC does not listen, so the shortcut stops with a "could not connect" message; that is expected.
+
+**Bluetooth is the weak link.** An iPhone that is paired but not connected: the PC restarts its Bluetooth once and gives the phone 30 s to reconnect. Still not connected: the log says to turn the phone's Wi-Fi off and on by hand.
+
+`"questPhoneWifiReset": false` in `loop-segments-windows.json` turns this off.
 
 ### Test
 
@@ -267,6 +298,7 @@ Log: `%TEMP%\loopsegments-quest-lantab.log`.
 | `questEnsureInsecureOriginFlag` | `true` | Each Open on Quest: check `isSecureContext` in the LAN tab and, only if false, fix the insecure-origin flag (restarts Quest Browser and reopens the page) |
 | `questClearHistoryOnExit` | `true` | Companion close: delete the Quest Browser history entries on the phone LAN page, the control page and every page in quest_tools' shared origin list (other history is kept) |
 | `hotspotScreenOnQuestOpen` | `true` | Open on Quest on the USB tether: show the iPhone's Personal Hotspot screen first (step 0 of [Open on Quest](#open-on-quest-normal-tab-signed-in)) |
+| `questPhoneWifiReset` | `true` | Open on Quest: the Quest gets no answer from the phone: have the phone switch its Wi-Fi off and on, then open the page once more ([Automatic phone Wi-Fi reset](#automatic-phone-wi-fi-reset)) |
 | `questWifiOffOnExit` | `true` | Companion close: open Settings > Wi-Fi, then switch the headset's Wi-Fi off as the last step (see [Wi-Fi off at close](#wi-fi-off-at-close)) |
 | `questHistoryRetryMinutes` | `120` | The quit could not delete the history (headset not worn / not on adb): a background helper deletes it once the headset is worn, for up to this many minutes. `0` = off |
 | `questClearHistoryFallback` | `"day"` | If that selective delete fails (at quit or in the after-quit helper): clear **all** history from this range instead (`hour`, `day`, `week`, `fourweeks`, `all`; `none` = no fallback) |

@@ -1,0 +1,188 @@
+# Open on Quest: when the Quest gets no answer from the phone although the phone is on the same Wi-Fi
+# (seen on the EDNA router), have the phone switch its Wi-Fi off and on, then let the page open again.
+# Dot-sourced by Watch-LoopSegmentsQuestLanTab.ps1 (-ResetPhoneWifi); needs quest_tools' Invoke-Adb and
+# Write-QuestLog. How it works and the iPhone setup: README.md, "Automatic phone Wi-Fi reset".
+#
+# The PC cannot switch an iPhone's Wi-Fi. It switches its own Bluetooth off and on (Restart-PcBluetooth.ps1);
+# the iPhone's automation for that disconnect runs the shortcut 'Reset WiFi', which first asks this PC
+# (http://<pc-name>.local:18769/wifi-reset) and goes on only when the answer is 'yes'. The PC listens there only
+# during a reset, says 'yes' once, and only to the phone's address. So any other Bluetooth disconnect
+# (out of range, PC asleep) resets nothing.
+
+$script:PhoneWifiResetPort = 18769
+
+# What the Quest gets from <PhoneHost>:<Port>:
+#   up           the page answers
+#   refused      phone reached, nothing listens there (Loop Segments not running)
+#   silent       connected, but no reply
+#   unreachable  no answer from the phone at all: the network fault
+#   unknown      no result (headset off adb)
+function Get-QuestPhoneReach {
+    param([string] $DeviceSerial, [string] $PhoneHost, [int] $Port)
+    if ($PhoneHost -notmatch '^\d{1,3}(\.\d{1,3}){3}$') { return 'unknown' }
+    $cmd = "(printf 'GET / HTTP/1.0\r\n\r\n'; sleep 1) | toybox nc -w 3 $PhoneHost $Port 2>&1 | head -c 200; echo; echo lsdone"
+    $r = Invoke-Adb -Arguments @('-s', $DeviceSerial, 'shell', $cmd) -TimeoutSec 8
+    $out = [string]$r.Out
+    if ($out -match 'HTTP/1') { return 'up' }
+    if ($out -match '(?i)refused') { return 'refused' }
+    if ($out -match '(?i)no route|unreachable|time(d )?\s?out') { return 'unreachable' }
+    if ($out -match 'lsdone') { return 'silent' }
+    return 'unknown'
+}
+
+# Names of the iPhones connected to this PC by Bluetooth now (-Paired: also those not connected).
+function Get-PcBluetoothIphone {
+    param([switch] $Paired)
+    $key = '{83DA6326-97A6-4088-9453-A1923F573B29} 15'   # DEVPKEY_Device_IsConnected
+    $names = foreach ($d in @(Get-PnpDevice -Class Bluetooth -PresentOnly -ErrorAction SilentlyContinue)) {
+        if ($d.InstanceId -notmatch '^BTH(ENUM|LE)\\DEV_' -or [string]$d.FriendlyName -notmatch 'iPhone') { continue }
+        if ($Paired) { [string]$d.FriendlyName; continue }
+        $p = Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName $key -ErrorAction SilentlyContinue
+        if ($p -and $p.Data -eq $true) { [string]$d.FriendlyName }
+    }
+    return @($names | Select-Object -Unique)
+}
+
+# Start the Bluetooth off / on in its own process, so it finishes (Bluetooth back on) even if this one ends.
+function Start-PcBluetoothRestart {
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    foreach ($a in @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'Restart-PcBluetooth.ps1'))) { [void]$psi.ArgumentList.Add($a) }
+    # PowerShell 7's module path breaks Windows PowerShell's own modules.
+    [void]$psi.Environment.Remove('PSModulePath')
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    return [System.Diagnostics.Process]::Start($psi)
+}
+
+# Answer the requests waiting on -Listener. 'yes' only for GET /wifi-reset from -PhoneHost, and only while
+# -Allow. Returns $true when a 'yes' went out.
+function Invoke-PhoneWifiResetReplies {
+    param([System.Net.Sockets.TcpListener] $Listener, [string] $PhoneHost, [bool] $Allow)
+    $said = $false
+    while ($Listener.Pending()) {
+        $client = $Listener.AcceptTcpClient()
+        try {
+            $client.ReceiveTimeout = 1500
+            $client.SendTimeout = 1500
+            $from = $client.Client.RemoteEndPoint.Address.ToString()
+            $stream = $client.GetStream()
+            $buf = [byte[]]::new(2048)
+            $n = $stream.Read($buf, 0, $buf.Length)
+            $line = ([Text.Encoding]::ASCII.GetString($buf, 0, $n) -split "`r?`n")[0]
+            $yes = ($Allow -and -not $said -and $from -eq $PhoneHost -and $line -match '^GET /wifi-reset(\?\S*)? HTTP/')
+            $body = if ($yes) { 'yes' } else { 'no' }
+            $bytes = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Type: text/plain`r`nContent-Length: $($body.Length)`r`nCache-Control: no-store`r`nConnection: close`r`n`r`n$body")
+            $stream.Write($bytes, 0, $bytes.Length)
+            $stream.Flush()
+            if ($yes) { $said = $true }
+            elseif ($line -match '/wifi-reset') { Write-QuestLog "Phone Wi-Fi reset: $from asked, answered no." }
+        } catch {} finally { $client.Dispose() }
+    }
+    return $said
+}
+
+# The connected iPhone's name. Paired but not connected: restart this PC's Bluetooth once, which makes
+# iPhones in range reconnect, and wait for that. '' when there is none (logged).
+function Get-PhoneForWifiReset {
+    param([int] $ReconnectSec = 30)
+    $byHand = "Turn the phone's Wi-Fi off and on by hand, then click Open on Quest again."
+    $phones = @(Get-PcBluetoothIphone)
+    if ($phones.Count) { return $phones[0] }
+    if (@(Get-PcBluetoothIphone -Paired).Count -eq 0) {
+        Write-QuestLog "Phone Wi-Fi reset: no iPhone is paired with this PC by Bluetooth. $byHand"
+        return ''
+    }
+    Write-QuestLog "Phone Wi-Fi reset: the iPhone is paired but not connected by Bluetooth - restarting this PC's Bluetooth so it reconnects."
+    $bt = Start-PcBluetoothRestart
+    [void]$bt.WaitForExit(40000)
+    $until = [DateTime]::UtcNow.AddSeconds($ReconnectSec)
+    while ([DateTime]::UtcNow -lt $until) {
+        $phones = @(Get-PcBluetoothIphone)
+        if ($phones.Count) {
+            Start-Sleep -Seconds 3   # let the phone register the connection before it is dropped again
+            return $phones[0]
+        }
+        Start-Sleep -Seconds 1
+    }
+    Write-QuestLog "Phone Wi-Fi reset: the iPhone did not connect to this PC by Bluetooth. $byHand"
+    return ''
+}
+
+# Have the phone reset its Wi-Fi and wait until the Quest gets the page from it. Returns $true then.
+function Invoke-PhoneWifiReset {
+    param([string] $DeviceSerial, [string] $PhoneHost, [int] $Port, [int] $AskTimeoutSec = 45, [int] $BackTimeoutSec = 60)
+    $phone = Get-PhoneForWifiReset
+    if (-not $phone) { return $false }
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Any, $script:PhoneWifiResetPort)
+    try { $listener.Start() } catch {
+        Write-QuestLog "Phone Wi-Fi reset: port $($script:PhoneWifiResetPort) is in use on this PC - not started."
+        return $false
+    }
+    try {
+        Write-QuestLog "Phone Wi-Fi reset: switching this PC's Bluetooth off and on, so '$phone' runs its Reset WiFi shortcut."
+        $bt = Start-PcBluetoothRestart
+        $start = [DateTime]::UtcNow
+        $asked = $null
+        $reach = 'unreachable'
+        $btChecked = $false
+        while ($true) {
+            $now = [DateTime]::UtcNow
+            if (Invoke-PhoneWifiResetReplies -Listener $listener -PhoneHost $PhoneHost -Allow ($null -eq $asked)) {
+                $asked = [DateTime]::UtcNow
+                Write-QuestLog ("Phone Wi-Fi reset: the phone asked after {0:0} s - its Wi-Fi goes off and on now." -f ($asked - $start).TotalSeconds)
+            }
+            if (-not $btChecked -and $bt.HasExited) {
+                $btChecked = $true
+                if ($bt.ExitCode -ne 0) {
+                    Write-QuestLog "Phone Wi-Fi reset: $($bt.StandardOutput.ReadToEnd().Trim())."
+                    if ($null -eq $asked) { return $false }
+                }
+            }
+            if ($null -eq $asked) {
+                if (($now - $start).TotalSeconds -ge $AskTimeoutSec) {
+                    Write-QuestLog "Phone Wi-Fi reset: the phone did not ask within $AskTimeoutSec s. Check its Bluetooth automation, and that Reset WiFi asks http://$($env:COMPUTERNAME.ToLowerInvariant()).local:$($script:PhoneWifiResetPort)/wifi-reset. By hand: turn the phone's Wi-Fi off and on."
+                    return $false
+                }
+            } elseif (($now - $asked).TotalSeconds -ge 8) {
+                # Before that the Wi-Fi may not be off yet.
+                $reach = Get-QuestPhoneReach -DeviceSerial $DeviceSerial -PhoneHost $PhoneHost -Port $Port
+                if ($reach -eq 'up') {
+                    Write-QuestLog ("Phone Wi-Fi reset: the Quest reaches the phone again ({0:0} s in all)." -f ([DateTime]::UtcNow - $start).TotalSeconds)
+                    return $true
+                }
+                if (($now - $asked).TotalSeconds -ge $BackTimeoutSec) {
+                    Write-QuestLog $(if ($reach -in @('refused', 'silent')) {
+                            'Phone Wi-Fi reset: the Quest reaches the phone again, but Loop Segments does not answer. Open it on the phone, then click Open on Quest again.'
+                        } else {
+                            "Phone Wi-Fi reset: the Quest still cannot reach $PhoneHost. The phone may have joined another network or got another address; the iPhone hotspot is the safer choice."
+                        })
+                    return $false
+                }
+            }
+            Start-Sleep -Milliseconds 300
+        }
+    } finally { $listener.Stop() }
+}
+
+# After a failed open of -PageUrl: find out why, reset the phone's Wi-Fi if that is the fault. Returns $true
+# when the page is worth opening once more. The last log line says why not (the button shows it).
+function Invoke-QuestPhoneRecovery {
+    param([string] $DeviceSerial, [string] $PageUrl, [scriptblock] $OnReset = $null)
+    $u = [Uri]$PageUrl
+    $reach = Get-QuestPhoneReach -DeviceSerial $DeviceSerial -PhoneHost $u.Host -Port $u.Port
+    switch ($reach) {
+        'up' { Write-QuestLog 'The Quest gets an answer from the phone now - opening the page once more.'; return $true }
+        'refused' { Write-QuestLog 'The Quest reaches the phone, but Loop Segments is not running there. Open it on the phone, then click Open on Quest again.'; return $false }
+        'silent' { Write-QuestLog 'The Quest reaches the phone, but Loop Segments does not answer. Open it on the phone, then click Open on Quest again.'; return $false }
+        'unknown' { Write-QuestLog 'Could not test the connection from the Quest to the phone (headset off adb?).'; return $false }
+    }
+    if ($u.Host -match '^172\.20\.10\.') {
+        Write-QuestLog 'The Quest cannot reach the phone on its hotspot. Check that the Quest is on the hotspot (no Wi-Fi reset there: it could drop the hotspot).'
+        return $false
+    }
+    Write-QuestLog "The Quest gets no answer from the phone ($($u.Host)) on this Wi-Fi."
+    if ($OnReset) { & $OnReset }
+    return (Invoke-PhoneWifiReset -DeviceSerial $DeviceSerial -PhoneHost $u.Host -Port $u.Port)
+}

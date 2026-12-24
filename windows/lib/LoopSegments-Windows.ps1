@@ -70,6 +70,9 @@ function Get-DefaultLoopSegmentsWindowsSettings {
         # LAN page "Open on Quest" on the iPhone hotspot (page URL on 172.20.10.0/28): run the same
         # hotspot-screen script first (shortcut, Quest wait), then open the page.
         hotspotScreenOnQuestOpen = $true
+        # Open on Quest: the Quest gets no answer from the phone on the same Wi-Fi: have the phone switch its
+        # Wi-Fi off and on (this PC's Bluetooth, the phone's 'Reset WiFi' shortcut), then open the page again.
+        questPhoneWifiReset     = $true
         # deploy.ps1 USB install: Windows Wi-Fi profile to move the PC to while SideStore installs (off the
         # phoneLanHost subnet, with www). Empty = first saved profile in range that is off that subnet.
         ipaInstallWifiProfile   = ''

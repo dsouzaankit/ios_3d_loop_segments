@@ -377,6 +377,7 @@ Reports MB transferred and Mbps (default caps at **64 MB**), then recommends a *
 | `questAdbHost` / `questAdbPort` | Quest Wi‑Fi IP and adb port (default `5555`) for the LAN page **Open on Quest** button. Empty host = an already-connected headset, the last address it was on adb at (`%TEMP%\loopsegments-quest-last-adb.txt`), or mDNS |
 | `questAdbSerial` | Optional: pick this adb serial when several Android devices are connected |
 | `questAdbExe` | **Empty** = `adb` on PATH / winget / Android SDK / MQDH |
+| `questPhoneWifiReset` | `true` (default) = Open on Quest: when the Quest gets no answer from the phone, have the phone switch its Wi-Fi off and on, then open the page again; needs a one-time iPhone setup: [quest/README.md](quest/README.md#automatic-phone-wi-fi-reset) |
 | `questAdbRediscoverSec` | `60` (default) = headset not found over mDNS for this long and no adb device connected: restart the PC's adb server once to rediscover it (at most every 5 min). `0` = off. A headset that switched to another Wi-Fi network cannot be found this way: [quest/README.md](quest/README.md#5-how-the-pc-finds-the-headset) |
 | `questSendLanLogin` | `true` (default) = the tab is signed in with the LAN login (login URL, then reloaded plain) |
 | `questEnsureInsecureOriginFlag` | `true` (default) = Open on Quest reads `isSecureContext` in the LAN tab and, only when it is false, fixes Quest's `unsafely-treat-insecure-origin-as-secure` flag for the phone origin(s) (restarts Quest Browser, reopens the page) |

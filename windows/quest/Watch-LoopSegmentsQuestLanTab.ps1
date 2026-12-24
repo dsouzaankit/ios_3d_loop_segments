@@ -133,6 +133,9 @@ param(
     # Opening the page: when -Url is on the iPhone hotspot (172.20.10.0/28), first show the
     # iPhone's Personal Hotspot screen (usb\Open-IphoneHotspotScreen.ps1) so the Quest can join.
     [switch] $HotspotScreenFirst,
+    # Opening the page fails and the Quest gets no answer from the phone: have the phone reset its Wi-Fi
+    # (PhoneWifiReset.ps1), then open the page once more. questPhoneWifiReset = false turns it off.
+    [switch] $ResetPhoneWifi,
 
     # Do not sign the tab in with admin:<password>@ (you sign in on the headset).
     [switch] $NoLanLogin,
@@ -205,6 +208,7 @@ if (-not $script:QuestToolsRepo) {
     exit 2
 }
 . (Join-Path $script:QuestToolsRepo 'QuestTools.ps1')
+. (Join-Path $PSScriptRoot 'PhoneWifiReset.ps1')
 $BrowserPackage = 'com.oculus.browser'
 $script:Cfg = $null
 
@@ -1164,7 +1168,15 @@ Invoke-HotspotScreenBeforeOpen
 $w = Wait-QuestHeadsetAwake -WaitMinutes $WaitMinutes -PollSeconds $PollSeconds -OnStatus { param($s) Set-QuestOpenStatus $s }
 if (-not $w.Serial) { exit 1 }
 Set-QuestOpenStatus 'opening'
-if (Open-QuestLanTab -DeviceSerial $w.Serial) {
+$opened = [bool](Open-QuestLanTab -DeviceSerial $w.Serial)
+if (-not $opened -and $ResetPhoneWifi -and -not ($script:Cfg -and $script:Cfg.Contains('questPhoneWifiReset') -and $script:Cfg.questPhoneWifiReset -eq $false)) {
+    $again = $false
+    try { $again = [bool](Invoke-QuestPhoneRecovery -DeviceSerial $w.Serial -PageUrl $Url -OnReset { Set-QuestOpenStatus 'phonewifi' }) }
+    catch { Write-QuestLog "Phone Wi-Fi reset: $($_.Exception.Message)" }
+    Set-QuestOpenStatus 'opening'
+    if ($again) { $opened = [bool](Open-QuestLanTab -DeviceSerial $w.Serial) }
+}
+if ($opened) {
     Set-QuestOpenStatus 'opened'
     Invoke-PhoneKeepAliveExtendAfterQuestOpen
     exit 0

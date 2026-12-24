@@ -948,6 +948,13 @@ function Get-QuestOpenStatus {
                 message = "Opening the iPhone's Personal Hotspot screen first (keep the phone unlocked; switch the Quest's Wi-Fi on), then the page opens on Quest."
             }
         }
+        if ($phase -eq 'phonewifi') {
+            # Takes 30-60 s; reported as queued so the button stops waiting.
+            return [ordered]@{
+                ok = $true; state = 'queued'; url = $script:QuestOpenUrl
+                message = "The Quest cannot reach the phone: resetting the phone's Wi-Fi (about a minute), then the page opens on Quest."
+            }
+        }
         if ($phase -eq 'queued') {
             $until = $script:QuestOpenStartedAt.AddMinutes($script:QuestOpenWaitMinutes).ToString('HH:mm')
             return [ordered]@{
@@ -999,7 +1006,7 @@ function Start-QuestOpen {
     foreach ($a in @('-NoProfile', '-NoLogo', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
             '-File', $watcher, '-Url', $url, '-Once',
             '-WaitMinutes', "$($script:QuestOpenWaitMinutes)", '-StatusFile', $script:QuestOpenStatusPath,
-            '-ParentPid', "$PID", '-HotspotScreenFirst')) { [void]$psi.ArgumentList.Add($a) }
+            '-ParentPid', "$PID", '-HotspotScreenFirst', '-ResetPhoneWifi')) { [void]$psi.ArgumentList.Add($a) }
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $script:QuestOpenProc = [System.Diagnostics.Process]::Start($psi)
