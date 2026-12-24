@@ -38,7 +38,8 @@
   App bundle id (default com.loopsegments.app).
 
 .PARAMETER SkipMount
-  Do not run mounter auto-mount before launch.
+  Do not check or mount the Developer Disk Image before launch. It is still
+  mounted if missing when DVT launch fails and core-device (which needs it) is next.
 
 .PARAMETER UseTunneld
   Pass --tunnel '' so DVT uses a running pymobiledevice3 remote tunneld.
@@ -141,9 +142,16 @@ function Write-PymobileAttemptOutput {
         Write-CommandLines -Lines $Lines
         return
     }
-    $err = @(
-        $Lines | Where-Object { $_ -match '^(TimeoutError|ConnectionError|OSError|RuntimeError|ProtocolError)\b' }
-    ) | Select-Object -Last 1
+    # The exception is the last unindented "SomeError: ..." line; long ones wrap to the end.
+    $err = $null
+    $clean = @($Lines | ForEach-Object { "$_" -replace '\x1b\[[0-9;]*m', '' })
+    for ($i = $clean.Count - 1; $i -ge 0; $i--) {
+        if ($clean[$i] -match '^[\w.]*(Error|Exception)\b') {
+            $err = ($clean[$i..($clean.Count - 1)] -join ' ') -replace '\s+', ' '
+            if ($err.Length -gt 500) { $err = $err.Substring(0, 500) + '...' }
+            break
+        }
+    }
     if (-not $err -and $blob -match 'TimeoutError') { $err = 'TimeoutError' }
     if (-not $err) { $err = 'pymobiledevice3 error' }
     Write-Host ("  skipped ({0}) — trying next launch method." -f $err.Trim()) -ForegroundColor DarkGray
@@ -276,28 +284,30 @@ if (-not $ForceRelaunch) {
     }
 }
 
-if (-not $SkipMount) {
-    $mounted = $false
-    $listMount = Invoke-PythonRuntime -Runtime $rt -ArgumentList @(
-        "-m", "pymobiledevice3", "mounter", "list"
-    )
-    $mountText = $listMount.Lines -join "`n"
-    if ($listMount.ExitCode -eq 0 -and $mountText -match '"IsMounted"\s*:\s*true') {
-        $mounted = $true
-        Write-Host "Developer Disk Image already mounted - skipping auto-mount."
+function Get-DdiMountState {
+    # 'mounted', 'missing', or 'unknown' when the list itself failed.
+    $r = Invoke-PythonRuntime -Runtime $rt -ArgumentList @("-m", "pymobiledevice3", "mounter", "list")
+    if ($r.ExitCode -ne 0) { return 'unknown' }
+    if (($r.Lines -join "`n") -match '"IsMounted"\s*:\s*true') { return 'mounted' }
+    return 'missing'
+}
+
+function Invoke-DdiAutoMount {
+    Write-Host "Mounting Developer Disk Image (auto-mount)..."
+    $r = Invoke-PythonRuntime -Runtime $rt -ArgumentList @("-m", "pymobiledevice3", "mounter", "auto-mount")
+    Write-CommandLines -Lines $r.Lines
+    if (($r.Lines -join "`n") -match "already mounted") {
+        Write-Host "Developer Disk Image already mounted (ok)."
+    } elseif ($r.ExitCode -ne 0) {
+        Write-Host "auto-mount failed (exit $($r.ExitCode)); continuing - try -SkipMount if DDI is up." -ForegroundColor Yellow
     }
-    if (-not $mounted) {
-        Write-Host "Mounting Developer Disk Image (auto-mount)..."
-        $mountResult = Invoke-PythonRuntime -Runtime $rt -ArgumentList @(
-            "-m", "pymobiledevice3", "mounter", "auto-mount"
-        )
-        Write-CommandLines -Lines $mountResult.Lines
-        $mountBlob = $mountResult.Lines -join "`n"
-        if ($mountBlob -match "already mounted") {
-            Write-Host "Developer Disk Image already mounted (ok)."
-        } elseif ($mountResult.ExitCode -ne 0) {
-            Write-Host "auto-mount failed (exit $($mountResult.ExitCode)); continuing - try -SkipMount if DDI is up." -ForegroundColor Yellow
-        }
+}
+
+if (-not $SkipMount) {
+    if ((Get-DdiMountState) -eq 'mounted') {
+        Write-Host "Developer Disk Image already mounted - skipping auto-mount."
+    } else {
+        Invoke-DdiAutoMount
     }
 }
 
@@ -335,7 +345,17 @@ $launchAttempts += , @{
 $ok = $false
 $lastErr = 0
 $allOutput = New-Object System.Collections.Generic.List[string]
+# iOS 26 offers DVT launch without the DDI, but core-device needs it, and a phone
+# restart drops it. Most callers pass -SkipMount, so check only on reaching core-device.
+$checkDdi = [bool]$SkipMount
 foreach ($attempt in $launchAttempts) {
+    if ($checkDdi -and $attempt.CliArgs -contains 'core-device') {
+        $checkDdi = $false
+        if ((Get-DdiMountState) -eq 'missing') {
+            Write-Host "core-device needs the Developer Disk Image, which is not mounted (phone restarted?)."
+            Invoke-DdiAutoMount
+        }
+    }
     Write-Host "Trying $($attempt.Label)..."
     $result = Invoke-PythonRuntime -Runtime $rt -ArgumentList (@("-m", "pymobiledevice3") + $attempt.CliArgs)
     foreach ($line in $result.Lines) { [void]$allOutput.Add($line) }
