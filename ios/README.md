@@ -14,6 +14,8 @@
 
 Build **1.0.6+** uses **AVFoundation** stream copy to `op_00.mp4` / `op_01.mp4` (no embedded ffmpeg). Required on **iOS 26.x** (ffmpeg-kit crashes at launch).
 
+**Build 508 (1.3.1):** Exports from the middle of a large video (log: `Passthrough reader: hybrid`) keep their data reader until the minute is written; before, it was closed too early. Archive names keep their `_3D_<nK>` tag when an export is stopped. On iPad the app turns to all four orientations. Also 96 compiler warnings fixed.
+
 **Build 507 (1.3.1):** The LAN pages refresh by themselves: export source, Queued exports, last request and progress update about every 15 s, also during an export. A new **pCloud inbox:** line shows when the phone is still looking for a companion request, or why it could not read one.
 
 **Build 506 (1.3.1):** Opening a paused **Export from URL** row no longer hangs. The app tries the link first, then checks the same file name in the pCloud folders the phone knows, and otherwise says to send the file again. Before, it looked for a piece of the link as if it were a folder. While a paused row opens, the page shows which folders are being checked.
