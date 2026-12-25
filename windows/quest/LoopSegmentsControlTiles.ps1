@@ -9,7 +9,6 @@
 #   LAN bandwidth: PC <-> phone       Measure LAN: lan\Measure-LoopSegmentsLanThroughput.ps1 (HTTP, plus
 #                                     the rclone mount when it is up; never reboots routers); result in
 #                                     %TEMP%\loopsegments-lan-throughput.json (the companion's startup probe writes it too)
-#   Recent SKYBOX log
 #   Login: the phone LAN login (webdavUser + that phone's webdavPassword) also signs in to the page
 #   (HTTP Basic), as Open on Quest types it.
 #
@@ -21,7 +20,6 @@ $script:LsTilesWindowsDir = Split-Path -Parent $PSScriptRoot
 $script:LsTilesWatchScript = Join-Path $PSScriptRoot 'Watch-LoopSegmentsQuestLanTab.ps1'
 # The extension's lan_config.json: the phone address the companion found (re-read on every request).
 $script:LsTilesLanConfig = Join-Path $script:LsTilesWindowsDir 'pcloud_web_companion\lan_config.json'
-$script:LsTilesQuestLog = Join-Path $env:TEMP 'loopsegments-quest-lantab.log'
 $script:LsTilesSkyboxStatePath = Join-Path $env:TEMP 'loopsegments-skybox-webdav.json'
 $script:LsTilesLanBwScript = Join-Path $script:LsTilesWindowsDir 'lan\Measure-LoopSegmentsLanThroughput.ps1'
 $script:LsTilesLanBwResultPath = Join-Path $env:TEMP 'loopsegments-lan-throughput.json'
@@ -209,10 +207,6 @@ function Get-LsTilesStatus {
     if (Test-Path -LiteralPath $script:LsTilesSkyboxStatePath) {
         try { $added = @((Get-Content -LiteralPath $script:LsTilesSkyboxStatePath -Raw | ConvertFrom-Json).urls | Where-Object { $_ }) } catch {}
     }
-    $log = @()
-    if (Test-Path -LiteralPath $script:LsTilesQuestLog) {
-        try { $log = @(Get-Content -LiteralPath $script:LsTilesQuestLog -Tail 400 | Where-Object { $_ -match ' SKYBOX:' } | Select-Object -Last 8) } catch {}
-    }
     $login = Get-LsTilesLogin
     return [ordered]@{
         skyboxEnabled = [bool]$s.questSkyboxWebDav
@@ -222,7 +216,6 @@ function Get-LsTilesStatus {
         hasPassword   = -not [string]::IsNullOrEmpty($login.Password)
         addedByThisPc = $added
         action        = (Get-LsTilesActionStatus)
-        log           = $log
         lanBw         = (Get-LsTilesLanBwStatus)
         endSession    = (Get-LsTilesEndStatus)
         endScript     = [bool](Get-LsTilesShutdownScript)
@@ -275,13 +268,6 @@ $script:LsTilesEndHtml = @'
       <div id="lsEndMsg" class="msg" role="status" aria-live="polite"></div>
       <pre id="lsEndSteps" hidden></pre>
       <p class="note">Closes the Loop Segments PC companion's Chromium, so its normal quit runs: Quest tabs, history, SKYBOX, sensor, Wi-Fi off, the phone mount, iPhone Home. Run through 3d_playlist_local's End session when that repo is on this PC, which also does the Quest cleanup itself if the companion's quit did not. While a 3d_playlist_local workflow runs, its Session Control tile has this button instead.</p>
-    </section>
-'@
-
-$script:LsTilesLogHtml = @'
-    <section>
-      <h2>Recent SKYBOX log</h2>
-      <pre id="lsLog" class="scroll">-</pre>
     </section>
 '@
 
@@ -345,7 +331,6 @@ $script:LsTilesScript = @'
     $('lsDav').textContent = s.skyboxUrl || '-';
     $('lsUser').textContent = s.user + (s.hasPassword ? '' : ' (no password set on the PC)');
     $('lsAdded').textContent = (s.addedByThisPc && s.addedByThisPc.length) ? s.addedByThisPc.join('\n') : 'none';
-    $('lsLog').textContent = (s.log && s.log.length) ? s.log.join('\n') : 'nothing yet';
     const a = s.action || {};
     const running = a.state === 'running';
     const usable = s.skyboxEnabled && s.hasPassword && !!s.phoneLanUrl;
@@ -401,7 +386,6 @@ $script:LsTilesScript = @'
         @{ Column = 0; Order = 10; Html = $script:LsTilesSkyboxHtml }
         @{ Column = 0; Order = 30; Html = $script:LsTilesEndHtml }
         @{ Column = 1; Order = 20; Html = $script:LsTilesLanHtml }
-        @{ Column = 'wide'; Order = 10; Html = $script:LsTilesLogHtml }
     )
     Script = $script:LsTilesScript
     Status = { Get-LsTilesStatus }
