@@ -308,7 +308,8 @@ Details: Codemagic [iOS code signing](https://docs.codemagic.io/yaml-code-signin
 | **Does** | Simulator build and unit tests | Builds the app for the iPhone |
 | **Result** | Pass or fail | `LoopSegments.ipa` |
 | **Time once a Mac is free** (December 2026) | About 9–12 minutes, mostly waiting for the simulator | About 2–5 minutes |
-| **Intel Mac after 30 s** | Started by GitHub, as an **ios-tests** run | Started by `deploy.ps1` (not for **Run workflow**) |
+| **Intel Mac after 30 s** | Started by GitHub | Started by `deploy.ps1` (not for **Run workflow**) |
+| **Runs on the Actions page** | One **ios-build** (starts the others and waits), plus one **ios-tests** per Mac: see them together under **All workflows** | One **ios-build** per Mac |
 
 Neither waits for the other, and neither tests real downloads or exports: only the app on the phone does. A push followed at once by a deploy can have four jobs waiting for a Mac.
 
