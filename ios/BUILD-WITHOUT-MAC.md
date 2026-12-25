@@ -309,13 +309,13 @@ Details: Codemagic [iOS code signing](https://docs.codemagic.io/yaml-code-signin
 | **Result** | Pass or fail | `LoopSegments.ipa` |
 | **Time once a Mac is free** (December 2026) | About 9–12 minutes, mostly waiting for the simulator | About 2–5 minutes |
 | **Intel Mac after 30 s** | Started by GitHub | Started by `deploy.ps1` (not for **Run workflow**) |
-| **Runs on the Actions page** | One **ios-build** (starts the others and waits), plus one **ios-tests** per Mac: see them together under **All workflows** | One **ios-build** per Mac |
+| **Runs on the Actions page** | One **ios-build** (starts the others and waits), plus one **ios-tests** per Mac: see them together under **All workflows** | One **ios-build** per Mac: up to two per deploy, one for **Run workflow**. A re-queued run is a new attempt of the same run |
 
 Neither waits for the other, and neither tests real downloads or exports: only the app on the phone does. A push followed at once by a deploy can have four jobs waiting for a Mac.
 
 [`.github/workflows/ios-build.yml`](../.github/workflows/ios-build.yml) — **push** runs a simulator smoke build and the unit tests (through [`ios-tests.yml`](../.github/workflows/ios-tests.yml)); **Run workflow** produces a device **IPA** artifact (unsigned by default, or signed with Apple ID secrets) on the Mac picked as **runner** (`macos-26` or `macos-26-intel`). XcodeGen comes from Homebrew on arm64; Homebrew has no Intel build of it (compiling took 7 minutes), so Intel uses the release zip, pinned by version and SHA-256 in the workflow.
 
-A **push** starts **ios-tests** on an arm64 Mac, and on an Intel Mac too when the arm64 one is still queued after 30 s (`.github/scripts/run-ios-tests.sh`, on a Linux runner). The rules are the [IPA build's](#intel-fallback), 60-minute limit included. A cancelled **ios-tests** run is normal: the result is the **ios-build** run's. If no Mac was free for the whole hour, it fails without having tested anything (its log says so): re-run it later from the Actions page.
+A **push** starts **ios-tests** on an arm64 Mac, and on an Intel Mac too when the arm64 one is still queued after 30 s (`.github/scripts/run-ios-tests.sh`, on a Linux runner). The rules are the [IPA build's](#intel-fallback), 60-minute limit included. A cancelled **ios-tests** run is normal: the result is the **ios-build** run's. That is why they are separate runs: as jobs inside one **ios-build** run, a dropped or cancelled Mac job would mark the whole run failed or cancelled, even when the other Mac passed. (For an IPA, `deploy.ps1` on the PC does the starting and waiting, so both Mac builds are **ios-build** runs.) If no Mac was free for the whole hour, it fails without having tested anything (its log says so): re-run it later from the Actions page.
 
 ### Cloud Mac (one session)
 
