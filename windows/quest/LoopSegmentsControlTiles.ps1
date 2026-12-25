@@ -14,7 +14,6 @@
 #
 # Settings (windows\loop-segments-windows.json): questSkyboxWebDav (SKYBOX buttons).
 
-$script:LsTilesQuestDir = $PSScriptRoot
 $script:LsTilesWindowsDir = Split-Path -Parent $PSScriptRoot
 . (Join-Path $script:LsTilesWindowsDir 'lib\LoopSegments-Windows.ps1')
 $script:LsTilesWatchScript = Join-Path $PSScriptRoot 'Watch-LoopSegmentsQuestLanTab.ps1'

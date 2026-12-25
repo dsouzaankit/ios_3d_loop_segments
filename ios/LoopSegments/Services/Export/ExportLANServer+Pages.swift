@@ -427,12 +427,18 @@ extension ExportLANServer {
             : items.joined()
     }
 
+    /// File key of the running export, which is never listed or changed as a paused one.
+    static func liveExportFileKey() -> String? {
+        ExportPlaybackState.shared.isLANExportActive ? ExportRetentionSourceCatalog.read()?.fileKey : nil
+    }
+
+    private static func shownPausedExports() -> [ResumeEntry] {
+        ResumeStore.pausedExportsForLAN(excludingFileKey: liveExportFileKey(), hidingQueued: true)
+    }
+
     /// Same paused queue as the phone Paused tab (not only on-disk `parked/` folders).
     static func htmlPausedExportListItems() -> [String] {
-        let excludeKey = ExportPlaybackState.shared.isLANExportActive
-            ? ExportRetentionSourceCatalog.read()?.fileKey
-            : nil
-        let paused = ResumeStore.pausedExportsForLAN(excludingFileKey: excludeKey, limit: 16, hidingQueued: true)
+        let paused = shownPausedExports()
         guard !paused.isEmpty else { return [] }
         return paused.map { entry in
             let title = entry.resolvedDisplayName.isEmpty ? "Paused export" : entry.resolvedDisplayName
@@ -586,10 +592,7 @@ extension ExportLANServer {
 
     /// Paused checkpoints — same rows as phone Paused tab (not pending FIFO).
     static func htmlPausedExportsSection() -> String {
-        let excludeKey = ExportPlaybackState.shared.isLANExportActive
-            ? ExportRetentionSourceCatalog.read()?.fileKey
-            : nil
-        let paused = ResumeStore.pausedExportsForLAN(excludingFileKey: excludeKey, limit: 16, hidingQueued: true)
+        let paused = shownPausedExports()
         let count = paused.count
         let actionsHidden = count == 0 ? " style=\"display:none\"" : ""
         let listHTML: String = {
@@ -616,10 +619,7 @@ extension ExportLANServer {
     }
 
     static func pausedExportsStatusPayload() -> [String: Any] {
-        let excludeKey = ExportPlaybackState.shared.isLANExportActive
-            ? ExportRetentionSourceCatalog.read()?.fileKey
-            : nil
-        let paused = ResumeStore.pausedExportsForLAN(excludingFileKey: excludeKey, limit: 16, hidingQueued: true)
+        let paused = shownPausedExports()
         let rows = htmlPausedExportListItems()
         let listHTML = rows.isEmpty
             ? #"<li class="muted"><em>No paused exports</em></li>"#

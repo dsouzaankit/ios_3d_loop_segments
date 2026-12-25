@@ -182,8 +182,8 @@ final class ResumeStore: ObservableObject {
     /// Moves every paused row (except an optional live export) onto the pending FIFO as fresh jobs.
     /// Drops checkpoints: clears in-progress flags / seek, removes `parked/` for those keys.
     /// Does not remove Queued items already present — new rows are appended (oldest paused first).
-    @discardableResult
     /// `onlyFileKeys` limits the move to those rows (Paused tab → Select); nil moves every available row.
+    @discardableResult
     func moveAllPausedExportsToPendingQueue(exceptFileKey: String? = nil, onlyFileKeys: Set<String>? = nil) -> Int {
         // Rows already waiting in the queue are left out: they would export twice and lose their checkpoint.
         let paused = visiblePausedEntries(excludingFileKey: exceptFileKey)

@@ -806,7 +806,7 @@ extension ExportLANServer {
             "methods": ["GET", "POST"],
             "pausedExports": paused,
             "body": [
-                "action": "clear | queue_all — clear removes checkpoints + parked media; queue_all moves all paused → Queued as fresh jobs (drops checkpoints / parked; live export kept)",
+                "action": "clear | queue_all | queue_selected — clear removes checkpoints + parked media; queue_all moves all paused → Queued as fresh jobs (drops checkpoints / parked; live export kept); queue_selected does that for the rows in fileKeys",
             ],
             "notes": [
                 "Same paused list as phone Paused tab (excluding the live export).",
@@ -851,9 +851,7 @@ extension ExportLANServer {
                     return
                 }
                 Task { @MainActor in
-                    let exceptKey = ExportPlaybackState.shared.isLANExportActive
-                        ? ExportRetentionSourceCatalog.read()?.fileKey
-                        : nil
+                    let exceptKey = liveExportFileKey()
                     if action == "queue_all" || action == "queue_selected" {
                         // queue_selected: only the ticked rows (`fileKeys`); queue_all: every available row.
                         var onlyKeys: Set<String>?
