@@ -242,7 +242,7 @@ For the fault above: when **Open on Quest** fails, the PC asks the headset what 
 
 The PC cannot switch an iPhone's Wi-Fi itself (pymobiledevice3's `set-wifi-power` has no effect on an unsupervised iPhone, iOS 26.5). Instead (windows_tools' [`lib\PhoneWifiReset.ps1`](../../../../windows_tools/lib/PhoneWifiReset.ps1), see its [README](../../../../windows_tools/README.md#iphone-wi-fi-reset); [`PhoneWifiReset.ps1`](PhoneWifiReset.ps1) here is the Quest side. Without windows_tools there is no reset, only a log line):
 
-1. The PC switches its own Bluetooth off for 6 s and on again ([`Restart-PcBluetooth.ps1`](../../../../windows_tools/lib/Restart-PcBluetooth.ps1), no admin rights). Other Bluetooth devices on the PC drop out too.
+1. The PC connects to the paired iPhone if needed, then switches its own Bluetooth off for 6 s and on again ([`Restart-PcBluetooth.ps1`](../../../../windows_tools/lib/Restart-PcBluetooth.ps1), no admin rights). Other Bluetooth devices on the PC drop out too.
 2. The iPhone's automation for that disconnect runs the shortcut `Reset WiFi`. No USB cable; works while the phone is locked.
 3. The shortcut asks `http://wifiresetter-pc.local:18769/wifi-reset` and goes on only on the answer `yes`. The PC listens there only during a reset, says `yes` once, and only to the phone's address, so any other disconnect (out of range, PC asleep) resets nothing.
 
@@ -273,7 +273,7 @@ A recovery reads, in order: `did not load` > `The Quest gets no answer from the 
 
 | Last line | Meaning |
 |---|---|
-| `the phone did not ask within 45 s` | The automation did not run, or the phone did not find the PC. The line gives the URL the shortcut should use; `(it did look that name up)` = the name was found, so look at the automation's error on the phone |
+| `the phone did not ask within 45 s` | The automation did not run, or the phone did not find the PC. The line gives the URL the shortcut should use; `(it did look that name up)` = the name was found, so look at the automation's error on the phone. After an earlier run, iOS can also skip the automation for 2 minutes: wait that long and try again |
 | `the Quest still cannot reach ...` | The phone asked, but its Wi-Fi did not come back in time or at the same address, or the reset did not clear the fault |
 | `is paired but did not connect`, `is paired but not connected: ...`, `is not paired`, `no iPhone is paired` | No Bluetooth connection to the phone; the line says why. Reconnect or pair it, or turn the phone's Wi-Fi off and on by hand |
 | `Loop Segments is not running there`, `does not answer` | The Quest reaches the phone, so it is not (or no longer) the network fault: open the app on the phone |
