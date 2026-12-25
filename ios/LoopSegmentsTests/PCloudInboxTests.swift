@@ -65,6 +65,63 @@ final class PCloudInboxTests: XCTestCase {
         XCTAssertEqual(PendingExportQueue.insertIndex(in: [item("n2", "new")], behindBatch: "new"), 1)
     }
 
+    private func paused(_ href: String?, key: String = "k", unavailable: Bool? = nil) -> ResumeEntry {
+        ResumeEntry(
+            fileKey: key, displayName: "a.mp4", href: href, lastSeekMs: 90_000, updatedAt: Date(),
+            exportInProgress: true, sourceUnavailable: unavailable
+        )
+    }
+
+    func testPausedRowOfAQueuedExportIsRecognised() {
+        let url = "https://example.pcloud.com/x/a.mp4"
+        let linkItem = PendingExportItem(id: "a", folderPath: "/f/", displayName: "a.mp4")
+        let pathItem = PendingExportItem(id: "b", folderPath: "/f/", displayName: "a.mp4")
+        func isQueued(_ entry: ResumeEntry, _ items: [PendingExportItem]) -> Bool {
+            PendingExportQueue.isQueued(entry, in: items, linkURLs: ["a": url])
+        }
+        XCTAssertTrue(isQueued(paused(url), [linkItem]))
+        XCTAssertTrue(isQueued(paused("/f/a.mp4"), [pathItem]))
+        XCTAssertFalse(isQueued(paused(url), []))
+        XCTAssertFalse(isQueued(paused("/other/a.mp4"), [pathItem]))
+        // The same clip under another link is another export.
+        XCTAssertFalse(isQueued(paused("https://example.pcloud.com/older/a.mp4"), [linkItem, pathItem]))
+        XCTAssertFalse(isQueued(paused(nil), [linkItem, pathItem]))
+        // The row says what went wrong, so it stays.
+        XCTAssertFalse(isQueued(paused("/f/a.mp4", unavailable: true), [pathItem]))
+    }
+
+    @MainActor
+    func testQueuedExportStaysOffPausedAndKeepsItsCheckpoint() throws {
+        let store = ResumeStore.shared
+        let queue = PendingExportQueue.shared
+        try XCTSkipUnless(queue.items.isEmpty && store.interruptedEntries().isEmpty, "needs an empty app")
+        let item = WebDAVItem(
+            href: "https://example.pcloud.com/queued-test/a.mp4", name: "a.mp4", isDirectory: false, contentLength: nil
+        )
+        ExportLinkStore.add([
+            ExportLink(id: "queued-test", url: item.href, expiresAt: nil, wanIP: nil, folderPath: "/f/", displayName: "a.mp4"),
+        ])
+        defer {
+            queue.clear()
+            store.clearPausedExports()
+            ExportLinkStore.remove(id: "queued-test")
+        }
+        store.saveCheckpoint(mediaMs: 90_000, for: item)
+        XCTAssertEqual(store.visiblePausedEntries().map(\.fileKey), [item.fileKey])
+
+        queue.enqueue([PendingExportItem(id: "queued-test", folderPath: "/f/", displayName: "a.mp4")], mode: .append)
+        XCTAssertTrue(store.visiblePausedEntries().isEmpty)
+        XCTAssertTrue(ResumeStore.pausedExportsForLAN(hidingQueued: true).isEmpty)
+        XCTAssertEqual(store.moveAllPausedExportsToPendingQueue(), 0)
+        XCTAssertEqual(store.moveAllPausedExportsToPendingQueue(onlyFileKeys: [item.fileKey]), 0)
+        store.clearPausedExports(keepQueued: true)
+        XCTAssertEqual(queue.count, 1)
+
+        queue.remove(id: "queued-test")
+        XCTAssertEqual(store.visiblePausedEntries().map(\.checkpointMediaMs), [90_000])
+        XCTAssertEqual(ResumeStore.pausedExportsForLAN(hidingQueued: true).map(\.fileKey), [item.fileKey])
+    }
+
     func testInboxNamesCannotLeaveTheFolder() {
         XCTAssertTrue(PCloudInbox.isSafeFileName("20261222-101500-1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed.json"))
         for bad in ["../a.json", "a/b.json", ".json", "a.json.tmp", "a.txt", "a b.json"] {

@@ -432,7 +432,7 @@ extension ExportLANServer {
         let excludeKey = ExportPlaybackState.shared.isLANExportActive
             ? ExportRetentionSourceCatalog.read()?.fileKey
             : nil
-        let paused = ResumeStore.pausedExportsForLAN(excludingFileKey: excludeKey, limit: 16)
+        let paused = ResumeStore.pausedExportsForLAN(excludingFileKey: excludeKey, limit: 16, hidingQueued: true)
         guard !paused.isEmpty else { return [] }
         return paused.map { entry in
             let title = entry.resolvedDisplayName.isEmpty ? "Paused export" : entry.resolvedDisplayName
@@ -589,7 +589,7 @@ extension ExportLANServer {
         let excludeKey = ExportPlaybackState.shared.isLANExportActive
             ? ExportRetentionSourceCatalog.read()?.fileKey
             : nil
-        let paused = ResumeStore.pausedExportsForLAN(excludingFileKey: excludeKey, limit: 16)
+        let paused = ResumeStore.pausedExportsForLAN(excludingFileKey: excludeKey, limit: 16, hidingQueued: true)
         let count = paused.count
         let actionsHidden = count == 0 ? " style=\"display:none\"" : ""
         let listHTML: String = {
@@ -602,7 +602,7 @@ extension ExportLANServer {
         return """
         <details id="lan-paused-wrap" class="lan-paused-exports">
           <summary id="lan-paused-heading">Paused exports (\(count))</summary>
-          <p class="muted">Checkpoints from soft-pause / Pause. Unavailable rows (missing from saved pCloud folder) have no Resume — redo search / re-export from companion, or Copy name / Search in Browse on the phone. Tick rows and Queue selected moves just those; Move to queued appends all available rows onto FIFO as fresh jobs (drops checkpoints / parked media; skips unavailable). Clear removes parked media; live export is kept.</p>
+          <p class="muted">Checkpoints from soft-pause / Pause. Unavailable rows (missing from saved pCloud folder) have no Resume — redo search / re-export from companion, or Copy name / Search in Browse on the phone. Tick rows and Queue selected moves just those; Move to queued appends all available rows onto FIFO as fresh jobs (drops checkpoints / parked media; skips unavailable). An export that is also waiting in the queue is listed only there. Clear removes parked media; live export is kept.</p>
           <p id="lan-paused-actions"\(actionsHidden)>
             <button type="button" id="lan-paused-queue-selected" disabled>Queue selected (0)</button>
             <button type="button" id="lan-paused-queue-all">Move to queued</button>
@@ -619,7 +619,7 @@ extension ExportLANServer {
         let excludeKey = ExportPlaybackState.shared.isLANExportActive
             ? ExportRetentionSourceCatalog.read()?.fileKey
             : nil
-        let paused = ResumeStore.pausedExportsForLAN(excludingFileKey: excludeKey, limit: 16)
+        let paused = ResumeStore.pausedExportsForLAN(excludingFileKey: excludeKey, limit: 16, hidingQueued: true)
         let rows = htmlPausedExportListItems()
         let listHTML = rows.isEmpty
             ? #"<li class="muted"><em>No paused exports</em></li>"#
@@ -768,6 +768,7 @@ extension ExportLANServer {
                 postQueueAction({ action: "remove", id: id })
                   .then(function (res) {
                     if (res.j && res.j.pendingExportQueue) applyPendingQueue(res.j.pendingExportQueue);
+                    if (res.j && res.j.pausedExports) applyPausedExports(res.j.pausedExports);
                   })
                   .catch(function () {})
                   .finally(function () { btn.disabled = false; });
@@ -783,6 +784,7 @@ extension ExportLANServer {
                   .then(function (res) {
                     if (res.j && res.j.pendingExportQueue) applyPendingQueue(res.j.pendingExportQueue);
                     else applyPendingQueue({ count: 0, items: [] });
+                    if (res.j && res.j.pausedExports) applyPausedExports(res.j.pausedExports);
                   })
                   .catch(function () {})
                   .finally(function () { clearBtn.disabled = false; });

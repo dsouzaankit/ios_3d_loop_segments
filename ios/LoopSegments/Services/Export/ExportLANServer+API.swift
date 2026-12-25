@@ -753,12 +753,7 @@ extension ExportLANServer {
     /// Disk snapshot for `status.json` / LAN UI (LAN callbacks are not on the main actor).
     static func pendingExportQueueStatusPayload() -> [String: Any] {
         let lastRequest: Any = lastExportRequestPayload() ?? NSNull()
-        guard let url = ExportPaths.urlForLANWritableMedia(relativePath: PendingExportQueue.relativePath),
-              FileManager.default.fileExists(atPath: url.path),
-              let data = try? Data(contentsOf: url),
-              let items = try? JSONDecoder().decode([PendingExportItem].self, from: data) else {
-            return ["count": 0, "items": [], "lastRequest": lastRequest]
-        }
+        let items = PendingExportQueue.storedItems()
         return [
             "lastRequest": lastRequest,
             "count": items.count,
@@ -893,7 +888,7 @@ extension ExportLANServer {
                         ]
                         sendJSONPayload(payload, connection: connection, done: done, status: 200)
                     } else {
-                        ResumeStore.shared.clearPausedExports(exceptFileKey: exceptKey)
+                        ResumeStore.shared.clearPausedExports(exceptFileKey: exceptKey, keepQueued: true)
                         let payload: [String: Any] = [
                             "status": "ok",
                             "action": "clear",
@@ -1036,6 +1031,8 @@ extension ExportLANServer {
                         let managed = PendingExportQueue.manageFromREST(action: action, id: id)
                         var payload = managed.payload
                         payload["pendingExportQueue"] = pendingExportQueueStatusPayload()
+                        // A row removed from the queue can be back on Paused.
+                        payload["pausedExports"] = pausedExportsStatusPayload()
                         sendJSONPayload(
                             payload,
                             connection: connection,

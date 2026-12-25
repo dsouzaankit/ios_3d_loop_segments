@@ -38,10 +38,10 @@ struct ExportLink: Codable, Equatable {
 /// LAN-served folder, and a signed link needs no login.
 @MainActor
 enum ExportLinkStore {
-    private static let key = "exportLinkStore"
+    private nonisolated static let key = "exportLinkStore"
     private static let maxLinks = 200
 
-    private static func load() -> [ExportLink] {
+    private nonisolated static func load() -> [ExportLink] {
         guard let data = UserDefaults.standard.data(forKey: key) else { return [] }
         return (try? JSONDecoder().decode([ExportLink].self, from: data)) ?? []
     }
@@ -77,6 +77,11 @@ enum ExportLinkStore {
     /// the row's `folderPath` is only a piece of the link.
     static func isUnstoredLink(href: String?) -> Bool {
         isLink(href: href) && link(forHref: href) == nil
+    }
+
+    /// Stored links by queue item id (LAN callbacks are not on the main actor).
+    nonisolated static func urlsById() -> [String: String] {
+        Dictionary(load().map { ($0.id, $0.url) }, uniquingKeysWith: { _, last in last })
     }
 
     static func hasLink(id: String) -> Bool {

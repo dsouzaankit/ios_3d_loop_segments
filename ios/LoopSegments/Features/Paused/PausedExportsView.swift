@@ -52,7 +52,7 @@ struct PausedExportsView: View {
                             refresh()
                         }
                         Button("Clear paused", role: .destructive) {
-                            resumeStore.clearPausedExports(exceptFileKey: session.activeExportFileKey)
+                            resumeStore.clearPausedExports(exceptFileKey: session.activeExportFileKey, keepQueued: true)
                             refresh()
                         }
                     }
@@ -108,6 +108,7 @@ struct PausedExportsView: View {
                     Text(
                         "Cap is \(ResumeStore.maxPausedExports) in-progress slots total (includes the live export). " +
                             "While exporting, this list shows up to \(ResumeStore.maxPausedExports - 1); a handoff may briefly show \(ResumeStore.maxPausedExports) then drop the oldest. " +
+                            "An export that is also waiting on Queued is listed only there; remove it from Queued and it is back here with its checkpoint. " +
                             "Handoff parks root media under pcld_ios_media/\(ExportParkedMedia.folderName)/ (LAN-playable); resume restores then sparse-adopts. " +
                             "Each row stores its pCloud folder for a fast one-level resume list. If that folder no longer has the file, the row is unavailable — redo search and re-export using web companion, or Copy name / Search in Browse (stale path is dropped so a move can still match). Swipe to remove. " +
                             "Select lets you tick rows and Queue selected moves just those (unavailable rows can't be picked). " +
@@ -206,7 +207,7 @@ struct PausedExportsView: View {
     private func refresh() {
         let activeKey = session.activeExportFileKey
         resumeStore.repairDirectLinkRows()
-        entries = resumeStore.interruptedEntries(excludingFileKey: activeKey)
+        entries = resumeStore.visiblePausedEntries(excludingFileKey: activeKey)
         selectedKeys.formIntersection(selectableKeys)
         if isSelecting && selectableKeys.isEmpty {
             isSelecting = false

@@ -15,7 +15,7 @@ struct RootView: View {
     }
 
     private var pausedTabBadge: Int {
-        resumeStore.interruptedEntries(excludingFileKey: session.activeExportFileKey).count
+        resumeStore.visiblePausedEntries(excludingFileKey: session.activeExportFileKey).count
     }
 
     private var queuedTabBadge: Int {

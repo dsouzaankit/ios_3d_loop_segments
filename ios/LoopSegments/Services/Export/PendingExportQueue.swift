@@ -334,6 +334,28 @@ final class PendingExportQueue: ObservableObject {
         return (202, payload)
     }
 
+    /// Whether `entry` is the paused checkpoint of an export that is also waiting in the queue: its row stays
+    /// off Paused until the queued copy starts or is removed. `linkURLs` is `ExportLinkStore.urlsById()`.
+    /// Only the same export counts; the same clip under a newer direct link is another one.
+    nonisolated static func isQueued(
+        _ entry: ResumeEntry, in items: [PendingExportItem], linkURLs: [String: String]
+    ) -> Bool {
+        guard !entry.isSourceUnavailable, let href = entry.href, !href.isEmpty else { return false }
+        return items.contains { item in
+            if let url = linkURLs[item.id] { return url == href }
+            guard let folder = item.folderPath else { return false }
+            return WebDAVURLBuilder.fileHref(name: item.displayName, inFolder: folder) == href
+        }
+    }
+
+    /// The queue as last saved, for callers off the main actor.
+    nonisolated static func storedItems() -> [PendingExportItem] {
+        guard let url = ExportPaths.urlForLANWritableMedia(relativePath: relativePath),
+              FileManager.default.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url) else { return [] }
+        return (try? JSONDecoder().decode([PendingExportItem].self, from: data)) ?? []
+    }
+
     private func persist() {
         revision += 1
         guard let url = ExportPaths.urlForLANWritableMedia(relativePath: Self.relativePath) else { return }
@@ -348,13 +370,6 @@ final class PendingExportQueue: ObservableObject {
     }
 
     private func loadFromDisk() {
-        guard let url = ExportPaths.urlForLANWritableMedia(relativePath: Self.relativePath),
-              FileManager.default.fileExists(atPath: url.path),
-              let data = try? Data(contentsOf: url),
-              let decoded = try? JSONDecoder().decode([PendingExportItem].self, from: data) else {
-            items = []
-            return
-        }
-        items = Array(decoded.prefix(Self.maxItems))
+        items = Array(Self.storedItems().prefix(Self.maxItems))
     }
 }

@@ -185,7 +185,8 @@ final class ResumeStore: ObservableObject {
     @discardableResult
     /// `onlyFileKeys` limits the move to those rows (Paused tab → Select); nil moves every available row.
     func moveAllPausedExportsToPendingQueue(exceptFileKey: String? = nil, onlyFileKeys: Set<String>? = nil) -> Int {
-        let paused = interruptedEntries(excludingFileKey: exceptFileKey)
+        // Rows already waiting in the queue are left out: they would export twice and lose their checkpoint.
+        let paused = visiblePausedEntries(excludingFileKey: exceptFileKey)
             .filter { !$0.isSourceUnavailable }
             .filter { onlyFileKeys?.contains($0.fileKey) ?? true }
         guard !paused.isEmpty else { return 0 }
@@ -225,18 +226,20 @@ final class ResumeStore: ObservableObject {
     /// Clears paused / in-progress resume rows (e.g. Clear media).
     /// Removes those entries entirely (not just flags) so Paused cannot resume a wiped export.
     /// Optional `exceptFileKey` keeps one in-progress row and only clears flags on the others.
-    func clearPausedExports(exceptFileKey: String? = nil) {
+    /// `keepQueued` keeps the checkpoints Paused does not show because the export is waiting in the queue.
+    func clearPausedExports(exceptFileKey: String? = nil, keepQueued: Bool = false) {
         var entries = load()
+        let queued = keepQueued ? queuedFileKeys(in: entries) : []
         var changed = false
         var droppedKeys: [String] = []
         if exceptFileKey == nil {
-            droppedKeys = entries.filter(\.exportInProgress).map(\.fileKey)
+            droppedKeys = entries.filter { $0.exportInProgress && !queued.contains($0.fileKey) }.map(\.fileKey)
             let before = entries.count
-            entries.removeAll { $0.exportInProgress }
+            entries.removeAll { $0.exportInProgress && !queued.contains($0.fileKey) }
             changed = entries.count != before || !droppedKeys.isEmpty
         } else {
             for index in entries.indices where entries[index].exportInProgress {
-                if entries[index].fileKey == exceptFileKey { continue }
+                if entries[index].fileKey == exceptFileKey || queued.contains(entries[index].fileKey) { continue }
                 droppedKeys.append(entries[index].fileKey)
                 entries[index].exportInProgress = false
                 entries[index].checkpointMediaMs = nil
@@ -249,11 +252,11 @@ final class ResumeStore: ObservableObject {
         for key in droppedKeys {
             _ = ExportParkedMedia.removePark(forFileKey: key)
         }
-        if exceptFileKey == nil {
+        if exceptFileKey == nil, queued.isEmpty {
             _ = ExportParkedMedia.removeAll()
-        } else if let exceptFileKey {
+        } else {
             var keep = Set(entries.filter(\.exportInProgress).map(\.fileKey))
-            keep.insert(exceptFileKey)
+            if let exceptFileKey { keep.insert(exceptFileKey) }
             ExportParkedMedia.pruneOrphans(keepingFileKeys: keep)
         }
     }
@@ -427,6 +430,24 @@ final class ResumeStore: ObservableObject {
                     && entry.hasResumableIdentity
             }
             .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    /// Rows for the Paused tab: `interruptedEntries` without the ones waiting in the queue.
+    func visiblePausedEntries(excludingFileKey activeFileKey: String? = nil) -> [ResumeEntry] {
+        let entries = interruptedEntries(excludingFileKey: activeFileKey)
+        let queued = queuedFileKeys(in: entries)
+        return entries.filter { !queued.contains($0.fileKey) }
+    }
+
+    private func queuedFileKeys(in entries: [ResumeEntry]) -> Set<String> {
+        let items = PendingExportQueue.shared.items
+        guard !items.isEmpty else { return [] }
+        let linkURLs = ExportLinkStore.urlsById()
+        return Set(
+            entries
+                .filter { $0.exportInProgress && PendingExportQueue.isQueued($0, in: items, linkURLs: linkURLs) }
+                .map(\.fileKey)
+        )
     }
 
     /// At most one completed pin (newest) for Browse.
@@ -754,21 +775,26 @@ extension ResumeStore {
         pausedExportsForLAN(excludingFileKey: nil, limit: 1).first
     }
 
-    /// Same queue as the phone Paused tab (exportInProgress + resumable identity).
+    /// Same queue as the phone Paused tab (exportInProgress + resumable identity). `hidingQueued` leaves out
+    /// rows whose export is waiting in the queue, as that tab does.
     nonisolated static func pausedExportsForLAN(
         excludingFileKey activeFileKey: String? = nil,
-        limit: Int = 16
+        limit: Int = 16,
+        hidingQueued: Bool = false
     ) -> [ResumeEntry] {
         guard let data = UserDefaults.standard.data(forKey: entriesKey),
               let entries = try? JSONDecoder().decode([ResumeEntry].self, from: data) else {
             return []
         }
+        let queued = hidingQueued ? PendingExportQueue.storedItems() : []
+        let linkURLs = queued.isEmpty ? [:] : ExportLinkStore.urlsById()
         return Array(
             entries
                 .filter { entry in
                     entry.exportInProgress
                         && entry.fileKey != activeFileKey
                         && entry.hasResumableIdentity
+                        && !PendingExportQueue.isQueued(entry, in: queued, linkURLs: linkURLs)
                 }
                 .sorted { $0.updatedAt > $1.updatedAt }
                 .prefix(max(0, limit))
