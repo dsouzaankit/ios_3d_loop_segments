@@ -2664,6 +2664,147 @@
     }, true);
   })();
 
+  // Voice in VR / AR: "torch", "screen on", "screen off" (the Quest control page's voice commands; that page is
+  // hidden meanwhile, and its parse() is this one, looser). A page cannot reach the PC for that, so it leaves
+  // window.__xrVoiceCmd and __xrVoiceRequest for quest_tools' Watch-QuestXrLock.ps1, as the gun shape does,
+  // which answers with window.__xrVoiceDone(ok). The ring flashes white (heard), then green (done) or red (not
+  // done, or no PC listening). Listens only in a session, and only with the microphone allowed for this page
+  // before: a question in VR / AR would end the session, so the 2D page shows a button for it once.
+  // window.__xrVoice = false turns it off. Logged as voice {cmd, sent} (never what was said) and voice-error.
+  (function xrVoice() {
+    var Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    var GAP = 100;
+    var on = false, rec = null, timer = 0, wait = GAP, lastCmd = "", lastAt = 0, button = null;
+
+    // Stricter than on the control page: a video's own speech reaches the microphone too.
+    function parse(t) {
+      var w = String(t).toLowerCase().replace(/flash light/g, "flashlight").replace(/[^a-z' ]/g, " ").split(/\s+/).filter(Boolean);
+      function has() { for (var i = 0; i < arguments.length; i++) if (w.indexOf(arguments[i]) !== -1) return true; return false; }
+      if (!w.length || w.length > 4 || has("don't", "not", "no", "never")) return "";
+      var near = w.length <= 2;
+      var off = has("off") || (near && has("of"));
+      if (has("torch", "flashlight") || (near && has("porch", "torque"))) return off ? "" : "torch";
+      if (has("screen", "lamp", "light", "lights") || (near && has("scream"))) return off ? "off" : has("on") ? "on" : "";
+      return "";
+    }
+    window.__xrVoiceParse = parse;
+
+    function flash(color) {
+      var s = document.querySelector("a-scene");
+      var g = s && s.components && s.components["xr-hand-gestures"];
+      if (!g || !on) return;
+      g._flashUntil = performance.now() + 700;
+      g.showProgress(1, color);
+    }
+    window.__xrVoiceDone = function (ok) { flash(ok ? 0x40ff60 : 0xff4040); };
+
+    function heard(cmd) {
+      var now = Date.now();
+      if (cmd === lastCmd && now - lastAt < 3000) return;
+      lastCmd = cmd;
+      lastAt = now;
+      var seen = Number(window.__xrVoiceSeen) || 0;
+      var sent = seen > 0 && now - seen < 20000;
+      if (sent) {
+        window.__xrVoiceCmd = cmd;
+        window.__xrVoiceRequest = now;
+      }
+      try { xrLog("voice", { cmd: cmd, sent: sent }); } catch (eL) {}
+      flash(sent ? 0xffffff : 0xff4040);
+    }
+
+    function listen() {
+      clearTimeout(timer);
+      if (!on || rec) return;
+      var r = rec = new Rec();
+      var began = Date.now();
+      var acted = -1;
+      r.lang = "en-US";
+      r.continuous = true;
+      r.interimResults = true;
+      r.maxAlternatives = 8;
+      r.onresult = function (e) {
+        if (rec !== r) return;
+        for (var i = e.resultIndex; i < e.results.length; i++) {
+          if (i === acted) continue;
+          for (var j = 0; j < e.results[i].length; j++) {
+            var cmd = parse(e.results[i][j].transcript);
+            if (cmd) { acted = i; heard(cmd); break; }
+          }
+        }
+      };
+      r.onerror = function (e) {
+        if (rec !== r || e.error === "no-speech" || e.error === "aborted") return;
+        try { xrLog("voice-error", { error: e.error }); } catch (eL) {}
+        if (e.error === "not-allowed" || e.error === "service-not-allowed") stop();
+      };
+      // The browser ends it by itself every few seconds.
+      r.onend = function () {
+        if (rec !== r) return;
+        rec = null;
+        wait = Date.now() - began > 1000 ? GAP : Math.min(wait * 2, 15000);
+        timer = setTimeout(listen, wait);
+      };
+      try { r.start(); } catch (eS) {
+        try { xrLog("voice-error", { error: String(eS) }); } catch (eL2) {}
+        stop();
+      }
+    }
+    function stop() {
+      on = false;
+      clearTimeout(timer);
+      var r = rec;
+      rec = null;
+      if (r) { try { r.abort(); } catch (eA) {} }
+    }
+    function micState() {
+      try {
+        return navigator.permissions.query({ name: "microphone" }).then(function (p) { return p.state; }, function () { return ""; });
+      } catch (eP) { return Promise.resolve(""); }
+    }
+    function presenting(scene) { return !!(scene.is && (scene.is("vr-mode") || scene.is("ar-mode"))); }
+
+    function attach() {
+      var scene = document.querySelector("a-scene");
+      if (!scene || !Rec || !window.isSecureContext || window.__xrVoice === false) return;
+      scene.addEventListener("enter-vr", function () {
+        if (button) button.hidden = true;
+        micState().then(function (state) {
+          if (window.__xrVoice === false || !presenting(scene) || on) return;
+          try { xrLog("voice-start", { mic: state }); } catch (eL) {}
+          if (state !== "granted") return;
+          on = true;
+          wait = GAP;
+          listen();
+        });
+      });
+      scene.addEventListener("exit-vr", function () {
+        stop();
+        if (button) button.hidden = false;
+      });
+      micState().then(function (state) {
+        if (state !== "prompt" || !navigator.mediaDevices || !/OculusBrowser|Quest/i.test(navigator.userAgent)) return;
+        button = document.createElement("button");
+        button.type = "button";
+        button.id = "xr-voice-allow";
+        button.textContent = "Allow voice in VR / AR";
+        button.style.cssText = "position:fixed;top:.5rem;right:.75rem;z-index:10070;padding:.6rem .9rem;border-radius:999px;"
+          + "border:1px solid #444;background:#1e293b;color:#f8fafc;font:600 .95rem system-ui,sans-serif;cursor:pointer";
+        button.hidden = presenting(scene);
+        button.addEventListener("click", function () {
+          navigator.mediaDevices.getUserMedia({ audio: true }).then(function (s) {
+            s.getTracks().forEach(function (t) { t.stop(); });
+            button.remove();
+            button = null;
+          }, function (err) { button.textContent = "Microphone not allowed"; try { xrLog("voice-error", { error: String(err) }); } catch (eL) {} });
+        });
+        document.body.appendChild(button);
+      });
+    }
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", attach);
+    else attach();
+  })();
+
   function attachHandGestures() {
     if (window.__xrHandGestures === false) return;
     var scene = document.querySelector("a-scene");
