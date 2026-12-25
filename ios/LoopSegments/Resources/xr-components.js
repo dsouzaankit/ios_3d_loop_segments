@@ -2668,13 +2668,14 @@
   // hidden meanwhile, and its parse() is this one, looser). A page cannot reach the PC for that, so it leaves
   // window.__xrVoiceCmd and __xrVoiceRequest for quest_tools' Watch-QuestXrLock.ps1, as the gun shape does,
   // which answers with window.__xrVoiceDone(ok). The ring flashes white (heard), then green (done) or red (not
-  // done, or no PC listening). Listens only in a session, and only with the microphone allowed for this page
-  // before: a question in VR / AR would end the session, so the 2D page shows a button for it once.
+  // done, or no PC listening). The 2D page listens too, on the headset while it is the page in use, and shows a
+  // line of text instead of the ring. Only with the microphone allowed for this page before: a question in
+  // VR / AR would end the session, so the 2D page shows a button for it once.
   // window.__xrVoice = false turns it off. Logged as voice {cmd, sent} (never what was said) and voice-error.
   (function xrVoice() {
     var Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
     var GAP = 100;
-    var on = false, rec = null, timer = 0, wait = GAP, lastCmd = "", lastAt = 0, button = null;
+    var on = false, rec = null, timer = 0, wait = GAP, lastCmd = "", lastAt = 0, button = null, blocked = false, note = null, noteTimer = 0;
 
     // Stricter than on the control page: a video's own speech reaches the microphone too.
     function parse(t) {
@@ -2696,13 +2697,40 @@
       g._flashUntil = performance.now() + 700;
       g.showProgress(1, color);
     }
-    window.__xrVoiceDone = function (ok) { flash(ok ? 0x40ff60 : 0xff4040); };
+    // The 2D page's answer; hidden again after ms, then next().
+    function say(text, ms, next) {
+      if (!note) {
+        note = document.createElement("div");
+        note.id = "xr-voice-note";
+        note.style.cssText = "position:fixed;top:.75rem;left:50%;transform:translateX(-50%);z-index:10071;padding:.6rem 1rem;"
+          + "border-radius:999px;background:#0f172a;color:#f8fafc;font:600 1rem system-ui,sans-serif;pointer-events:none";
+      }
+      // Fullscreen shows only what is inside that element.
+      (document.fullscreenElement || document.body).appendChild(note);
+      note.textContent = text;
+      note.hidden = false;
+      clearTimeout(noteTimer);
+      noteTimer = setTimeout(function () { if (next) next(); else note.hidden = true; }, ms);
+    }
+    function label(cmd) { return cmd === "torch" ? "Torch" : "Screen " + cmd; }
+    window.__xrVoiceDone = function (ok, why) {
+      if (presenting(document.querySelector("a-scene"))) flash(ok ? 0x40ff60 : 0xff4040);
+      else say(label(lastCmd) + (ok ? ": done" : ": not done" + (why ? " - " + why : "")), ok ? 2500 : 6000);
+    };
 
     function heard(cmd) {
       var now = Date.now();
       if (cmd === lastCmd && now - lastAt < 3000) return;
       lastCmd = cmd;
       lastAt = now;
+      // The PC looks at a 2D page less often: up to 10 s until the first answer, so there it is always asked.
+      if (!presenting(document.querySelector("a-scene"))) {
+        window.__xrVoiceCmd = cmd;
+        window.__xrVoiceRequest = now;
+        try { xrLog("voice", { cmd: cmd, page: "2d" }); } catch (eL2) {}
+        say(label(cmd) + "...", 20000, function () { say(label(cmd) + ": no answer from the PC", 4000); });
+        return;
+      }
       var seen = Number(window.__xrVoiceSeen) || 0;
       var sent = seen > 0 && now - seen < 20000;
       if (sent) {
@@ -2736,7 +2764,7 @@
       r.onerror = function (e) {
         if (rec !== r || e.error === "no-speech" || e.error === "aborted") return;
         try { xrLog("voice-error", { error: e.error }); } catch (eL) {}
-        if (e.error === "not-allowed" || e.error === "service-not-allowed") stop();
+        if (e.error === "not-allowed" || e.error === "service-not-allowed") { blocked = true; stop(); }
       };
       // The browser ends it by itself every few seconds.
       r.onend = function () {
@@ -2747,6 +2775,7 @@
       };
       try { r.start(); } catch (eS) {
         try { xrLog("voice-error", { error: String(eS) }); } catch (eL2) {}
+        blocked = true;
         stop();
       }
     }
@@ -2764,30 +2793,47 @@
     }
     function presenting(scene) { return !!(scene.is && (scene.is("vr-mode") || scene.is("ar-mode"))); }
 
+    // The 2D page listens on the headset only, and only while it is the page in use.
+    function inUse() {
+      return /OculusBrowser|Quest/i.test(navigator.userAgent) && document.visibilityState === "visible" && document.hasFocus();
+    }
+    function update() {
+      var scene = document.querySelector("a-scene");
+      function wanted() { return window.__xrVoice !== false && !blocked && (presenting(scene) || inUse()); }
+      if (!wanted()) { stop(); return; }
+      if (on) return;
+      micState().then(function (state) {
+        if (on || !wanted()) return;
+        if (presenting(scene)) { try { xrLog("voice-start", { mic: state }); } catch (eL) {} }
+        if (state !== "granted") return;
+        on = true;
+        wait = GAP;
+        listen();
+      });
+    }
+
     function attach() {
       var scene = document.querySelector("a-scene");
       if (!scene || !Rec || !window.isSecureContext || window.__xrVoice === false) return;
       scene.addEventListener("enter-vr", function () {
         if (button) button.hidden = true;
-        micState().then(function (state) {
-          if (window.__xrVoice === false || !presenting(scene) || on) return;
-          try { xrLog("voice-start", { mic: state }); } catch (eL) {}
-          if (state !== "granted") return;
-          on = true;
-          wait = GAP;
-          listen();
-        });
+        blocked = false;
+        update();
       });
       scene.addEventListener("exit-vr", function () {
-        stop();
         if (button) button.hidden = false;
+        update();
       });
+      window.addEventListener("focus", update);
+      window.addEventListener("blur", update);
+      document.addEventListener("visibilitychange", update);
+      update();
       micState().then(function (state) {
         if (state !== "prompt" || !navigator.mediaDevices || !/OculusBrowser|Quest/i.test(navigator.userAgent)) return;
         button = document.createElement("button");
         button.type = "button";
         button.id = "xr-voice-allow";
-        button.textContent = "Allow voice in VR / AR";
+        button.textContent = "Allow voice";
         button.style.cssText = "position:fixed;top:.5rem;right:.75rem;z-index:10070;padding:.6rem .9rem;border-radius:999px;"
           + "border:1px solid #444;background:#1e293b;color:#f8fafc;font:600 .95rem system-ui,sans-serif;cursor:pointer";
         button.hidden = presenting(scene);
@@ -2796,6 +2842,8 @@
             s.getTracks().forEach(function (t) { t.stop(); });
             button.remove();
             button = null;
+            blocked = false;
+            update();
           }, function (err) { button.textContent = "Microphone not allowed"; try { xrLog("voice-error", { error: String(err) }); } catch (eL) {} });
         });
         document.body.appendChild(button);
