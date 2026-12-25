@@ -2533,7 +2533,7 @@ function Test-CompanionPhoneBluetooth {
             return
         }
         $r = Confirm-PhoneBluetooth -PhoneName (Get-PhoneBluetoothNameSetting -Config $cfg) -PairedOnly
-        if ($r.Ok) { Write-Host "[run] iPhone Bluetooth: $($r.Message)" }
+        if ($r.Ok) { Write-Host "[run] iPhone Bluetooth: $($r.Message)" -ForegroundColor Green }
         else {
             Write-Warning "[run] iPhone Bluetooth: $($r.Message)"
             Write-Host "[run] Without it: no automatic phone Wi-Fi reset, and the hotspot hold waits for iCloud." -ForegroundColor Yellow
