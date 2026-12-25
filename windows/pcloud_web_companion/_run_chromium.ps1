@@ -2519,8 +2519,8 @@ function Invoke-CompanionPcHolds {
         -SkipRgbWebcam $(if ($KeepRgbWebcam) { '-KeepRgbWebcam' }) -SkipPcAwake $(if ($AllowPcSleep) { '-AllowPcSleep' })
 }
 
-# The Wi-Fi reset after a failed Open on Quest and the hotspot hold both reach the phone through its Bluetooth
-# connection to this PC: say so at the start when it is missing. Never throws.
+# The Wi-Fi reset after a failed Open on Quest and the hotspot hold both reach the phone by Bluetooth: say so
+# at the start when it is not paired with this PC. Never throws.
 function Test-CompanionPhoneBluetooth {
     try {
         $cfg = Get-LoopSegmentsWindowsSettings
@@ -2528,6 +2528,10 @@ function Test-CompanionPhoneBluetooth {
         # The hotspot hold (windows_tools) looks for the same phone.
         if ($cfg.phoneBluetoothName -and -not $env:WINDOWS_TOOLS_PHONE_NAME) { $env:WINDOWS_TOOLS_PHONE_NAME = [string]$cfg.phoneBluetoothName }
         . (Join-Path (Split-Path -Parent $PSScriptRoot) 'quest\PhoneWifiReset.ps1')
+        if (-not (Get-Command Confirm-PhoneBluetooth -ErrorAction SilentlyContinue)) {
+            Write-Host '[run] iPhone Bluetooth: not checked, windows_tools not found (no automatic phone Wi-Fi reset or hotspot hold).' -ForegroundColor Yellow
+            return
+        }
         $r = Confirm-PhoneBluetooth -PhoneName (Get-PhoneBluetoothNameSetting -Config $cfg) -PairedOnly
         if ($r.Ok) { Write-Host "[run] iPhone Bluetooth: $($r.Message)" }
         else {
@@ -2538,7 +2542,8 @@ function Test-CompanionPhoneBluetooth {
 }
 
 # First finish step: end this companion's hotspot hold, so it is on the phone (by Bluetooth, else iCloud)
-# before the cable comes out (the unplug automation then turns Hotspot off). The other holds are released at the end. Never throws.
+# before the cable comes out (the unplug automation then turns Hotspot off).
+# The other holds are released at the end. Never throws.
 function Release-CompanionHotspotHold {
     try {
         $holdPs1 = Get-WindowsToolsScript -Name 'Set-HotspotHold.ps1'
