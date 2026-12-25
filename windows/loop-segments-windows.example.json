@@ -22,7 +22,7 @@
   "questAdbRediscoverSec": 60,
   "questHistoryRetryMinutes": 120,
   "questPhoneWifiReset": true,
-  "questPhoneWifiResetterPcName": "wifiresetter-pc.local",
+  "questPhoneWifiResetterPcName": "togglehost-pc.local",
   "phoneBluetoothName": "",
   "questWifiOffOnExit": true,
   "ipaInstallWifiProfile": "",
