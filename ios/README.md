@@ -14,6 +14,8 @@
 
 Build **1.0.6+** uses **AVFoundation** stream copy to `op_00.mp4` / `op_01.mp4` (no embedded ffmpeg). Required on **iOS 26.x** (ffmpeg-kit crashes at launch).
 
+**Build 509 (1.3.1):** A clip that is both paused and queued again (a direct-link export interrupted by a new request) shows only under **Queued**, in the app and on the LAN page; removing it from the queue puts it back on **Paused** with its checkpoint. **Move to queued** / **Queue selected** no longer queue such a clip twice. Also voice on the /xr pages.
+
 **Build 508 (1.3.1):** Exports from the middle of a large video (log: `Passthrough reader: hybrid`) keep their data reader until the minute is written; before, it was closed too early. Archive names keep their `_3D_<nK>` tag when an export is stopped. On iPad the app turns to all four orientations. Also 96 compiler warnings fixed.
 
 **Build 507 (1.3.1):** The LAN pages refresh by themselves: export source, Queued exports, last request and progress update about every 15 s, also during an export. A new **pCloud inbox:** line shows when the phone is still looking for a companion request, or why it could not read one.
