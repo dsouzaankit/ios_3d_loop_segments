@@ -297,7 +297,7 @@ enum ExportParkedMedia {
     static func restoreToRootIfNeeded(
         fileKey: String,
         log: ((String) -> Void)? = nil
-    ) -> Bool {
+    ) async -> Bool {
         let key = fileKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return false }
         guard let parkDir = resolveParkDirectory(forFileKey: key) else { return false }
@@ -331,6 +331,7 @@ enum ExportParkedMedia {
             let prior = ExportRetentionSourceCatalog.read()?.sourceFileName
             let archived = ExportMediaArchive.archiveActiveMedia(
                 timestamp: timestamp,
+                threeDNKLabel: await ExportMediaArchive.activeRootNKLabel(),
                 sourceFileName: prior,
                 log: log
             )

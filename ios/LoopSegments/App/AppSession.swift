@@ -619,6 +619,8 @@ final class AppSession: ObservableObject {
             isExportRunning = false
             syncExportSessionActive()
         }
+        // Before the wait: from its last check on, nothing else may start until the root files have moved.
+        let rootNKLabel = await ExportMediaArchive.activeRootNKLabel()
         for _ in 0 ..< 300 where exportCoordinator.isBusy {
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
@@ -641,6 +643,7 @@ final class AppSession: ObservableObject {
                     let timestamp = ExportMediaArchive.newRetentionTimestamp()
                     let archived = ExportMediaArchive.archiveActiveMedia(
                         timestamp: timestamp,
+                        threeDNKLabel: rootNKLabel,
                         sourceFileName: priorName,
                         log: { ExportRuntimeLog.mirror($0) }
                     )
@@ -656,6 +659,7 @@ final class AppSession: ObservableObject {
                 let timestamp = ExportMediaArchive.newRetentionTimestamp()
                 let archived = ExportMediaArchive.archiveActiveMedia(
                     timestamp: timestamp,
+                    threeDNKLabel: rootNKLabel,
                     sourceFileName: priorName,
                     log: { ExportRuntimeLog.mirror($0) }
                 )

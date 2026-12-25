@@ -48,13 +48,16 @@ enum ExportVideoDimensions {
         "_3D_\(nkLabel)"
     }
 
-    static func probeNKLabelForRetention(from files: [URL]) -> String? {
-        for url in probeCandidates(from: files) {
-            if let label = probeNKLabel(from: url) {
-                return label
+    /// In a task of its own: Stop archives from the cancelled export task, where the loads would fail.
+    static func probeNKLabelForRetention(from files: [URL]) async -> String? {
+        await Task.detached(priority: .userInitiated) { () -> String? in
+            for url in probeCandidates(from: files) {
+                if let label = await probeNKLabel(from: url) {
+                    return label
+                }
             }
-        }
-        return nil
+            return nil
+        }.value
     }
 
     private static func probeCandidates(from files: [URL]) -> [URL] {
@@ -73,10 +76,11 @@ enum ExportVideoDimensions {
             .sorted { rank($0) < rank($1) }
     }
 
-    private static func probeNKLabel(from url: URL) -> String? {
+    private static func probeNKLabel(from url: URL) async -> String? {
         let asset = AVURLAsset(url: url)
-        guard let track = asset.tracks(withMediaType: .video).first else { return nil }
-        let transformed = track.naturalSize.applying(track.preferredTransform)
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+              let (size, transform) = try? await track.load(.naturalSize, .preferredTransform) else { return nil }
+        let transformed = size.applying(transform)
         let width = Int(abs(transformed.width).rounded())
         let height = Int(abs(transformed.height).rounded())
         return inferNKLabel(width: width, height: height)

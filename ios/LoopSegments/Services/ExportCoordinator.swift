@@ -177,6 +177,7 @@ final class ExportCoordinator {
             let timestamp = ExportMediaArchive.newRetentionTimestamp()
             archivedPriorMediaFiles = ExportMediaArchive.archiveActiveMedia(
                 timestamp: timestamp,
+                threeDNKLabel: await ExportMediaArchive.activeRootNKLabel(),
                 sourceFileName: priorRetentionSource
             )
             if archivedPriorMediaFiles > 0 {
@@ -211,7 +212,7 @@ final class ExportCoordinator {
         defer { ExportRuntimeLog.setMirror(nil) }
 
         if continueLANExport {
-            _ = ExportParkedMedia.restoreToRootIfNeeded(fileKey: item.fileKey, log: logHandler)
+            _ = await ExportParkedMedia.restoreToRootIfNeeded(fileKey: item.fileKey, log: logHandler)
             ExportRetentionSourceCatalog.save(sourceFileName: item.name, fileKey: item.fileKey)
         }
 
@@ -335,7 +336,7 @@ final class ExportCoordinator {
                     fileURL: ExportPaths.workingSourceURL
                 )
             }
-            let archivedOnFinish = SegmentCleanup.archiveFinishedExportMedia(log: logHandler)
+            let archivedOnFinish = await SegmentCleanup.archiveFinishedExportMedia(log: logHandler)
             if result.lanPreloadOnly {
                 if archivedOnFinish > 0 {
                     logHandler(

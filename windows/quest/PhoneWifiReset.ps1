@@ -69,11 +69,13 @@ function Invoke-QuestPhoneRecovery {
         Write-QuestLog "Phone Wi-Fi reset: windows_tools\lib\PhoneWifiReset.ps1 not found (set WINDOWS_TOOLS_REPO). Turn the phone's Wi-Fi off and on by hand, then click Open on Quest again."
         return $false
     }
-    $last = @{ Reach = '' }
+    $last = @{ Reach = ''; Tests = 0 }
     $ok = Invoke-PhoneWifiReset -PhoneHost $u.Host -Name (Get-PhoneWifiResetName -Config $Config) -PhoneName (Get-PhoneBluetoothNameSetting -Config $Config) `
         -Log { param($Message) Write-QuestLog "Phone Wi-Fi reset: $Message" } `
-        -TestBack { $last.Reach = Get-QuestPhoneReach -DeviceSerial $DeviceSerial -PhoneHost $u.Host -Port $u.Port; $last.Reach -eq 'up' }
-    if (-not $ok -and $last.Reach) {
+        -TestBack { $last.Tests++; $last.Reach = Get-QuestPhoneReach -DeviceSerial $DeviceSerial -PhoneHost $u.Host -Port $u.Port; $last.Reach -eq 'up' }
+    # One test only: it ran before the reset (another script had the Bluetooth connection first), which then
+    # failed for the reason already logged. After a reset the test repeats for a minute.
+    if (-not $ok -and $last.Tests -gt 1) {
         Write-QuestLog $(if ($last.Reach -in @('refused', 'silent')) {
                 'Phone Wi-Fi reset: the Quest reaches the phone again, but Loop Segments does not answer. Open it on the phone, then click Open on Quest again.'
             } else {

@@ -13,7 +13,11 @@ enum SegmentCleanup {
     static func performStopCleanup(log: ((String) -> Void)? = nil) async -> Int {
         await removeAllSegments(log: log)
         let timestamp = ExportMediaArchive.newRetentionTimestamp()
-        let archived = ExportMediaArchive.archiveActiveMedia(timestamp: timestamp, log: log)
+        let archived = ExportMediaArchive.archiveActiveMedia(
+            timestamp: timestamp,
+            threeDNKLabel: await ExportMediaArchive.activeRootNKLabel(),
+            log: log
+        )
         if archived > 0 {
             _ = ExportMediaArchive.pruneRetainedMedia(keepCount: ExportMediaArchive.retentionCount, log: log)
             log?(
@@ -32,10 +36,15 @@ enum SegmentCleanup {
 
     /// End of export: copy active root files into `archive/` (keep root paths for LAN playback); prune (`loop/` unchanged).
     @discardableResult
-    static func archiveFinishedExportMedia(log: ((String) -> Void)? = nil) -> Int {
+    static func archiveFinishedExportMedia(log: ((String) -> Void)? = nil) async -> Int {
         guard ExportMediaArchive.hasActiveExportMediaOnDisk() else { return 0 }
         let timestamp = ExportMediaArchive.newRetentionTimestamp()
-        let archived = ExportMediaArchive.archiveActiveMedia(timestamp: timestamp, relocate: false, log: log)
+        let archived = ExportMediaArchive.archiveActiveMedia(
+            timestamp: timestamp,
+            threeDNKLabel: await ExportMediaArchive.activeRootNKLabel(),
+            relocate: false,
+            log: log
+        )
         if archived > 0 {
             _ = ExportMediaArchive.pruneRetainedMedia(keepCount: ExportMediaArchive.retentionCount, log: log)
         }

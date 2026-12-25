@@ -210,8 +210,10 @@ extension SegmentExporter {
                     )
                 }
             }
-            if let hybridLoader {
-                defer {
+            // After the export below, not before: the asset holds its delegate weakly, so this also keeps
+            // the loader alive while the minute is read.
+            defer {
+                if let hybridLoader {
                     readAsset.resourceLoader.setDelegate(nil, queue: nil)
                     hybridLoader.cancelOutstandingWork()
                 }

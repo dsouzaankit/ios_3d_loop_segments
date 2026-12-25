@@ -211,12 +211,19 @@ enum ExportMediaArchive {
         }
     }
 
+    /// `4K` etc. of the media `archiveActiveMedia` is about to archive; nil when below 3K or not readable.
+    static func activeRootNKLabel() async -> String? {
+        await ExportVideoDimensions.probeNKLabelForRetention(from: activeRootMediaFiles())
+    }
+
     /// Archive active root export files under `archive/`.
+    /// - `threeDNKLabel`: from `activeRootNKLabel()`, read by the caller so the file moves here stay synchronous.
     /// - `relocate: true` — move off root (new-export handoff, Stop). Clears sparse/vanilla playback tied to root paths.
     /// - `relocate: false` — copy only (export finish); root paths stay for LAN/WebDAV clients still playing.
     @discardableResult
     static func archiveActiveMedia(
         timestamp: String,
+        threeDNKLabel threeDNK: String?,
         relocate: Bool = true,
         sourceFileName: String? = nil,
         log: ((String) -> Void)? = nil
@@ -228,7 +235,6 @@ enum ExportMediaArchive {
         guard !sources.isEmpty else { return 0 }
 
         let retentionSource = sourceFileName ?? ExportRetentionSourceCatalog.read()?.sourceFileName
-        let threeDNK = ExportVideoDimensions.probeNKLabelForRetention(from: sources)
         if let threeDNK, ExportVideoDimensions.threeDSuffixSegment(nkLabel: threeDNK) != nil {
             log?("Retention: inferred \(threeDNK) — archive name includes _3D_\(threeDNK)")
         }
