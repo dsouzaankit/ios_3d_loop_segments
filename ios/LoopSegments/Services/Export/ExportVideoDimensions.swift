@@ -44,7 +44,7 @@ enum ExportVideoDimensions {
     }
 
     /// `_3D_4K` from an inferred label (`3K`, `4K`, …).
-    static func threeDSuffixSegment(nkLabel: String) -> String? {
+    static func threeDSuffixSegment(nkLabel: String) -> String {
         "_3D_\(nkLabel)"
     }
 

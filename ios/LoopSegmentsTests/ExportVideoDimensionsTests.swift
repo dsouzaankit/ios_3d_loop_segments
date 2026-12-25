@@ -1,8 +1,9 @@
 import AVFoundation
+import CoreMedia
 import XCTest
 @testable import LoopSegments
 
-/// The `_3D_<n>K` part of archive names, read from real (one-frame) video files.
+/// The `_3D_<n>K` part of archive names, read from small video files.
 final class ExportVideoDimensionsTests: XCTestCase {
     private var folder: URL!
 
@@ -15,26 +16,43 @@ final class ExportVideoDimensionsTests: XCTestCase {
         try FileManager.default.removeItem(at: folder)
     }
 
-    private func makeVideo(_ name: String, width: Int, height: Int, transform: CGAffineTransform = .identity) async throws -> URL {
+    /// A movie file with one frame of this size. The frame is 16 zero bytes marked as JPEG and is never decoded:
+    /// the simulator cannot encode video ("Cannot Encode"), and only the track's size matters here.
+    private func makeVideo(_ name: String, width: Int32, height: Int32, transform: CGAffineTransform = .identity) async throws -> URL {
+        var format: CMVideoFormatDescription?
+        CMVideoFormatDescriptionCreate(
+            allocator: nil, codecType: kCMVideoCodecType_JPEG, width: width, height: height,
+            extensions: nil, formatDescriptionOut: &format
+        )
+        var size = 16
+        var block: CMBlockBuffer?
+        CMBlockBufferCreateWithMemoryBlock(
+            allocator: nil, memoryBlock: nil, blockLength: size, blockAllocator: nil, customBlockSource: nil,
+            offsetToData: 0, dataLength: size, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block
+        )
+        CMBlockBufferFillDataBytes(with: 0, blockBuffer: try XCTUnwrap(block), offsetIntoDestination: 0, dataLength: size)
+        var timing = CMSampleTimingInfo(
+            duration: CMTime(value: 1, timescale: 30), presentationTimeStamp: .zero, decodeTimeStamp: .invalid
+        )
+        var sample: CMSampleBuffer?
+        CMSampleBufferCreateReady(
+            allocator: nil, dataBuffer: block, formatDescription: format, sampleCount: 1,
+            sampleTimingEntryCount: 1, sampleTimingArray: &timing,
+            sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sample
+        )
+
         let url = folder.appendingPathComponent(name)
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.jpeg,
-            AVVideoWidthKey: width,
-            AVVideoHeightKey: height,
-        ])
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: format)
         input.transform = transform
         input.expectsMediaDataInRealTime = true
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
         writer.add(input)
-        XCTAssertTrue(writer.startWriting(), "\(String(describing: writer.error))")
+        guard writer.startWriting() else { throw try XCTUnwrap(writer.error) }
         writer.startSession(atSourceTime: .zero)
-        var buffer: CVPixelBuffer?
-        CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &buffer)
-        XCTAssertTrue(adaptor.append(try XCTUnwrap(buffer), withPresentationTime: .zero))
+        guard input.append(try XCTUnwrap(sample)) else { throw try XCTUnwrap(writer.error) }
         input.markAsFinished()
         await writer.finishWriting()
-        XCTAssertEqual(writer.status, .completed, "\(String(describing: writer.error))")
+        if let error = writer.error { throw error }
         return url
     }
 

@@ -101,8 +101,8 @@ enum ExportMediaArchive {
         } else {
             stem = (fileName as NSString).deletingPathExtension
         }
-        if let nk = threeDNKLabel, let tag = ExportVideoDimensions.threeDSuffixSegment(nkLabel: nk) {
-            stem += tag
+        if let nk = threeDNKLabel {
+            stem += ExportVideoDimensions.threeDSuffixSegment(nkLabel: nk)
         }
         if appFastRemux {
             stem += appFastArchiveTag
@@ -235,8 +235,8 @@ enum ExportMediaArchive {
         guard !sources.isEmpty else { return 0 }
 
         let retentionSource = sourceFileName ?? ExportRetentionSourceCatalog.read()?.sourceFileName
-        if let threeDNK, ExportVideoDimensions.threeDSuffixSegment(nkLabel: threeDNK) != nil {
-            log?("Retention: inferred \(threeDNK) — archive name includes _3D_\(threeDNK)")
+        if let threeDNK {
+            log?("Retention: inferred \(threeDNK) — archive name includes \(ExportVideoDimensions.threeDSuffixSegment(nkLabel: threeDNK))")
         }
         if let retentionSource {
             log?("Retention: archive basename from pCloud — \(retentionSource)")
