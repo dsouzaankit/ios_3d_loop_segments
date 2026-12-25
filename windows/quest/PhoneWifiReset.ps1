@@ -12,12 +12,13 @@ if ($phoneWifiResetLib) { . $phoneWifiResetLib }
 # The .local name to answer to: questPhoneWifiResetterPcName, else togglehost-pc.local (also when it is not a valid one).
 function Get-PhoneWifiResetName {
     param($Config)
+    $default = 'togglehost-pc.local'
     $name = ''
     if ($Config -and $Config.Contains('questPhoneWifiResetterPcName')) { $name = ([string]$Config['questPhoneWifiResetterPcName']).Trim().TrimEnd('.').ToLowerInvariant() }
-    if (-not $name) { return 'togglehost-pc.local' }
+    if (-not $name) { return $default }
     if ($name -match '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.local$') { return $name }
-    Write-QuestLog "Phone Wi-Fi reset: questPhoneWifiResetterPcName '$name' is not a <name>.local name - using togglehost-pc.local."
-    return 'togglehost-pc.local'
+    Write-QuestLog "Phone Wi-Fi reset: questPhoneWifiResetterPcName '$name' is not a <name>.local name - using $default."
+    return $default
 }
 
 # phoneBluetoothName, else $env:WINDOWS_TOOLS_PHONE_NAME; '' = any iPhone.

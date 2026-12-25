@@ -223,8 +223,8 @@ function Stop-QuestControlPage {
 
 $script:QuestKeepAwakeProc = $null
 
-# Startup: hold the proximity sensor off (prox_close) while this companion runs; applied when the
-# headset first shows up on adb and again after a headset reboot.
+# Startup: hold the proximity sensor off (prox_close) while this companion runs; applied once the
+# headset is on adb and worn, and again after a headset reboot.
 function Start-QuestKeepAwakeInBackground {
     param([int] $CompanionPid = $PID, [string] $ExtensionDir = '')
     # A new session takes over from the last quit's history helper (this session's quit deletes
@@ -242,7 +242,7 @@ function Start-QuestKeepAwakeInBackground {
         $watchArgs = @('-KeepAwakeSession', '-ParentPid', "$CompanionPid")
         if ($ExtensionDir) { $watchArgs += @('-LanConfig', (Join-Path $ExtensionDir 'lan_config.json')) }
         $script:QuestKeepAwakeProc = Start-QuestWatchProcess -Arguments $watchArgs
-        Write-Host "[quest] Keeping the Quest awake while the companion runs (proximity sensor off once it is on adb; PID $($script:QuestKeepAwakeProc.Id))"
+        Write-Host "[quest] Keeping the Quest awake while the companion runs (proximity sensor off once it is on adb and on your head; PID $($script:QuestKeepAwakeProc.Id))"
     } catch {
         Write-Warning "[quest] Could not start Quest keep-awake: $($_.Exception.Message)"
     }
