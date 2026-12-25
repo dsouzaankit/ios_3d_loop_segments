@@ -84,7 +84,7 @@ Implemented with **AVFoundation** (`AVAssetReader` / `AVAssetWriter` / export se
 | Working copy | Sparse `_working.mp4` (+ map); vanilla `_vanilla_download.*`; optional HLS `_working_pcloud_transcode.mp4` |
 | AV1 | **Not supported** — prefer H.265 |
 | Containers | WMV / MKV / WebM / TS → vanilla (and optional HLS); no device segments |
-| Concurrency | One live export; new Start / FIFO `startFirst` **soft-pauses** the live run into **Paused** |
+| Concurrency | One live export; new Start / FIFO `startFirst` **soft-pauses** the live run: into **Paused**, or for a direct-link export back into the FIFO right behind the new request |
 | Stop | Clears pause state; removes `op_*.mp4`; archives root media as needed |
 
 **Recovery order (typical):** vanilla WebDAV download (default on) → sparse `_working` → HLS `gethlslink` if bitrate high enough **and** REST token present.
@@ -173,7 +173,7 @@ Served on LAN as `/pcld_ios_media/...`. Legacy `Documents/Exports/` is empty aft
 | Store | Cap | Behavior |
 |-------|-----|----------|
 | Pending FIFO (`export_pending_queue.json`) | **50** | Companion / REST enqueue; drain on finish / Stop; **user Pause holds** drain; drain waits while a LAN start is still resolving; **Move to queued** appends paused here as fresh jobs (skips **Unavailable** rows) |
-| Paused (`ResumeStore` / parked) | **10** `exportInProgress` | Soft-pause keeps checkpoint; FIFO does **not** auto-resume interrupted live runs; folder miss → **Unavailable** (Copy name / Search in Browse; no Resume); **Move to queued** / `queue_all` (or **Select** → **Queue selected** / `queue_selected` for chosen rows) drops checkpoints + parks for available rows only. A row whose export is also in the FIFO is hidden here and left alone by these actions |
+| Paused (`ResumeStore` / parked) | **10** `exportInProgress` | Soft-pause keeps checkpoint; FIFO does **not** auto-resume interrupted live runs, except direct-link exports, which are queued again and continue from their checkpoint; folder miss → **Unavailable** (Copy name / Search in Browse; no Resume); **Move to queued** / `queue_all` (or **Select** → **Queue selected** / `queue_selected` for chosen rows) drops checkpoints + parks for available rows only. A row whose export is also in the FIFO is hidden here and left alone by these actions |
 
 ### Keep Alive
 
