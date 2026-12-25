@@ -14,7 +14,7 @@
 
 Build **1.0.6+** uses **AVFoundation** stream copy to `op_00.mp4` / `op_01.mp4` (no embedded ffmpeg). Required on **iOS 26.x** (ffmpeg-kit crashes at launch).
 
-**Build 509 (1.3.1):** A clip that is both paused and queued again (a direct-link export interrupted by a new request) shows only under **Queued**, in the app and on the LAN page; removing it from the queue puts it back on **Paused** with its checkpoint. **Move to queued** / **Queue selected** no longer queue such a clip twice. Also voice on the /xr pages.
+**Build 509 (1.3.1):** A clip that is both paused and queued again (a direct-link export interrupted by a new request) shows only under **Queued**, in the app and on the LAN page; removing it from the queue puts it back on **Paused** with its checkpoint. **Move to queued** / **Queue selected** no longer queue such a clip twice. Quest /xr: **voice**, in 2D (while the page is the one in use) and in VR / AR: say `torch` (this iPhone's torch), `screen on` or `screen off` (the PC's screen as a lamp). Tap **Allow voice** on the 2D page once. The PC carries it out, so it needs a running session (PC companion) with the headset on adb. The 2D page shows the result as text; in VR / AR the ring flashes white, then green (done) or red (not done). Details: [quest_tools, Room light](https://github.com/dsouzaankit/quest_tools#room-light).
 
 **Build 508 (1.3.1):** Exports from the middle of a large video (log: `Passthrough reader: hybrid`) keep their data reader until the minute is written; before, it was closed too early. Archive names keep their `_3D_<nK>` tag when an export is stopped. On iPad the app turns to all four orientations. Also 96 compiler warnings fixed.
 
