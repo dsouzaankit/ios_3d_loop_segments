@@ -723,8 +723,8 @@ function Save-QuestBrowserOurs {
 
 
 # Open -Url (the phone LAN page, or any page a caller passes with -NoLanLogin) through quest_tools'
-# Open-QuestPage: signed in with the phone LAN login, the control page in its own tab first (so this
-# page ends up in front), an open tab on a phone LAN origin reused, and the insecure-origin flag fixed
+# Open-QuestPage: signed in with the phone LAN login, the control page in its own tab first (and in
+# front again at the end), an open tab on a phone LAN origin reused, and the insecure-origin flag fixed
 # for every phone LAN origin when the page is not a secure context.
 function Open-QuestLanTab {
     param([string] $DeviceSerial)
