@@ -53,7 +53,7 @@
     # Do not turn the laptop's RGB webcam off for the session (default: off at start so Windows Hello
     # face unlock uses the IR webcam alone and works in low light; back on 30 min after quit if we
     # turned it off).
-    # Needs P:\all_scripts\windows_tools\Set-RgbWebcam.ps1 -Register once (elevated tasks, no UAC per run).
+    # Needs windows_tools\Set-RgbWebcam.ps1 -Register once (elevated tasks, no UAC per run).
     [switch]$KeepRgbWebcam,
     # Let the laptop sleep as usual (default: no sleep on lid close or when idle, on battery or plugged
     # in, while the companion runs; windows_tools, no setup needed).

@@ -86,9 +86,12 @@ function Set-CompanionExtensionShortcuts {
         [string]$ExtensionDir,
         [string]$ProfileRoot
     )
-    $pythonExe = 'P:\all_scripts\py_venv1\Scripts\python.exe'
+    # The companion's own venv, else a py_venv1 next to a parent folder, else the py launcher.
+    $pythonExe = Join-Path $env:LOCALAPPDATA 'pcloud_web_companion\venv\Scripts\python.exe'
     if (-not (Test-Path -LiteralPath $pythonExe)) {
-        $pythonExe = (Get-Command py -ErrorAction SilentlyContinue)?.Source
+        . (Join-Path $PSScriptRoot '..\lib\SiblingRepoPath.ps1')
+        $venv = Find-LoopSegmentsSibling -Name 'py_venv1' -Marker 'Scripts\python.exe'
+        $pythonExe = if ($venv) { Join-Path $venv 'Scripts\python.exe' } else { (Get-Command py -ErrorAction SilentlyContinue)?.Source }
     }
     if ([string]::IsNullOrWhiteSpace($pythonExe) -or -not (Test-Path -LiteralPath $ProfileRoot)) {
         Write-Warning '[dev] Skip shortcut pin (python or chromium profile missing)'

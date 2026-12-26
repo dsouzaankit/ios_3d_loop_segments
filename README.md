@@ -28,7 +28,7 @@ Full guide: **[WORKFLOW.md](WORKFLOW.md)**
 **Live PC sync:** **LAN server on Wi‑Fi** on the phone, then:
 
 ```powershell
-cd P:\all_scripts\ios_3d_loop_segments\windows
+cd <repo>\windows
 .\setup\Set-LoopSegmentsLANHost.ps1   # USB-connected phone → Wi-Fi IP (or pass <phone-ip>)
 .\rclone\Mount-LoopSegmentsRclone.ps1 -TestOnly
 ```

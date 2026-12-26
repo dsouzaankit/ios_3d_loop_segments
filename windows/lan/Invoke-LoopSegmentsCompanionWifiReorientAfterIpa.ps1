@@ -31,7 +31,8 @@
 param(
     [string] $PhoneLanHost = '',
     [int] $LanPort = 0,
-    [string] $RebootScriptsRoot = 'P:\all_scripts\5g_router_reboot',
+    # Empty = found by lib\SiblingRepoPath.ps1.
+    [string] $RebootScriptsRoot = '',
     [ValidateRange(5, 600)]
     [int] $WaitAfterLaunchSec = 90,
     [int] $IntervalMs = 1500,
@@ -77,6 +78,8 @@ if (-not (Test-Path -LiteralPath $PwshHelper)) {
 Ensure-LoopSegmentsPwshHost -ScriptPath $PSCommandPath -BoundParameters $PSBoundParameters
 
 $WindowsDir = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot '..\lib\SiblingRepoPath.ps1')
+$RebootScriptsRoot = Resolve-LoopSegmentsRouterRebootRoot -Path $RebootScriptsRoot
 $UsbDir = Join-Path $WindowsDir 'usb'
 $GatewayPs1 = Join-Path $PSScriptRoot 'Invoke-LoopSegmentsGatewayWifiRebootIfNeeded.ps1'
 $RecoverPs1 = Join-Path $PSScriptRoot 'Invoke-LoopSegmentsPhoneLanRecoverIfNeeded.ps1'

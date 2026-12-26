@@ -231,7 +231,7 @@ Free Apple ID certificates last **~7 days**. Prefer **SideStore** (LocalDevVPN +
 **Download latest artifact with GitHub CLI** (after `gh auth login`) — or just `.\deploy.ps1 -UseLatest`:
 
 ```powershell
-cd "P:\all_scripts\iOS apps\ios_3d_loop_segments"
+cd "<repo>"
 .\deploy.ps1 -UseLatest
 # manual equivalent:
 # cd "ios\build artifacts\ipa"

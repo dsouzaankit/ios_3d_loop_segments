@@ -49,7 +49,7 @@
 
 .PARAMETER SkipOffSubnetRouterReboot
   If phone LAN page is unreachable, do not sequentially reboot off-subnet routers
-  (P:\all_scripts\5g_router_reboot) to pull the phone onto the desired gateway.
+  (5g_router_reboot, see lib\SiblingRepoPath.ps1) to pull the phone onto the desired gateway.
 
 .EXAMPLE
   Copy-Item ..\loop-segments-windows.example.json ..\loop-segments-windows.json

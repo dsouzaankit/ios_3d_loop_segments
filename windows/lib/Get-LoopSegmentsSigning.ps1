@@ -12,13 +12,10 @@ $script:LoopSegmentsRepoRoot = Split-Path -Parent $script:LoopSegmentsWindowsDir
 $LoopSegmentsBundleId = 'com.loopsegments.app'
 $LoopSegmentsDisplayName = 'Loop Segments'
 
+. (Join-Path $PSScriptRoot 'SiblingRepoPath.ps1')
 $LoopSegmentsZsignKitDir = $null
-foreach ($c in @(
-        (Join-Path (Split-Path -Parent $script:LoopSegmentsRepoRoot) 'env_setup\zsign')
-        'P:\all_scripts\iOS apps\env_setup\zsign'
-    )) {
-    if (Test-Path -LiteralPath (Join-Path $c 'SideStoreSigning.ps1') -PathType Leaf) { $LoopSegmentsZsignKitDir = $c; break }
-}
+$c = Find-LoopSegmentsEnvSetup -Marker 'zsign\SideStoreSigning.ps1'
+if ($c) { $LoopSegmentsZsignKitDir = Join-Path $c 'zsign' }
 if ($LoopSegmentsZsignKitDir) {
     . (Join-Path $LoopSegmentsZsignKitDir 'SideStoreSigning.ps1')
     $LoopSegmentsSigningDir = $SideStoreZsignDir

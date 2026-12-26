@@ -9,7 +9,7 @@
   keeps it) and saves a changed choice to loop-segments-windows.json.
   Before Chromium starts, if the PC default gateway is not on the same subnet as
   the phone LAN page IP, reboots Wi-Fi on that current gateway (scripts under
-  P:\all_scripts\5g_router_reboot), waits for this PC to get a new LAN IP, and
+  the 5g_router_reboot folder, see lib\SiblingRepoPath.ps1), waits for this PC to get a new LAN IP, and
   retries up to 3 rounds until the gateway shares the app LAN subnet (then waits for
   Enter if still wrong); then
   prints phone LAN status, USB-launches Loop Segments to foreground the app

@@ -169,12 +169,14 @@ function Invoke-ProjectAltStoreDeployPrep {
         Write-Host '[altserver] Deploy prep skipped (default). Pass -EnsureAltStorePrep for AltStore tray.' -ForegroundColor DarkYellow
         return
     }
+    . (Join-Path $ProjectRoot 'windows\lib\SiblingRepoPath.ps1')
+    $envSetup = Find-LoopSegmentsEnvSetup
     $join = @(
-        (Join-Path (Split-Path -Parent $ProjectRoot) 'env_setup\altserver_refresh\lib\Join-AltStoreDeployPrep.ps1')
-        (Join-Path (Split-Path -Parent $ProjectRoot) 'env_setup\altserver_refresh\Join-AltStoreDeployPrep.ps1')
-        'P:\all_scripts\iOS apps\env_setup\altserver_refresh\lib\Join-AltStoreDeployPrep.ps1'
-        'P:\all_scripts\iOS apps\env_setup\altserver_refresh\Join-AltStoreDeployPrep.ps1'
-    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+        if ($envSetup) {
+            Join-Path $envSetup 'altserver_refresh\lib\Join-AltStoreDeployPrep.ps1'
+            Join-Path $envSetup 'altserver_refresh\Join-AltStoreDeployPrep.ps1'
+        }
+    ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
     if (-not $join) {
         Write-Host 'WARN: env_setup AltServer helpers not found — skip tray prep.'
         return

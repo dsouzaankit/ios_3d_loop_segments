@@ -1,28 +1,10 @@
 # Finds the windows_tools folder (general Windows PC tweaks shared across projects, e.g.
 # Invoke-SessionHolds.ps1). Dot-source it; sets $script:WindowsToolsRepo ($null when not found).
 #
-# Order: $env:WINDOWS_TOOLS_REPO, <ALL_SCRIPTS_ROOT>\windows_tools, a windows_tools folder next to any
-# parent folder of this repo (P:\all_scripts\iOS apps\ios_3d_loop_segments -> P:\all_scripts\windows_tools),
-# then P:\all_scripts\windows_tools.
+# Order: $env:WINDOWS_TOOLS_REPO, then as in SiblingRepoPath.ps1.
 
-function Find-WindowsToolsRepo {
-    param([string] $From)
-    $candidates = [System.Collections.Generic.List[string]]::new()
-    if ($env:WINDOWS_TOOLS_REPO) { $candidates.Add($env:WINDOWS_TOOLS_REPO) }
-    if ($env:ALL_SCRIPTS_ROOT) { $candidates.Add((Join-Path $env:ALL_SCRIPTS_ROOT 'windows_tools')) }
-    $d = $From
-    while ($d) {
-        $candidates.Add((Join-Path $d 'windows_tools'))
-        $d = Split-Path -Parent $d
-    }
-    $candidates.Add('P:\all_scripts\windows_tools')
-    foreach ($c in $candidates) {
-        if ($c -and (Test-Path -LiteralPath $c -PathType Container)) { return [System.IO.Path]::GetFullPath($c) }
-    }
-    return $null
-}
-
-$script:WindowsToolsRepo = Find-WindowsToolsRepo -From $PSScriptRoot
+. (Join-Path $PSScriptRoot 'SiblingRepoPath.ps1')
+$script:WindowsToolsRepo = Find-LoopSegmentsSibling -Name 'windows_tools' -EnvVar 'WINDOWS_TOOLS_REPO'
 
 # Full path of a script in windows_tools, or $null.
 function Get-WindowsToolsScript {

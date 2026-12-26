@@ -554,12 +554,9 @@ function Get-WebCompanionMediaListFilePath {
             }
         } catch {}
     }
-    try {
-        $driveRoot = Get-PCloudDriveRoot
-        return [System.IO.Path]::GetFullPath((Join-Path $driveRoot 'p_cld_media\web_compann_plst\media_files.txt'))
-    } catch {
-        return 'P:\p_cld_media\web_compann_plst\media_files.txt'
-    }
+    # Throws "pCloud Drive is not mounted" when there is none.
+    $driveRoot = Get-PCloudDriveRoot
+    return [System.IO.Path]::GetFullPath((Join-Path $driveRoot 'p_cld_media\web_compann_plst\media_files.txt'))
 }
 
 function Get-WebCompanionMediaListMax {

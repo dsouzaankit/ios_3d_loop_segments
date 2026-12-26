@@ -64,7 +64,8 @@ param(
     # Reboot the phone's Wi-Fi AP (ROUTER_IP on phoneLanHost subnet) after a failed Wi‑Fi→www probe.
     [switch] $BouncePhoneLanAp,
     [string] $PhoneLanHost = '',
-    [string] $RebootScriptsRoot = 'P:\all_scripts\5g_router_reboot',
+    # Empty = found by lib\SiblingRepoPath.ps1.
+    [string] $RebootScriptsRoot = '',
     [int] $PrefixLength = 0,
     [int] $SettleSecBetweenRouters = 8,
     # After a wrong-subnet reboot, poll this often for a new PC LAN IP / gateway.
@@ -150,6 +151,8 @@ if (-not (Test-Path -LiteralPath $PwshHelper)) {
 Ensure-LoopSegmentsPwshHost -ScriptPath $PSCommandPath -BoundParameters $PSBoundParameters
 
 $WindowsDir = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot '..\lib\SiblingRepoPath.ps1')
+$RebootScriptsRoot = Resolve-LoopSegmentsRouterRebootRoot -Path $RebootScriptsRoot
 $LibDir = Join-Path $WindowsDir "lib"
 $PythonHelper = Join-Path $LibDir "Get-LoopSegmentsPython.ps1"
 if (-not (Test-Path -LiteralPath $PythonHelper)) {

@@ -72,7 +72,7 @@ On **multi-select Download** (pCloud builds a **zip archive**):
 4. Sink opens `web_compann_plst` in Explorer after a successful write, with **`run_batch_vr_hybrid.ps1`** selected and focused (the next step; `media_files.txt` if that script is not in the hub). If a window on that folder is already open, it is reused (no second window: `/select` would always open one): the sink selects the script in it through the Shell window (`Document.SelectItem`). **1.7.41:** an already-open window is left where it is (only the selection changes), so repeat Ctrl+L writes no longer pull Explorer over the browser; `rest.log` notes `already open: selected, not brought to front`. Explorer comes to the front only when it has to open a new window (Ctrl+E still always brings it forward). A new window gets the same explicit select once it has loaded, because `/select` alone can land on another file. Clearing the list does not open Explorer. Desktop notification says whether it appended (with `total/max`) or overwrote, and counts paths missing on Drive.
 5. Run any batch launcher beside that hub (`run_batch_vr_hybrid.ps1`, `run_batch_fisheye_v360.ps1`, `run_batch_convert_streamTo3D.ps1` + `3d_playlist_local\`). Batch reads absolute paths; clips need not live in the hub folder.
 
-**Hub layout** (deploy via `3d_playlist_local\setup_script_files.py` → `P:\p_cld_media\web_compann_plst`):
+**Hub layout** (deploy via `3d_playlist_local\setup_script_files.py` → `{SyncDrive}\p_cld_media\web_compann_plst`):
 
 ```
 {SyncDrive}\p_cld_media\web_compann_plst\

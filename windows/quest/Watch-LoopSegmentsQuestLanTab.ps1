@@ -84,7 +84,7 @@
 
   The generic headset code (adb, finding the headset, proximity sensor, keep-awake, Wi-Fi off, Quest
   Browser DevTools / chrome://flags / history, SKYBOX database) is in the quest_tools repo
-  ($env:QUEST_TOOLS_REPO, else P:\all_scripts\quest_tools next to this repo's parent folder; see
+  ($env:QUEST_TOOLS_REPO, else a quest_tools folder next to a parent folder of this repo; see
   quest\QuestToolsPath.ps1); this script loads it and exits 2 when it is missing. The proximity,
   Wi-Fi and keep-awake modes here are the same as quest_tools\Invoke-QuestHeadset.ps1's.
 

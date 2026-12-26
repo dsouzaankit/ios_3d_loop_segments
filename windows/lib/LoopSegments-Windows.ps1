@@ -638,18 +638,11 @@ function Test-LoopSegmentsLanHttpLooksLikeApp {
 }
 
 function Get-LoopSegmentsIphoneLanIpv4ScriptPath {
-    $repoRoot = Split-Path -Parent $script:LoopSegmentsWindowsRoot
-    $candidates = @(
-        (Join-Path (Split-Path -Parent $repoRoot) 'env_setup\lan\Get-IphoneLanIpv4.py')
-        'P:\all_scripts\iOS apps\env_setup\lan\Get-IphoneLanIpv4.py'
-        # Legacy path (pre env_setup/lan move)
-        (Join-Path (Split-Path -Parent $repoRoot) 'env_setup\altserver_refresh\lan\Get-IphoneLanIpv4.py')
-        'P:\all_scripts\iOS apps\env_setup\altserver_refresh\lan\Get-IphoneLanIpv4.py'
-    )
-    foreach ($c in $candidates) {
-        if (-not [string]::IsNullOrWhiteSpace($c) -and (Test-Path -LiteralPath $c)) {
-            return $c
-        }
+    . (Join-Path $script:LoopSegmentsWindowsRoot 'lib\SiblingRepoPath.ps1')
+    # The second one is the legacy path (pre env_setup/lan move)
+    foreach ($rel in @('lan\Get-IphoneLanIpv4.py', 'altserver_refresh\lan\Get-IphoneLanIpv4.py')) {
+        $root = Find-LoopSegmentsEnvSetup -Marker $rel
+        if ($root) { return (Join-Path $root $rel) }
     }
     return $null
 }

@@ -64,7 +64,7 @@ function Ensure-LoopSegmentsPwshHost {
 
     # Use the call operator (not Start-Process -ArgumentList). PS 5.1 Start-Process
     # does not quote -File paths with spaces ("iOS apps"), so pwsh sees only
-    # P:\all_scripts\iOS and fails.
+    # ...\all_scripts\iOS and fails.
     $fileArgs = [System.Collections.Generic.List[string]]::new()
     # -File cannot carry arrays, empty strings, quotes or values that look like -Name; those go
     # through -Command as quoted literals instead.

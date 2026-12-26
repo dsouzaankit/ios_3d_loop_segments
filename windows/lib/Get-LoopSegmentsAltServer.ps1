@@ -5,7 +5,7 @@
 
 .DESCRIPTION
   Core locate/start lives in env_setup\altserver_refresh\lib\Get-AltServer.ps1
-  (env_setup checkout next to the repo, e.g. P:\all_scripts\iOS apps\env_setup).
+  (env_setup checkout next to the repo; found by SiblingRepoPath.ps1).
   This file keeps Loop Segments-specific warnings and USB-list heuristics.
   Dot-source from Launch-LoopSegmentsViaUsb.ps1, _run_chromium.ps1, Setup, etc.
 
@@ -16,21 +16,15 @@
 $script:LoopSegmentsWindowsRoot = Split-Path -Parent $PSScriptRoot
 $script:LoopSegmentsRepoRoot = Split-Path -Parent $script:LoopSegmentsWindowsRoot
 $script:LoopSegmentsAltServerCoreLoaded = $false
+. (Join-Path $PSScriptRoot 'SiblingRepoPath.ps1')
 
 function Get-LoopSegmentsEnvSetupRoot {
-    $candidates = @(
-        (Join-Path (Split-Path -Parent $script:LoopSegmentsRepoRoot) 'env_setup')
-        'P:\all_scripts\iOS apps\env_setup'
-    )
-    foreach ($c in $candidates) {
-        if (-not [string]::IsNullOrWhiteSpace($c) -and (Test-Path -LiteralPath $c)) {
-            return $c
-        }
-    }
+    $root = Find-LoopSegmentsEnvSetup
+    if ($root) { return $root }
     throw @'
 Missing env_setup (AltServer helpers). Clone it next to this repo:
   git clone https://github.com/dsouzaankit/ios_env_setup.git env_setup
-(e.g. P:\all_scripts\iOS apps\env_setup)
+(or set ENV_SETUP_REPO to the folder)
 '@
 }
 

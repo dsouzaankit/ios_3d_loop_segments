@@ -6,7 +6,7 @@
 $script:QuestWatchScript = Join-Path $PSScriptRoot 'Watch-LoopSegmentsQuestLanTab.ps1'
 . (Join-Path $PSScriptRoot 'QuestToolsPath.ps1')
 if (-not $script:QuestToolsRepo) {
-    Write-Host 'ERROR: quest_tools not found (set QUEST_TOOLS_REPO, or put it next to this repo''s parent folder, e.g. P:\all_scripts\quest_tools).' -ForegroundColor Red
+    Write-Host 'ERROR: quest_tools not found (set QUEST_TOOLS_REPO, or put it next to this repo or any of its parent folders).' -ForegroundColor Red
     exit 2
 }
 . (Join-Path $script:QuestToolsRepo 'QuestWrapperCommon.ps1')

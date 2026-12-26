@@ -42,7 +42,8 @@ param(
     [ValidateRange(5, 600)]
     [int] $WaitAfterRebootSec = 90,
     [int] $IntervalMs = 1500,
-    [string] $RebootScriptsRoot = 'P:\all_scripts\5g_router_reboot',
+    # Empty = found by lib\SiblingRepoPath.ps1.
+    [string] $RebootScriptsRoot = '',
     [switch] $SkipRecover,
     [switch] $SkipUsbLaunch,
     [switch] $SkipGoHome,
@@ -93,6 +94,8 @@ Write-Host '[lan-recover] Started.'
 try { [Console]::Out.Flush() } catch {}
 
 $WindowsDir = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot '..\lib\SiblingRepoPath.ps1')
+$RebootScriptsRoot = Resolve-LoopSegmentsRouterRebootRoot -Path $RebootScriptsRoot
 
 function Test-TcpPortOpen {
     param(
@@ -338,18 +341,10 @@ try {
         Write-Host ('[lan-recover] iOS tethering: phone {0} is the PC gateway on {1} - skipping subnet check and router reboots.' -f $hostName, ($tetherIfs -join ', '))
         $usbSubnetOk = $true
     }
-    $repoRoot = Split-Path -Parent $WindowsDir
     $altSubnetPs1 = ''
-    foreach ($candidate in @(
-            (Join-Path (Split-Path -Parent $repoRoot) 'env_setup\lan\Invoke-PhonePcSubnetIfNeeded.ps1')
-            'P:\all_scripts\iOS apps\env_setup\lan\Invoke-PhonePcSubnetIfNeeded.ps1'
-        )) {
-        if (Test-Path -LiteralPath $candidate) {
-            $altSubnetPs1 = $candidate
-            break
-        }
-    }
-    if (-not $usbSubnetOk -and (Test-Path -LiteralPath $altSubnetPs1)) {
+    $envSetup = Find-LoopSegmentsEnvSetup -Marker 'lan\Invoke-PhonePcSubnetIfNeeded.ps1'
+    if ($envSetup) { $altSubnetPs1 = Join-Path $envSetup 'lan\Invoke-PhonePcSubnetIfNeeded.ps1' }
+    if (-not $usbSubnetOk -and $altSubnetPs1) {
         Write-Host '[lan-recover] Using USB/pcapd phone-PC subnet check (pymobiledevice3)...'
         Write-Host ("[lan-recover] > {0} -NoWaitEnter" -f $altSubnetPs1)
         $prev = $ErrorActionPreference
