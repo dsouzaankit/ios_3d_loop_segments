@@ -216,7 +216,6 @@ function Stop-QuestControlPage {
             [void]$p.WaitForExit(5000)
         } catch {}
     }
-    $script:QuestControlProc = $null
 }
 
 # ---- Keep the headset awake during the session, so the close-time history clear can reach it ----

@@ -2137,7 +2137,6 @@ $script:CompanionShutdownRequested = $false
 $script:CompanionFinished = $false
 $script:HomeFailedNeedEnter = $false
 $script:CancelKeyPressHandler = $null
-$script:ConsoleCtrlHandler = $null
 $GracefulExitMarker = Join-Path $CompanionLocalRoot "companion-graceful-exit.marker"
 
 # Native console close (X) does not raise CancelKeyPress. Track Chromium PIDs and kill

@@ -4,7 +4,7 @@ Apple still requires a **signed IPA** to run on a physical iPhone. You do **not*
 
 | Path | Cost | Best for |
 |------|------|----------|
-| **[Free Apple ID + sideload (Windows)](#-0-install-on-your-iphone-free-apple-id)** | $0 | You have a PC, no Mac, okay refreshing weekly |
+| **[Free Apple ID + sideload (Windows)](#0--install-on-your-iphone-free-apple-id)** | $0 | You have a PC, no Mac, okay refreshing weekly |
 | **[Paid Developer + TestFlight](#paid-developer-program-99year)** | $99/year | Longer-lived installs, easier cloud CI, no weekly refresh |
 
 You still need **something running macOS once** (or in the cloud) to **compile** the app. After that, install can be entirely from **Windows**.
@@ -24,7 +24,7 @@ You still need **something running macOS once** (or in the cloud) to **compile**
 
 1. **Free Apple ID** ([appleid.apple.com](https://appleid.apple.com)) — not the paid Developer Program; sign in at [developer.apple.com](https://developer.apple.com) once and **accept the free developer agreement** (no $99)
 2. **Windows PC** (SideStore: USB once for iloader; AltStore: same Wi‑Fi / USB for refresh)
-3. A **`.ipa`** file (see [Get an IPA without a Mac](#get-an-ipa-without-a-mac) below)
+3. A **`.ipa`** file (see [Get an IPA without a Mac](#1-get-an-ipa-without-a-mac) below)
 4. **[SideStore nightly](#2a-install-with-sidestore-nightly-preferred-when-altstore-flakes)** — preferred when AltStore hits **incorrect data format** / flaky signing (LocalDevVPN + iloader; no AltServer after setup)
 5. **[AltServer + AltStore](#2-install-with-altstore-windows)** — still fine if it works on your PC (iTunes + iCloud from Apple + AltServer)
 6. **Last resort:** [Sideloadly fallback](#5-sideloadly-last-resort) (iTunes + USB; app-specific passwords **not** supported; login often fails with −22406 / “incorrect password”)
