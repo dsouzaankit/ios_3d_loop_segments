@@ -8,13 +8,13 @@
   Core lives in env_setup\altserver_refresh\VpnMulticast (env_setup next to the repo; found by SiblingRepoPath.ps1).
 #>
 
+. (Join-Path $PSScriptRoot 'SiblingRepoPath.ps1')
+
 function Get-LoopSegmentsClashDir {
     $root = Find-LoopSegmentsEnvSetup -Marker 'altserver_refresh\VpnMulticast\Get-VpnMulticast.ps1'
     if ($root) { return (Join-Path $root 'altserver_refresh\VpnMulticast') }
     return $null
 }
-
-. (Join-Path $PSScriptRoot 'SiblingRepoPath.ps1')
 
 $script:LoopSegmentsClashCore = $null
 $dir = Get-LoopSegmentsClashDir

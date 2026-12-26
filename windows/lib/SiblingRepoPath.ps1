@@ -8,8 +8,7 @@
 function Get-LoopSegmentsSiblingCandidates {
     param(
         [Parameter(Mandatory = $true)][string] $Name,
-        [string] $EnvVar = '',
-        [string] $From = $PSScriptRoot
+        [string] $EnvVar = ''
     )
     # Path.Combine, not Join-Path: Join-Path fails on a drive this PC does not have.
     if ($EnvVar) {
@@ -25,7 +24,7 @@ function Get-LoopSegmentsSiblingCandidates {
         [System.IO.Path]::Combine($roots[0], $Name)
         [System.IO.Path]::Combine($roots[0], 'iOS apps', $Name)
     }
-    $d = $From
+    $d = $PSScriptRoot
     while ($d) {
         [System.IO.Path]::Combine($d, $Name)
         $d = [System.IO.Path]::GetDirectoryName($d)

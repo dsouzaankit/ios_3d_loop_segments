@@ -5,25 +5,22 @@
 # Nothing here is tied to one PC: the .p12 and zsign live in env_setup\zsign (synced with that folder), the
 # password is per PC (Windows Credential Manager), and zsignExe in loop-segments-windows.json can override zsign.
 
-$script:LoopSegmentsWindowsDir = Split-Path -Parent $PSScriptRoot
-$script:LoopSegmentsRepoRoot = Split-Path -Parent $script:LoopSegmentsWindowsDir
-
 # Loop Segments' own bundle id (SideStore installs it as <id>.TEAMID) and display name.
 $LoopSegmentsBundleId = 'com.loopsegments.app'
 $LoopSegmentsDisplayName = 'Loop Segments'
 
 . (Join-Path $PSScriptRoot 'SiblingRepoPath.ps1')
 $LoopSegmentsZsignKitDir = $null
-$c = Find-LoopSegmentsEnvSetup -Marker 'zsign\SideStoreSigning.ps1'
-if ($c) { $LoopSegmentsZsignKitDir = Join-Path $c 'zsign' }
+$envSetup = Find-LoopSegmentsEnvSetup -Marker 'zsign\SideStoreSigning.ps1'
+if ($envSetup) { $LoopSegmentsZsignKitDir = Join-Path $envSetup 'zsign' }
 if ($LoopSegmentsZsignKitDir) {
     . (Join-Path $LoopSegmentsZsignKitDir 'SideStoreSigning.ps1')
     $LoopSegmentsSigningDir = $SideStoreZsignDir
     $LoopSegmentsSigningP12 = $SideStoreSigningP12
     $LoopSegmentsSigningCredTarget = Resolve-SideStoreSigningCredTarget
 } else {
-    # No env_setup next to the repo: the PC-signed install reports "not set up" and deploys use SideStore.
-    $LoopSegmentsSigningDir = Join-Path (Split-Path -Parent $script:LoopSegmentsRepoRoot) 'env_setup\zsign'
+    # No env_setup found: the PC-signed install reports "not set up" and deploys use SideStore.
+    $LoopSegmentsSigningDir = Join-Path (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))) 'env_setup\zsign'
     $LoopSegmentsSigningP12 = Join-Path $LoopSegmentsSigningDir 'signing.p12'
     $LoopSegmentsSigningCredTarget = 'SideStore-signing'
 }

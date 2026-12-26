@@ -14,7 +14,6 @@
 #>
 
 $script:LoopSegmentsWindowsRoot = Split-Path -Parent $PSScriptRoot
-$script:LoopSegmentsRepoRoot = Split-Path -Parent $script:LoopSegmentsWindowsRoot
 $script:LoopSegmentsAltServerCoreLoaded = $false
 . (Join-Path $PSScriptRoot 'SiblingRepoPath.ps1')
 
