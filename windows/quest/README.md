@@ -168,7 +168,7 @@ So SKYBOX is only touched when the server has to change: if it is open, **Push**
 
 ## One-time setup
 
-adb on the PC, developer mode, USB trust, adb-auto-enable, how the PC finds the headset (last address, mDNS, adb server restart, a **stuck adb server**), wireless debugging vs. port 5555, and the generic tests: [quest_tools](../../../../quest_tools/README.md) README, *One-time setup*. Loop Segments passes `questAdbExe` / `questAdbSerial` / `questAdbHost` / `questAdbPort` / `questAdbRediscoverSec` (below) to it. If `Watch-LoopSegmentsQuestLanTab.ps1` logs `quest_tools not found`, clone it to `P:\all_scripts\quest_tools` (next to `iOS apps`) or set `QUEST_TOOLS_REPO`.
+adb on the PC, developer mode, USB trust, adb-auto-enable, how the PC finds the headset (last address, mDNS, adb server restart, a **stuck adb server**), wireless debugging vs. port 5555, and the generic tests: [quest_tools](../../../../quest_tools/README.md) README, *One-time setup*. Loop Segments passes `questAdbExe` / `questAdbSerial` / `questAdbHost` / `questAdbPort` / `questAdbRediscoverSec` (below) to it. If `Watch-LoopSegmentsQuestLanTab.ps1` logs `quest_tools not found`, clone it next to this repo or any of its parent folders, or set `QUEST_TOOLS_REPO` (all places searched: `..\lib\SiblingRepoPath.ps1`).
 
 ### Headset on another Wi-Fi network
 
