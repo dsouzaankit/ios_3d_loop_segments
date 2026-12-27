@@ -15,4 +15,14 @@ struct WebDAVCredentials: Codable, Equatable {
         let data = Data(raw.utf8)
         return "Basic \(data.base64EncodedString())"
     }
+
+    /// The login an export of `item` runs with. A direct link needs none, so it also runs signed out, with an
+    /// empty login that only tells it from a pCloud path; nil when the item needs a sign-in.
+    static func forExport(of item: WebDAVItem, stored: WebDAVCredentials?) -> WebDAVCredentials? {
+        if let stored { return stored }
+        let isLink = PCloudRegion.allCases.allSatisfy {
+            WebDAVItem.isExternalHTTPMediaHref(item.href, pCloudWebDAVHost: $0.webDAVHost)
+        }
+        return isLink ? WebDAVCredentials(region: .lastSignedIn, email: "", password: "") : nil
+    }
 }

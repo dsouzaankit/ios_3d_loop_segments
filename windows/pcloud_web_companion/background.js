@@ -1807,12 +1807,22 @@ async function phoneIsExportingName(cfg, saveName) {
 // Each item has its pCloud path plus a direct link and the internet IP the link was signed for; the phone uses
 // the link while it has that same IP, else the path. If the phone's LAN server is up, a nudge makes it look now;
 // otherwise it looks at its next foreground, or when the popup's Resend is clicked. The items are POSTed only when
-// the phone cannot get the file (see INBOX_POST_STATES) or it could not be written.
+// the phone cannot get the file (see shouldPostInbox) or it could not be written.
 const PHONE_INBOX_MAX_ITEMS = 50; // PendingExportQueue.maxItems
 const PHONE_INBOX_WAIT_MS = 20 * 1000; // a healthy pickup takes about 5 s
 // The app is up but cannot get the file: WebDAV down, still 404 for a file pCloud already has, or no result in
 // time. The app remembers item ids, so finding the file later does not export it twice.
 const INBOX_POST_STATES = ["outage", "not_uploaded", "timeout"];
+/**
+ * POST the items instead? Also to a signed-out app that can export links without a login (build 510+), if each
+ * item has a link: the file itself waits for the sign-in.
+ */
+function shouldPostInbox(outcome, allHaveLinks) {
+  return (
+    INBOX_POST_STATES.includes(outcome.state) ||
+    (outcome.state === "login" && outcome.linksWithoutLogin === true && allHaveLinks)
+  );
+}
 const PHONE_INBOX_LINK_WORKERS = 4;
 const PHONE_INBOX_DEFAULT_FOLDER = "/all_scripts/iOS apps/ios_3d_loop_segments/phone_inbox/"; // as in PCloudInbox.swift
 const PHONE_INBOX_UPLOAD_MS = 25 * 1000; // all tries together
@@ -2041,7 +2051,7 @@ async function sendViaPhoneInbox(items) {
       ? await nudgePhoneInbox(cfg, [batch.id], [written.file], written.folderPath)
       : { state: "outage" };
   }
-  if (INBOX_POST_STATES.includes(outcome.state)) {
+  if (shouldPostInbox(outcome, batch.items.every((i) => i.url))) {
     try {
       const status = await postPhoneInboxBatch(cfg, batch);
       await log(true, "the phone could not read the file from pCloud: items POSTed to it", {
@@ -2278,7 +2288,8 @@ async function resendWaitingInboxInner(names) {
     await deleteInboxFiles(folderPath, waiting.map((f) => f.file));
     return { ok: true, message: `the phone took ${waiting.length} request(s)` };
   }
-  if (INBOX_POST_STATES.includes(outcome.state)) {
+  // postWaitingInboxFiles gets a new link for each item, or throws.
+  if (shouldPostInbox(outcome, true)) {
     const sent = await postWaitingInboxFiles(cfg, waiting);
     await deleteInboxFiles(folderPath, sent.map((f) => f.file));
     return {

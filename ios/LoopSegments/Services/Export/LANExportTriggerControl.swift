@@ -378,24 +378,37 @@ enum LANExportTriggerControl {
             let folderRaw = trigger.folderPath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let hrefItem = webDAVItem(from: trigger)
             var startSeekMs = trigger.seekMs
-            var linkItem: WebDAVItem?
-            if let credentials {
-                let link = await ExportLinkStore.usableItem(forId: trigger.id, region: credentials.region)
-                linkItem = link.item
-                startSeekMs = link.checkpointMs ?? startSeekMs
-            }
-            if let linkItem {
+            // A link needs no pCloud login.
+            let link = await ExportLinkStore.usableItem(
+                forId: trigger.id,
+                region: credentials?.region ?? .lastSignedIn
+            )
+            startSeekMs = link.checkpointMs ?? startSeekMs
+            if let linkItem = link.item {
                 item = linkItem
                 resolveNote = "direct link"
             } else if let fileName, !folderRaw.isEmpty {
                 guard let credentials else {
+                    // Keep it: the companion has already deleted its copy of the request.
+                    _ = PendingExportQueue.shared.holdForPCloudOutage(
+                        triggerId: trigger.id,
+                        fallback: PendingExportItem(
+                            folderPath: folderRaw,
+                            displayName: fileName,
+                            seekMs: startSeekMs
+                        )
+                    )
+                    let message = "Not signed in to pCloud, and no usable direct link — kept in the queue until you sign in"
+                    ExportRuntimeLog.mirror("Export not started: \(fileName): \(message)")
                     writeAck(
                         command: trigger.command.rawValue,
                         status: "rejected",
-                        message: "Not signed in to pCloud",
-                        triggerId: trigger.id
+                        message: message,
+                        triggerId: trigger.id,
+                        displayName: fileName
                     )
-                    return "Not signed in"
+                    resumeAfterFailedResolve("not signed in")
+                    return "Trigger rejected — \(message)"
                 }
                 do {
                     item = try await AlternateExportFilePicker.findVideo(

@@ -36,6 +36,11 @@ enum PCloudRegion: String, CaseIterable, Identifiable, Codable {
         URL(string: "https://\(apiHost)/")!
     }
 
+    /// Region of the last successful sign-in; kept after signing out.
+    static var lastSignedIn: PCloudRegion {
+        UserDefaults.standard.string(forKey: "pcloud_region_last_sign_in").flatMap { PCloudRegion(rawValue: $0) } ?? .us
+    }
+
     var alternate: PCloudRegion {
         switch self {
         case .us: return .eu

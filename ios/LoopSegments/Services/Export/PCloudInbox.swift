@@ -331,7 +331,8 @@ final class PCloudInbox: ObservableObject {
     nonisolated static func statusPayload() -> [String: Any] {
         snapshotLock.lock()
         defer { snapshotLock.unlock() }
-        return snapshot
+        // The companion POSTs direct links to a signed-out app only when it says it can export them (build 510+).
+        return snapshot.merging(["linksWithoutLogin": true]) { _, new in new }
     }
 }
 

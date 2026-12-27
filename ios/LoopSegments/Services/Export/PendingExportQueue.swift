@@ -44,7 +44,7 @@ final class PendingExportQueue: ObservableObject {
     private var pauseHoldReleaseRequested = false
     /// Last item handed to the trigger file, so a pCloud outage can put it back.
     private var lastPopped: PendingExportItem?
-    /// No automatic starts before this (pCloud was unreachable); a direct start is not held.
+    /// No automatic starts before this (pCloud was unreachable, or the app signed out); a direct start is not held.
     private var drainHoldUntil: Date?
     static let outageHoldSeconds: TimeInterval = 120
 
@@ -113,7 +113,7 @@ final class PendingExportQueue: ObservableObject {
         return first
     }
 
-    /// pCloud was unreachable while resolving `triggerId`: pause the FIFO `outageHoldSeconds`, and put the item
+    /// pCloud was unreachable (or the app signed out) while resolving `triggerId`: pause the FIFO `outageHoldSeconds`, and put the item
     /// back at the front if it came from here. `fallback` is a direct click (never queued): since build 489 it
     /// joins the front of the queue the same way and starts by itself once pCloud answers, unless the same file
     /// is already queued. Returns false only when there is nothing to retry.
@@ -258,7 +258,7 @@ final class PendingExportQueue: ObservableObject {
         if LANExportResolveState.shared.blocksPendingDrain { return }
         if let hold = drainHoldUntil {
             if Date() < hold {
-                // pCloud WebDAV is down, but a direct link does not need it. A link that fails its check is
+                // pCloud WebDAV is down or the app signed out, but a direct link does not need it. A link that fails its check is
                 // forgotten, so the same item cannot come round again here.
                 guard let index = items.firstIndex(where: { ExportLinkStore.hasLink(id: $0.id) }) else { return }
                 let linked = items.remove(at: index)

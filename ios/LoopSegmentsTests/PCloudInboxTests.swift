@@ -40,6 +40,26 @@ final class PCloudInboxTests: XCTestCase {
         XCTAssertEqual(link(expiresAt: 1_003_600).verdict(currentIP: "203.0.113.5", now: now), .tryIt)
     }
 
+    func testOnlyADirectLinkRunsSignedOut() {
+        func item(_ href: String) -> WebDAVItem {
+            WebDAVItem(href: href, name: "a.mp4", isDirectory: false, contentLength: nil)
+        }
+        let login = WebDAVCredentials(region: .eu, email: "a@example.com", password: "x")
+        let link = item("https://example.pcloud.com/x/a.mp4")
+        let signedOut = WebDAVCredentials.forExport(of: link, stored: nil)
+        XCTAssertEqual(signedOut?.email, "")
+        XCTAssertEqual(signedOut.map(link.mediaURL(credentials:))?.absoluteString, link.href)
+        XCTAssertNil(WebDAVCredentials.forExport(of: item("/f/a.mp4"), stored: nil))
+        XCTAssertNil(WebDAVCredentials.forExport(of: item("https://webdav.pcloud.com/f/a.mp4"), stored: nil))
+        XCTAssertNil(WebDAVCredentials.forExport(of: item("https://ewebdav.pcloud.com/f/a.mp4"), stored: nil))
+        XCTAssertEqual(WebDAVCredentials.forExport(of: item("/f/a.mp4"), stored: login), login)
+        XCTAssertEqual(WebDAVCredentials.forExport(of: link, stored: login), login)
+    }
+
+    func testTheCompanionIsToldThatLinksNeedNoLogin() {
+        XCTAssertEqual(PCloudInbox.statusPayload()["linksWithoutLogin"] as? Bool, true)
+    }
+
     func testOnlyAnUnreachablePCloudIsAnOutage() {
         XCTAssertEqual(PCloudInbox.classify(URLError(.timedOut)), .outage)
         XCTAssertEqual(PCloudInbox.classify(WebDAVError.httpStatus(503)), .outage)

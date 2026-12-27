@@ -3,7 +3,7 @@ import SwiftUI
 struct AuthView: View {
     @EnvironmentObject private var session: AppSession
 
-    @State private var region: PCloudRegion = AuthView.initialRegion
+    @State private var region: PCloudRegion = PCloudRegion.lastSignedIn
     @State private var email = ""
     @State private var password = ""
     @State private var isBusy = false
@@ -61,14 +61,6 @@ struct AuthView: View {
             }
             }
         }
-    }
-
-    private static var initialRegion: PCloudRegion {
-        if let raw = UserDefaults.standard.string(forKey: "pcloud_region_last_sign_in"),
-           let region = PCloudRegion(rawValue: raw) {
-            return region
-        }
-        return .us
     }
 
     private static var buildLabel: String {

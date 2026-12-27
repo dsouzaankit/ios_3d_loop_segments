@@ -271,7 +271,9 @@ final class AppSession: ObservableObject {
     }
 
     func startExport(item: WebDAVItem, seekMs: Int64) async throws {
-        guard let credentials else { throw ExportError.notSignedIn }
+        guard let credentials = WebDAVCredentials.forExport(of: item, stored: self.credentials) else {
+            throw ExportError.notSignedIn
+        }
         if isExportRunning || exportCoordinator.isBusy {
             await prepareForNewExportHandoff()
         }
