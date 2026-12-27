@@ -45,12 +45,6 @@
       #inbox .sub { color: #888; }
       #inbox button { margin: 4px 0; }
       #inbox button.sending { background: #fc6; color: #000; }
-      .opt {
-        display: block;
-        margin-bottom: 8px;
-        color: #ccc;
-        cursor: pointer;
-      }
     </style>
   </head>
   <body>
@@ -62,10 +56,6 @@
       <button id="writeHybrid">Write hybrid media_files.txt</button>
       <button id="clearHybrid">Clear media_files.txt</button>
       <button id="inboxShow">Show requests waiting for the phone</button>
-    <label class="opt" title="Rewrite filter=all to filter=2 in my.pcloud.com URLs (search results open on Video)">
-      <input type="checkbox" id="filterVideo" checked />
-      pCloud: Video by default (filter=all → filter=2)
-    </label>
     <div id="inbox" hidden>
       <h2 id="inboxHeading"></h2>
       <div id="inboxRows"></div>
