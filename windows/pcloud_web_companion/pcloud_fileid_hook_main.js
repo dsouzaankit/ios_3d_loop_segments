@@ -153,24 +153,27 @@
   }
 
   // pCloud returns search hits by parent folder id (oldest folder first), so a .log
-  // can land between clips. Group them: folders, videos, images, the rest; pCloud's
-  // order stays within each group. The page shows this order while unsorted.
-  const SEARCH_GROUP = { 2: 1, 1: 2 }; // pCloud category: 2 = video, 1 = image
-  const searchGroup = (item) => (item.isfolder ? 0 : SEARCH_GROUP[item.category] || 3);
+  // can land between clips; a folder's own list mixes types too. Group both:
+  // folders, videos, images, the rest; pCloud's order stays within each group.
+  // The page shows this order while unsorted.
+  const LISTING_RE = /\/(?:search|listfolder)(?:[?#]|$)/i;
+  const TYPE_GROUP = { 2: 1, 1: 2 }; // pCloud category: 2 = video, 1 = image
+  const typeGroup = (item) => (item.isfolder ? 0 : TYPE_GROUP[item.category] || 3);
 
-  function groupSearchResults(text) {
+  function groupListing(text) {
     try {
       const data = JSON.parse(text);
-      if (!Array.isArray(data.items)) return text;
-      data.items.sort((a, b) => searchGroup(a) - searchGroup(b)); // stable
+      const items = data.items || data.metadata?.contents; // search, listfolder
+      if (!Array.isArray(items)) return text;
+      items.sort((a, b) => typeGroup(a) - typeGroup(b)); // stable
       return JSON.stringify(data);
     } catch {
       return text;
     }
   }
 
-  /** Make this search request hand the page its results grouped. */
-  function groupSearchResponse(xhr) {
+  /** Make this search or folder request hand the page its items grouped. */
+  function groupListingResponse(xhr) {
     const native = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, "responseText").get;
     let from = null;
     let grouped = null;
@@ -179,7 +182,7 @@
       if (xhr.readyState !== 4 || !text) return text;
       if (text !== from) {
         from = text;
-        grouped = groupSearchResults(text);
+        grouped = groupListing(text);
       }
       return grouped;
     };
@@ -238,8 +241,8 @@
     XMLHttpRequest.prototype.send = function (body) {
       try {
         maybeCapture(this.__lsUrl, body);
-        if (SEARCH_RE.test(this.__lsUrl)) {
-          groupSearchResponse(this);
+        if (LISTING_RE.test(this.__lsUrl)) {
+          groupListingResponse(this);
         } else {
           // A reused request object goes back to the native getters.
           delete this.responseText;
