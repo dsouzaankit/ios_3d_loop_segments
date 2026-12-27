@@ -53,6 +53,12 @@ function Get-QuestPhoneReach {
 function Invoke-QuestPhoneRecovery {
     param([string] $DeviceSerial, [string] $PageUrl, [scriptblock] $OnReset = $null, $Config = $null)
     $u = [Uri]$PageUrl
+    # The Quest's own Wi-Fi dropped: not the phone's fault.
+    if ((Get-QuestWifiState -DeviceSerial $DeviceSerial) -in @('off', 'disconnected')) {
+        $w = Wait-QuestHeadsetAwake -NeedWifi -WaitMinutes 1
+        if (-not $w.Serial) { return $false }
+        $DeviceSerial = $w.Serial
+    }
     $reach = Get-QuestPhoneReach -DeviceSerial $DeviceSerial -PhoneHost $u.Host -Port $u.Port
     switch ($reach) {
         'up' { Write-QuestLog 'The Quest gets an answer from the phone now - opening the page once more.'; return $true }

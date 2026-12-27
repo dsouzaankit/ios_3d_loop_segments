@@ -32,6 +32,7 @@
   -ResetPhoneWifi : (opening the page; the button passes it) when the open fails and the Quest gets no
                    answer from the phone, have the phone switch its Wi-Fi off and on (PhoneWifiReset.ps1),
                    then open the page once more. -StatusFile gets 'phonewifi' meanwhile.
+                   Not when the Quest itself is off Wi-Fi: it is waited for ('nowifi').
                    questPhoneWifiReset = false turns it off.
   -EnsureFlags   : only the chrome://flags fix of step 3, for any phone LAN origin missing from
                    the flag (by hand; the companion no longer runs it at startup).
@@ -1169,7 +1170,8 @@ if ($EnsureFlags -or $ClearHistory) {
 # polled for up to -WaitMinutes and the page opens when it wakes.
 Write-QuestLog ("Open start: url={0} adb={1} host={2} port={3} serial={4}" -f $Url, $script:Adb, $QuestHost, $Port, $Serial)
 Invoke-HotspotScreenBeforeOpen
-$w = Wait-QuestHeadsetAwake -WaitMinutes $WaitMinutes -PollSeconds $PollSeconds -OnStatus { param($s) Set-QuestOpenStatus $s }
+# -NeedWifi: on USB with its Wi-Fi off no LAN page can load; wait for it, rather than blame the phone.
+$w = Wait-QuestHeadsetAwake -NeedWifi -WaitMinutes $WaitMinutes -PollSeconds $PollSeconds -OnStatus { param($s) Set-QuestOpenStatus $s }
 if (-not $w.Serial) { exit 1 }
 Set-QuestOpenStatus 'opening'
 $opened = [bool](Open-QuestLanTab -DeviceSerial $w.Serial)

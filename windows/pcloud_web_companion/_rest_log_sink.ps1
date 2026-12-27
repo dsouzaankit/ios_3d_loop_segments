@@ -945,6 +945,13 @@ function Get-QuestOpenStatus {
                 message = "Opening the iPhone's Personal Hotspot screen first (keep the phone unlocked; switch the Quest's Wi-Fi on), then the page opens on Quest."
             }
         }
+        if ($phase -eq 'nowifi') {
+            $until = $script:QuestOpenStartedAt.AddMinutes($script:QuestOpenWaitMinutes).ToString('HH:mm')
+            return [ordered]@{
+                ok = $true; state = 'queued'; url = $script:QuestOpenUrl
+                message = "Queued: the Quest is not on Wi-Fi; the page opens once it is (until $until). If it stays off, switch it on in the headset."
+            }
+        }
         if ($phase -eq 'phonewifi') {
             # Takes 30-60 s; reported as queued so the button stops waiting.
             return [ordered]@{
@@ -968,7 +975,7 @@ function Get-QuestOpenStatus {
             if ($detail -match 'normal tab') { 'Opened on Quest (normal tab).' }
             else { 'Opened on Quest.' }
         }
-        1 { "Quest did not wake (or was not on adb) within $($script:QuestOpenWaitMinutes) min - nothing opened." }
+        1 { "Quest did not wake (or was not on adb or Wi-Fi) within $($script:QuestOpenWaitMinutes) min - nothing opened." }
         2 { 'adb not found on this PC (winget install Google.PlatformTools).' }
         default { "Quest open failed (exit $code) - see %TEMP%\loopsegments-quest-lantab.log." }
     }

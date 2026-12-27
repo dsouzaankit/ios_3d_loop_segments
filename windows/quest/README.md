@@ -95,7 +95,7 @@ By default (`"questWifiOffOnExit": true`; `false` turns it off), the companion c
 
 **By hand:** [`Set-LoopSegmentsQuestWifiOff.ps1`](Set-LoopSegmentsQuestWifiOff.ps1) (`windows\quest\`; or `Watch-LoopSegmentsQuestLanTab.ps1 -WifiOff`) does the same any time, whatever `questWifiOffOnExit` says. Like `Set-LoopSegmentsQuestProximitySensor.ps1` it first moves this PC to the phone's network if needed (`-SkipNetworkCheck`), then runs quest_tools' `Set-QuestWifiOff.ps1`: [quest_tools](../../../../quest_tools/README.md) README, *Wi-Fi off*.
 
-Before the next session, switch Wi-Fi on in the headset's quick settings. Wireless debugging then comes back by itself on a new port, which the PC finds over mDNS (tested: listed 2 s after Wi-Fi came back on). Until then Open on Quest queues and keep-awake waits.
+Before the next session, switch Wi-Fi on in the headset's quick settings, or plug the headset into the PC by USB and put it on: the running session then switches Wi-Fi on over USB (once per session). Wireless debugging then comes back by itself on a new port, which the PC finds over mDNS (tested: listed 2 s after Wi-Fi came back on). Until then Open on Quest queues and keep-awake waits.
 
 ### After-quit history helper
 
@@ -271,7 +271,7 @@ Tested 2026-12-24 with `EDNA` working: the phone found the PC by its `.local` na
 Select-String "$env:TEMP\loopsegments-quest-lantab.log" -Pattern 'Phone Wi-Fi reset|The Quest |did not load|Opened http' | Select-Object -Last 15 | ForEach-Object Line
 ```
 
-A recovery reads, in order: `did not load` > `The Quest gets no answer from the phone` > `switching this PC's Bluetooth off and on` > `the phone asked after ... s` > `the phone is reachable again` > `Opened http://...`. If it stops earlier:
+A recovery reads, in order: `did not load` > `The Quest gets no answer from the phone` > `switching this PC's Bluetooth off and on` > `the phone asked after ... s` > `the phone is reachable again` > `Opened http://...`. With the Quest's own Wi-Fi off or not connected, the phone is left alone: the open waits for the Quest's Wi-Fi first (`its Wi-Fi is off`). If it stops earlier:
 
 | Last line | Meaning |
 |---|---|
