@@ -61,6 +61,26 @@ document.getElementById("clear").addEventListener("click", async () => {
   render([]);
 });
 
+// pcloud_fileid_hook_main.js clears the saved sort on every page load, so a reload is enough.
+document.getElementById("unsort").addEventListener("click", async () => {
+  const meta = document.getElementById("meta");
+  try {
+    const tabs = await chrome.tabs.query({ url: ["https://my.pcloud.com/*", "https://e.pcloud.com/*"] });
+    const [current] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const tab =
+      tabs.find((t) => t.id === current?.id) ||
+      tabs.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0];
+    if (!tab) {
+      meta.textContent = "Remove sorting: no pCloud tab is open";
+      return;
+    }
+    await chrome.tabs.reload(tab.id);
+    meta.textContent = "Sorting removed; pCloud tab reloaded";
+  } catch (err) {
+    meta.textContent = `Remove sorting: ${err && err.message ? err.message : err}`;
+  }
+});
+
 let openPBusy = false;
 document.getElementById("openP").addEventListener("click", async () => {
   if (openPBusy) return;

@@ -92,7 +92,71 @@
   // (Not getthumblink: the viewer also preloads the neighbours' posters with it.)
   const OPEN_FILE_RE = /\/(getvideolinks?|getmediatranscodelink|gethlslink)\b/i;
 
+  // Unsorted by default. pCloud's sort menu has no "off": it reads the saved
+  // sort (localStorage sortOptions.browse, folders and search alike) and skips
+  // sorting when sortBy is not one of its columns. Set that on each load, before
+  // the page's scripts run, on each search request, and whenever the page moves to
+  // another folder or search: pCloud reads the saved sort again for each of them.
+  // (Not on listfolder requests: a folder seen before comes from pCloud's cache.)
+  // A sort picked from the menu lasts until then.
+  const SEARCH_RE = /\/search(?:[?#]|$)/i;
+
+  function removeSorting() {
+    try {
+      if (window !== window.top || !/^(my|e)\.pcloud\.com$/.test(location.hostname)) return;
+      let saved = null;
+      try {
+        saved = JSON.parse(localStorage.getItem("sortOptions"));
+      } catch {
+        // ignore - unreadable value, replaced below
+      }
+      const options = saved && typeof saved === "object" ? saved : {};
+      options.browse = { sortBy: "none", sortDirection: "sortAsc", folderFirst: false, sortType: "text" };
+      localStorage.setItem("sortOptions", JSON.stringify(options));
+    } catch {
+      // ignore
+    }
+  }
+  removeSorting();
+
+  /** The folder or search a my.pcloud.com URL shows; other parameters do not count. */
+  function placeOf(url) {
+    const hash = new URL(url, location.href).hash;
+    const cut = hash.indexOf("?");
+    const params = new URLSearchParams(cut < 0 ? "" : hash.slice(cut + 1));
+    const path = cut < 0 ? hash : hash.slice(0, cut);
+    return JSON.stringify([path, ...["folder", "q", "folderid", "filter"].map((k) => params.get(k))]);
+  }
+  try {
+    let place = placeOf(location.href);
+    const onMove = (url) => {
+      try {
+        const next = placeOf(url);
+        if (next === place) return;
+        place = next;
+        removeSorting();
+      } catch {
+        // ignore - never break pCloud navigation
+      }
+    };
+    for (const name of ["pushState", "replaceState"]) {
+      const original = history[name];
+      history[name] = function (state, title, url) {
+        if (url != null) onMove(url);
+        return original.apply(this, arguments);
+      };
+    }
+    // Back / forward / typed URL: window capture runs before pCloud's router listener.
+    window.addEventListener("popstate", () => onMove(location.href), true);
+  } catch {
+    // ignore
+  }
+
   function maybeCapture(url, body) {
+    if (url && SEARCH_RE.test(url)) {
+      removeSorting();
+      return;
+    }
     if (url && OPEN_FILE_RE.test(url)) {
       const id = parseFileIdsFromUrl(url)[0] || parseFileIdsFromBody(body)[0];
       if (id) window.postMessage({ source: "loop-segments-opened-file", fileId: id }, "*");
