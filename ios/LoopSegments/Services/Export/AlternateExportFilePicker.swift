@@ -32,7 +32,6 @@ enum AlternateExportFileSource: String, CaseIterable, Identifiable {
 
 enum AlternateExportFilePicker {
     enum PickerError: LocalizedError {
-        case notSignedIn
         case noParentFolder
         case noVideos
         case noOtherVideos
@@ -42,8 +41,6 @@ enum AlternateExportFilePicker {
 
         var errorDescription: String? {
             switch self {
-            case .notSignedIn:
-                return "Sign in to pCloud first."
             case .noParentFolder:
                 return "Could not resolve the folder for this file."
             case .noVideos:

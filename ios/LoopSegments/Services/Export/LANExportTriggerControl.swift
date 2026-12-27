@@ -388,16 +388,10 @@ enum LANExportTriggerControl {
                 item = linkItem
                 resolveNote = "direct link"
             } else if let fileName, !folderRaw.isEmpty {
+                let retryItem = PendingExportItem(folderPath: folderRaw, displayName: fileName, seekMs: startSeekMs)
                 guard let credentials else {
                     // Keep it: the companion has already deleted its copy of the request.
-                    _ = PendingExportQueue.shared.holdForPCloudOutage(
-                        triggerId: trigger.id,
-                        fallback: PendingExportItem(
-                            folderPath: folderRaw,
-                            displayName: fileName,
-                            seekMs: startSeekMs
-                        )
-                    )
+                    _ = PendingExportQueue.shared.holdForPCloudOutage(triggerId: trigger.id, fallback: retryItem)
                     let message = "Not signed in to pCloud, and no usable direct link — kept in the queue until you sign in"
                     ExportRuntimeLog.mirror("Export not started: \(fileName): \(message)")
                     writeAck(
@@ -424,11 +418,7 @@ enum LANExportTriggerControl {
                     if WebDAVMediaSession.isPCloudUnreachable(error) {
                         let kept = PendingExportQueue.shared.holdForPCloudOutage(
                             triggerId: trigger.id,
-                            fallback: PendingExportItem(
-                                folderPath: folderRaw,
-                                displayName: fileName,
-                                seekMs: startSeekMs
-                            )
+                            fallback: retryItem
                         )
                         let next = kept ? "kept in the queue, next try in 2 min" : "try again later"
                         let message = "pCloud WebDAV is not responding (\(folderError)) — \(next)"

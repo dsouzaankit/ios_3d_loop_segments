@@ -6,7 +6,6 @@ enum AppHaptics {
     enum Kind {
         case light
         case medium
-        case soft
     }
 
     private static let mediumGen = UIImpactFeedbackGenerator(style: .medium)
@@ -19,10 +18,10 @@ enum AppHaptics {
         notifyGen.prepare()
     }
 
-    /// Default is a clear medium impact (soft/light aliases map here so list taps are feelable).
+    /// `.light` is a full medium impact, so that list taps are feelable; `.medium` is a rigid one.
     static func tap(_ kind: Kind = .medium) {
         switch kind {
-        case .light, .soft:
+        case .light:
             mediumGen.impactOccurred(intensity: 1.0)
             mediumGen.prepare()
         case .medium:

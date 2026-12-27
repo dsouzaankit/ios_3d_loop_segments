@@ -145,7 +145,7 @@ final class AppSession: ObservableObject {
             credentialStore.save(verified)
             credentials = verified
             WebDAVMediaSession.setActiveCredentials(verified)
-            UserDefaults.standard.set(verified.region.rawValue, forKey: "pcloud_region_last_sign_in")
+            PCloudRegion.lastSignedIn = verified.region
             PCloudInbox.shared.scan()
             let snapshot = verified
             Task { @MainActor in

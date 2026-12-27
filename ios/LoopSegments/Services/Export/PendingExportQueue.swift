@@ -113,10 +113,10 @@ final class PendingExportQueue: ObservableObject {
         return first
     }
 
-    /// pCloud was unreachable (or the app signed out) while resolving `triggerId`: pause the FIFO `outageHoldSeconds`, and put the item
-    /// back at the front if it came from here. `fallback` is a direct click (never queued): since build 489 it
-    /// joins the front of the queue the same way and starts by itself once pCloud answers, unless the same file
-    /// is already queued. Returns false only when there is nothing to retry.
+    /// pCloud was unreachable (or the app signed out) while resolving `triggerId`: pause the FIFO
+    /// `outageHoldSeconds`, and put the item back at the front if it came from here. `fallback` is a direct click
+    /// (never queued): since build 489 it joins the front of the queue the same way and starts by itself once
+    /// pCloud answers, unless the same file is already queued. Returns false only when there is nothing to retry.
     func holdForPCloudOutage(triggerId: String?, fallback: PendingExportItem? = nil) -> Bool {
         drainHoldUntil = Date().addingTimeInterval(Self.outageHoldSeconds)
         if var item = lastPopped, item.id == triggerId {
@@ -258,8 +258,8 @@ final class PendingExportQueue: ObservableObject {
         if LANExportResolveState.shared.blocksPendingDrain { return }
         if let hold = drainHoldUntil {
             if Date() < hold {
-                // pCloud WebDAV is down or the app signed out, but a direct link does not need it. A link that fails its check is
-                // forgotten, so the same item cannot come round again here.
+                // pCloud WebDAV is down or the app signed out, but a direct link needs neither. A link that fails
+                // its check is forgotten, so the same item cannot come round again here.
                 guard let index = items.firstIndex(where: { ExportLinkStore.hasLink(id: $0.id) }) else { return }
                 let linked = items.remove(at: index)
                 items.insert(linked, at: 0)

@@ -3,7 +3,7 @@ import SwiftUI
 struct AuthView: View {
     @EnvironmentObject private var session: AppSession
 
-    @State private var region: PCloudRegion = PCloudRegion.lastSignedIn
+    @State private var region: PCloudRegion = .lastSignedIn
     @State private var email = ""
     @State private var password = ""
     @State private var isBusy = false
