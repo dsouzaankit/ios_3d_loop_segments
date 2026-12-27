@@ -222,7 +222,7 @@ Phone must be on Wi‑Fi with Loop Segments open (foreground, exporting, or Keep
 |------|------|
 | `manifest.json` | MV3 permissions; **Ctrl+E** → open folder in Explorer; **Ctrl+L** → write hybrid `media_files.txt`; **Ctrl+Shift+L** → clear it |
 | `background.js` | Download intercept, REST POST, reuse LAN `/` tab after export (no startup open), Explorer jump, hybrid media list write |
-| `pcloud_fileid_hook_main.js` | MAIN-world fetch/XHR `fileid`s, plus the focus screen's stream-link `fileid` for the Ctrl+L buffer; Shift+right-click bypass of pCloud’s overlay (`pointerdown` / `contextmenu`); takes **Ctrl+L** / **Ctrl+Shift+L** ahead of pCloud’s Share Link (window capture at `document_start`) |
+| `pcloud_fileid_hook_main.js` | MAIN-world fetch/XHR `fileid`s, plus the focus screen's stream-link `fileid` for the Ctrl+L buffer; Shift+right-click bypass of pCloud’s overlay (`pointerdown` / `contextmenu`); takes **Ctrl+L** / **Ctrl+Shift+L** ahead of pCloud’s Share Link (window capture at `document_start`); clears the saved sort and puts clips first in folders and search results |
 | `pcloud_folder_tracker.js` | Isolated-world `folder=` / tree node for Explorer jump; the **Ctrl+L buffer** (selected tiles + videos opened in the focus screen; emptied after a write, last opened video dropped when Ctrl+L is pressed on the focus screen); hides pCloud's selection side panel (`ItemsInfo`, Share Link) + forwards the **Ctrl+L** / **Ctrl+Shift+L** page hook to the service worker |
 | `offscreen.html` / `offscreen.js` | Clipboard write |
 | `logs.html` / `logs.js` | In-browser REST log UI + **Open pCloud Drive folder** + **Write hybrid media_files.txt** + **Clear media_files.txt** + **Remove sorting** |
